@@ -185,7 +185,11 @@ KSPShipyard/
 - **Crew:** placeholder parts carry no crew. Crew board after completion by transfer from the
   construction craft.
 - **Begin construction** and **Exit** buttons replace Launch and Exit.
-- **Cost panel:**
+- **Cost panel** (user decision: a *Shipyard* app in KSP's bottom-right application launcher
+  in the design view, opening a panel anchored to the launcher and styled exactly like the stock
+  editor apps such as Engineer's Report; no separate window):
+  - the build-area status and the reasons Begin is disabled;
+  - a toggle to show or hide the build-area outline in the design view, remembered;
   - every resource required, against what the construction craft has;
   - work in engineer-hours;
   - estimated time with the engineers aboard;
