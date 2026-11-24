@@ -1,8 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>netstandard2.0</TargetFramework>
+    <!-- net472 for KSP: its Mono has no netstandard.dll facade, so a netstandard2.0 build fails to
+         load in game. net8.0 for the unit tests. -->
+    <TargetFrameworks>net472;net8.0</TargetFrameworks>
     <AssemblyName>KSPShipyard.Geometry</AssemblyName>
     <RootNamespace>KSPShipyard.Geometry</RootNamespace>
     <Version>0.0.1</Version>
   </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net472'">
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
 </Project>

@@ -9,3 +9,4 @@ GameData/KSPShipyard/Plugins/*.pdb
 # local decompiled KSP code (copyrighted, never commit)
 ref-decomp/
 deploy/
+runs/
