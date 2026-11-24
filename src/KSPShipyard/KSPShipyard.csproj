@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>KSPShipyard</AssemblyName>
+    <OutputType>Library</OutputType>
+    <RootNamespace>KSPShipyard</RootNamespace>
+    <Version>0.0.1</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../KSPShipyard.Geometry/KSPShipyard.Geometry.csproj" />
+  </ItemGroup>
+  <Target Name="CopyToGameData" AfterTargets="Build">
+    <Copy SourceFiles="$(OutputPath)KSPShipyard.dll;$(OutputPath)KSPShipyard.Geometry.dll" DestinationFolder="$(MSBuildThisFileDirectory)../../GameData/KSPShipyard/Plugins" />
+  </Target>
+</Project>

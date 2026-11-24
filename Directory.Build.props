@@ -1,0 +1,30 @@
+<Project>
+  <!-- Shared settings. KSP references and net472 apply only to the plugin project (KSPShipyard);
+       the Geometry library and its tests set their own target frameworks. -->
+  <PropertyGroup>
+    <IsKspPlugin Condition="'$(MSBuildProjectName)' == 'KSPShipyard'">true</IsKspPlugin>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>portable</DebugType>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(IsKspPlugin)' == 'true'">
+    <!-- Folder with KSP_x64_Data/Managed; override with -p:KSPDIR=... -->
+    <KSPDIR Condition="'$(KSPDIR)' == ''">/path/to/KSPLauncher/graphical-launcher-test-v2/data/base</KSPDIR>
+    <KSPManaged>$(KSPDIR)/KSP_x64_Data/Managed</KSPManaged>
+    <HarmonyDll Condition="'$(HarmonyDll)' == ''">/path/to/KSPLauncher/graphical-launcher-test-v2/data/mod/Harmony2/2.2.1.0/content/GameData/000_Harmony/0Harmony.dll</HarmonyDll>
+    <TargetFramework>net472</TargetFramework>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(IsKspPlugin)' == 'true'">
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="Assembly-CSharp"><HintPath>$(KSPManaged)/Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine"><HintPath>$(KSPManaged)/UnityEngine.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>$(KSPManaged)/UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.ImageConversionModule"><HintPath>$(KSPManaged)/UnityEngine.ImageConversionModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.UI"><HintPath>$(KSPManaged)/UnityEngine.UI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.UIModule"><HintPath>$(KSPManaged)/UnityEngine.UIModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.IMGUIModule"><HintPath>$(KSPManaged)/UnityEngine.IMGUIModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(HarmonyDll)</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

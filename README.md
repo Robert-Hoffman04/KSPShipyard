@@ -11,3 +11,14 @@ Cancelling refunds everything in full (if storage is too full, it warns you what
 
 Status: planning. [docs/PLAN.md](docs/PLAN.md) is the approved specification (read-only).
 [docs/investigation.md](docs/investigation.md) covers the KSP internals it relies on.
+
+## Build and deploy
+
+```
+dotnet build KSPShipyard.sln   # also copies the DLLs into GameData/KSPShipyard/Plugins
+dotnet test
+tools/deploy.sh                # Release build, then copies GameData/KSPShipyard to deploy/GameData/KSPShipyard
+```
+
+The `shipyard-dev` launcher instance maps `deploy/GameData/KSPShipyard` into its GameData.
+Override the target with `DEST=/some/path tools/deploy.sh`. The script refuses to run while KSP is running.

@@ -4,7 +4,8 @@ obj/
 .vs/
 .idea/
 # build output copied into GameData
-GameData/Shipyard/Plugins/*.dll
-GameData/Shipyard/Plugins/*.pdb
+GameData/KSPShipyard/Plugins/*.dll
+GameData/KSPShipyard/Plugins/*.pdb
 # local decompiled KSP code (copyrighted, never commit)
 ref-decomp/
+deploy/
