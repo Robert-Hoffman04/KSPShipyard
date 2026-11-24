@@ -21,18 +21,21 @@ namespace KSPShipyard
         private float nextDesignCheck;
         private bool designAvailable;
 
+        // Every event sets guiActiveUncommand: KSPEvent.requireFullControl defaults to true, so without it the PAW hides
+        // our entries on a craft that has no crew or probe core (a construction craft parked with nobody aboard), and
+        // a docking port with no visible entries opens no menu at all.
         public override void OnStart(StartState state)
         {
             UpdateEvents();
         }
 
-        [KSPEvent(guiActive = true, guiName = "#KSPShipyard_DesignCraftHere", active = false)]
+        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiName = "#KSPShipyard_DesignCraftHere", active = false)]
         public void DesignCraftHere()
         {
             DesignView.Enter(this);
         }
 
-        [KSPEvent(guiActive = true, guiActiveEditor = true, guiName = "#KSPShipyard_DesignStyleVAB")]
+        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiActiveEditor = true, guiName = "#KSPShipyard_DesignStyleVAB")]
         public void ToggleDesignStyle()
         {
             designInSPH = !designInSPH;
@@ -54,7 +57,7 @@ namespace KSPShipyard
             }
         }
 
-        [KSPEvent(guiActive = true, guiActiveUnfocused = true, unfocusedRange = 20f, guiName = "#KSPShipyard_ShowBuildArea")]
+        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiActiveUnfocused = true, unfocusedRange = 20f, guiName = "#KSPShipyard_ShowBuildArea")]
         public void ShowBuildArea()
         {
             if (ShipyardFlight.Instance != null)
@@ -62,7 +65,7 @@ namespace KSPShipyard
             UpdateEvents();
         }
 
-        [KSPEvent(guiActive = true, guiActiveUnfocused = true, unfocusedRange = 20f, guiName = "#KSPShipyard_HideBuildArea", active = false)]
+        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiActiveUnfocused = true, unfocusedRange = 20f, guiName = "#KSPShipyard_HideBuildArea", active = false)]
         public void HideBuildArea()
         {
             if (AreaShown)

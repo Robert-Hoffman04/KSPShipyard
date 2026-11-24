@@ -114,7 +114,7 @@ public class ShipyardDevDriver : MonoBehaviour
             else L("M2 build-area screenshots skipped (create shipyard-dev-m2 in the KSP root to run them)");
             if (!Flag("shipyard-dev-skip-m4"))
             {
-                var m4 = M4(yardCraft, orbitalYardCraft);
+                var m4 = M4(yardCraft, orbitalYardCraft, groundCraft);
                 while (m4.MoveNext()) yield return m4.Current;
             }
             else L("M4 skipped (shipyard-dev-skip-m4)");
@@ -373,12 +373,22 @@ public class ShipyardDevDriver : MonoBehaviour
             LogMemory(tag + " back in flight");
         }
 
-        IEnumerator M4(string yardCraft, string orbitalYardCraft)
+        IEnumerator M4(string yardCraft, string orbitalYardCraft, string groundCraft)
         {
+            // ---- port menu on an uncrewed craft (no command part: the stock entries need control, ours must not) ----
+            Step("M4 uncrewed launch");
+            FlightDriver.StartWithNewLaunch(groundCraft, "Squad/Flags/default", "LaunchPad", new VesselCrewManifest());
+            yield return WaitScene(GameScenes.FLIGHT);
+            yield return WaitVessel();
+            yield return Wait(8, "settle");
+            yield return PortMenuCheck(false);
+
             // ---- landed, VAB style ----
             Step("M4 landed launch");
             yield return LaunchYard(yardCraft);
             var v = FlightGlobals.ActiveVessel;
+            yield return PortMenuCheck(true);
+            if (Flag("shipyard-dev-paw-only")) { L("paw only: rest of M4 skipped"); yield break; }
             if (!Flag("shipyard-dev-nomarkers"))
             {
                 SpawnPlacedMarker(v, 12, 20);
@@ -1022,6 +1032,92 @@ public class ShipyardDevDriver : MonoBehaviour
             foreach (var n in attN) sb.Append("\tattN = ").Append(n).Append('\n');
             if (srfN != null) sb.Append("\tsrfN = ").Append(srfN).Append('\n');
             sb.Append("\tEVENTS\n\t{\n\t}\n\tACTIONS\n\t{\n\t}\n\tPARTDATA\n\t{\n\t}\n}\n");
+        }
+
+        // ---- part action windows ----
+
+        static string GoPath(Transform t) => t == null ? "" : GoPath(t.parent) + "/" + t.name;
+
+        static string Texts(Component c)
+        {
+            var parts = new List<string>();
+            foreach (var comp in c.GetComponentsInChildren<Component>(true))
+            {
+                if (comp == null || comp.GetType().Name != "TextMeshProUGUI") continue;
+                var t = comp.GetType().GetProperty("text")?.GetValue(comp, null) as string;
+                if (!string.IsNullOrEmpty(t)) parts.Add(t);
+            }
+            return string.Join(" | ", parts.ToArray());
+        }
+
+        /// <summary>What a right click at the part would hit (Mouse.CheckHoveredPart casts one ray with Part.layerMask).</summary>
+        static Part RayPart(Part p)
+        {
+            var cam = FlightCamera.fetch.mainCamera;
+            var target = p.transform.position;
+            var hits = Physics.RaycastAll(cam.transform.position, (target - cam.transform.position).normalized, 5000f, global::Part.layerMask.value);
+            Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+            Part first = null;
+            for (int i = 0; i < hits.Length && i < 6; i++)
+            {
+                var hp = FlightGlobals.GetPartUpwardsCached(hits[i].collider.gameObject);
+                if (i == 0) first = hp;
+                L("  ray to " + p.partInfo.name + " hit " + i + ": " + GoPath(hits[i].collider.transform) + " layer " + hits[i].collider.gameObject.layer
+                    + " trigger " + hits[i].collider.isTrigger + " dist " + hits[i].distance.ToString("F2") + " part " + (hp != null ? hp.partInfo.name : "none"));
+            }
+            return first;
+        }
+
+        /// <summary>Opens the part's PAW like a click does; returns the texts of its entries, or null if no window opened.</summary>
+        IEnumerator OpenPaw(Part p, List<string> entries)
+        {
+            var ctl = UIPartActionController.Instance;
+            string err = null;
+            Application.LogCallback cb = (msg, st, type) => { if (type == LogType.Exception || type == LogType.Error) err = err ?? msg + " " + st; };
+            Application.logMessageReceived += cb;
+            try { ctl.SpawnPartActionWindow(p); }
+            catch (Exception e) { err = e.ToString(); }
+            for (int i = 0; i < 10; i++) yield return null;
+            Application.logMessageReceived -= cb;
+            var w = ctl.windows.Find(x => x != null && x.part == p);
+            if (err != null) L("  PAW of " + p.partInfo.name + ": error " + err);
+            if (w == null) { L("  PAW of " + p.partInfo.name + ": no window"); entries.Clear(); entries.Add(null); yield break; }
+            foreach (var it in w.ListItems)
+                if (it != null && it.gameObject.activeInHierarchy) { var t = Texts(it); if (t.Length > 0) entries.Add(t); }
+            L("  PAW of " + p.partInfo.name + ": active " + w.gameObject.activeInHierarchy + " entries: " + string.Join(" || ", entries.ToArray()));
+        }
+
+        /// <summary>Regression check: the docking port's PAW opens in flight with the stock docking entries and ours.</summary>
+        IEnumerator PortMenuCheck(bool controlled)
+        {
+            string tag = controlled ? "crewed" : "uncrewed";
+            Step("port menu (" + tag + ")");
+            var port = Port();
+            var tank = FlightGlobals.ActiveVessel.rootPart;
+            yield return Wait(1.5f, "port event refresh");
+            Cam(12, 0.3f, 0.9f);
+            yield return Wait(1.5f, "camera");
+            var hitPort = RayPart(port.part);
+            var hitTank = RayPart(tank);
+            Check(hitTank == tank, tag + ": a click on the tank hits the tank (" + (hitTank != null ? hitTank.partInfo.name : "nothing") + ")");
+            Check(hitPort == port.part, tag + ": a click on the docking port hits the port (" + (hitPort != null ? hitPort.partInfo.name : "nothing") + ")");
+            var te = new List<string>();
+            yield return OpenPaw(tank, te);
+            Check(te.Count > 0 && te[0] != null, tag + ": tank menu opens (" + te.Count + " entries)");
+            var pe = new List<string>();
+            yield return OpenPaw(port.part, pe);
+            string all = string.Join(" || ", pe.ConvertAll(x => x ?? "").ToArray());
+            bool opened = pe.Count > 0 && pe[0] != null;
+            if (controlled) Check(opened && all.Contains("Control from Here"), tag + ": docking port menu opens with the stock docking entries");
+            else Check(opened, tag + ": docking port menu opens on an uncrewed craft (stock entries hidden without control: " + !all.Contains("Control from Here") + ")");
+            Check(opened && all.Contains(KSP.Localization.Localizer.Format("#KSPShipyard_ShowBuildArea")) && all.Contains("Design view:"),
+                tag + ": docking port menu has Show build area and Design style");
+            Check(!port.Events["DesignCraftHere"].active || all.Contains(KSP.Localization.Localizer.Format("#KSPShipyard_DesignCraftHere")),
+                tag + ": docking port menu has Design craft here when it is offered (offered " + port.Events["DesignCraftHere"].active + ")");
+            yield return Wait(0.5f, "menu layout");
+            Shot("port-menu-" + tag);
+            yield return Wait(1, "screenshot");
+            UIPartActionController.Instance.Deselect(true);
         }
 
         // ---- helpers ----
