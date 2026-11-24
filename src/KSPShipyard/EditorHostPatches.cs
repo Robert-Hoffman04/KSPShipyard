@@ -426,6 +426,49 @@ namespace KSPShipyard
             }
 
             private static FieldInfo partStartThis;
+            private static readonly Dictionary<System.Type, FieldInfo> appCoroutineThis = new Dictionary<System.Type, FieldInfo>();
+
+            private static bool InEditorScene(Component c) => c != null && EditorHost.Scene.IsValid() && c.gameObject.scene == EditorHost.Scene;
+
+            private static readonly Dictionary<System.Type, FieldInfo> dvRef = new Dictionary<System.Type, FieldInfo>();
+            private static readonly Dictionary<System.Type, FieldInfo> dvCoroutineThis = new Dictionary<System.Type, FieldInfo>();
+
+            private static readonly FieldInfo dvVessel = AccessTools.Field(typeof(VesselDeltaV), "_vessel");
+            private static readonly FieldInfo dvShip = AccessTools.Field(typeof(VesselDeltaV), "_ship");
+
+            private static bool DesignDeltaV(object o)
+            {
+                if (o == null || !dvRef.TryGetValue(o.GetType(), out var f)) return false;
+                var v = f == null ? o as VesselDeltaV : f.GetValue(o) as VesselDeltaV;
+                // The private fields, not the (patched) Vessel/Ship getters: those would come back here.
+                return v != null && dvVessel.GetValue(v) == null && dvShip.GetValue(v) != null;
+            }
+
+            internal static void DeltaVPrefix(object __instance, out bool __state)
+            {
+                __state = Hosting && DesignDeltaV(__instance);
+                if (__state) Enter();
+            }
+
+            internal static void DeltaVCoroutinePrefix(object __instance, out bool __state)
+            {
+                __state = Hosting && dvCoroutineThis.TryGetValue(__instance.GetType(), out var f) && DesignDeltaV(f.GetValue(__instance));
+                if (__state) Enter();
+            }
+
+            internal static void AppPrefix(Component __instance, out bool __state)
+            {
+                __state = Hosting && InEditorScene(__instance);
+                if (__state) Enter();
+            }
+
+            internal static void AppCoroutinePrefix(object __instance, out bool __state)
+            {
+                __state = false;
+                if (!Hosting || !appCoroutineThis.TryGetValue(__instance.GetType(), out var f)) return;
+                __state = InEditorScene(f.GetValue(__instance) as Component);
+                if (__state) Enter();
+            }
 
             /// <summary>New design parts' modules wake in the editor context (TweakScale sets itself up in OnAwake only in the editor).</summary>
             internal static void ModuleAwakePrefix(PartModule __instance, out bool __state)
@@ -483,6 +526,43 @@ namespace KSPShipyard
                 PatchAll(typeof(EditorLogic), nameof(AlwaysPrefix), m => !m.IsStatic);
                 // The editor's StageManager (instance methods on it; flight's stays in flight context).
                 PatchAll(typeof(KSP.UI.Screens.StageManager), nameof(StagePrefix), m => !m.IsStatic);
+                // The editor's launcher apps (Engineer's Report, Delta-V, ...; HostedLauncher spawns them into the editor scene):
+                // what they show and test depends on the scene. Flight's instances of the same types stay in flight context.
+                foreach (var t in typeof(KSP.UI.Screens.UIApp).Assembly.GetTypes())
+                    if (typeof(KSP.UI.Screens.UIApp).IsAssignableFrom(t) && !t.ContainsGenericParameters)
+                    {
+                        PatchAll(t, nameof(AppPrefix), m => !m.IsStatic);
+                        foreach (var m in AccessTools.GetDeclaredMethods(t))
+                        {
+                            if (m.ReturnType != typeof(System.Collections.IEnumerator)) continue;
+                            var mn = AccessTools.EnumeratorMoveNext(m);
+                            var self = mn != null ? AccessTools.GetDeclaredFields(mn.DeclaringType).FirstOrDefault(f => typeof(KSP.UI.Screens.UIApp).IsAssignableFrom(f.FieldType)) : null;
+                            if (self == null) continue;
+                            appCoroutineThis[mn.DeclaringType] = self;
+                            harmony.Patch(mn, prefix: new HarmonyMethod(typeof(EditorScope), nameof(AppCoroutinePrefix)), finalizer: fin);
+                        }
+                    }
+                // The design's delta-V calculation (VesselDeltaV for the editor's ShipConstruct and its stage/engine/part infos):
+                // in stock it runs in the editor and branches on the scene throughout. Flight vessels' own stay in flight context.
+                foreach (var t in typeof(VesselDeltaV).Assembly.GetTypes())
+                {
+                    if (t.ContainsGenericParameters || t.Namespace != null && t.Namespace.Length > 0 && t != typeof(VesselDeltaV)) continue;
+                    if (t != typeof(VesselDeltaV) && !t.Name.StartsWith("DeltaV")) continue;
+                    if (typeof(UnityEngine.Component).IsAssignableFrom(t) && t != typeof(VesselDeltaV) || t.IsValueType) continue;   // UI (apps are scoped above), structs
+                    var vf = t == typeof(VesselDeltaV) ? null : AccessTools.GetDeclaredFields(t).FirstOrDefault(f => !f.IsStatic && f.FieldType == typeof(VesselDeltaV));
+                    if (t != typeof(VesselDeltaV) && vf == null) continue;
+                    dvRef[t] = vf;
+                    PatchAll(t, nameof(DeltaVPrefix), m => !m.IsStatic);
+                    foreach (var m in AccessTools.GetDeclaredMethods(t))
+                    {
+                        if (m.IsStatic || m.ReturnType != typeof(System.Collections.IEnumerator)) continue;
+                        var mn = AccessTools.EnumeratorMoveNext(m);
+                        var self = mn != null ? AccessTools.GetDeclaredFields(mn.DeclaringType).FirstOrDefault(f => f.FieldType == t) : null;
+                        if (self == null) continue;
+                        dvCoroutineThis[mn.DeclaringType] = self;
+                        harmony.Patch(mn, prefix: new HarmonyMethod(typeof(EditorScope), nameof(DeltaVCoroutinePrefix)), finalizer: fin);
+                    }
+                }
                 Debug.Log($"[{ShipyardVersion.Name}] editor scope patched: {string.Join(", ", names.ToArray())}");
             }
         }

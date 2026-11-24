@@ -123,6 +123,7 @@ namespace KSPShipyard
             public List<Renderer> hiddenRenderers = new List<Renderer>();
             public List<Canvas> flightRootCanvases = new List<Canvas>();
             public List<Canvas> hiddenRootCanvases = new List<Canvas>();
+            public List<UIPartActionFieldItem> fieldPrefabs;
             public List<Collider> disabledColliders = new List<Collider>();
             public HashSet<uint> vesselIds, partIds;
             public Game game;
@@ -182,7 +183,12 @@ namespace KSPShipyard
             foreach (var g in s.activeScene.GetRootGameObjects()) s.flightRoots.Add(g.GetInstanceID());
             foreach (var w in Canvases()) s.canvases.Add(w.name);
             foreach (var t in UiParents())
-                foreach (Transform c in t) { s.flightUi.Add(c.gameObject.GetInstanceID()); s.flightUiObjects.Add(c.gameObject); }
+                foreach (Transform c in t)
+                {
+                    s.flightUi.Add(c.gameObject.GetInstanceID());
+                    // The app launcher stays: it switches to its editor layout and buttons (HostedLauncher).
+                    if (!HostedLauncher.IsLauncherUi(c.gameObject)) s.flightUiObjects.Add(c.gameObject);
+                }
             foreach (var c in UnityEngine.Object.FindObjectsOfType<Canvas>())
                 if (c.isRootCanvas && !IsUiMasterCanvas(c)) s.flightRootCanvases.Add(c);
             return s;
@@ -280,6 +286,7 @@ namespace KSPShipyard
             public IEnumerator OpenRoutine()
             {
                 saved = Capture();
+                HostedLauncher.Capture();
                 Log("render state before open: " + RenderDump());
                 Problems.Clear();
                 Suppressed.Clear();
@@ -333,11 +340,14 @@ namespace KSPShipyard
                 Log($"editor scene loaded in {Time.realtimeSinceStartup - t0:F1} s; scenes now {SceneManager.sceneCount}, active scene '{SceneManager.GetActiveScene().name}'");
                 if (SceneManager.GetActiveScene() != saved.activeScene) SceneManager.SetActiveScene(saved.activeScene);
 
+                var upac = UIPartActionController.Instance;
+                saved.fieldPrefabs = upac != null ? new List<UIPartActionFieldItem>(upac.fieldPrefabs) : null;
                 StartEditorAddons();
 
                 // Let Start run (EditorLogic.Start, VABCamera.Start) before the camera is taken over.
                 yield return null;
                 yield return null;
+                SetupPawControls(upac, "editor addons");
                 SetUpCamera();
                 PlaceRoot();
                 // VABCamera/SPHCamera.Start yields one frame before placing the camera.
@@ -350,6 +360,8 @@ namespace KSPShipyard
                     var session = new GameObject("KSPShipyard design session");
                     session.transform.SetParent(transform, false);
                     session.AddComponent<DesignSession>().Init(Port);
+                    HostedLauncher.SpawnEditorApps(Scene, saved.activeScene);
+                    HostedLauncher.EnterEditor(saved.activeScene);
                 }
                 Log($"ready {Ready}: EditorLogic {(EditorLogic.fetch != null)} fsm {(EditorLogic.fetch != null ? EditorLogic.fetch.EditorConstructionMode.ToString() : "-")} "
                     + $"part list {(KSP.UI.Screens.EditorPartList.Instance != null)}; LoadedScene {HighLogic.LoadedScene} timeScale {Time.timeScale} pause {FlightDriver.Pause}; "
@@ -474,6 +486,16 @@ namespace KSPShipyard
                 report.Append("destroyed ").Append(gone.Count).Append(" new flight-scene root(s) [").Append(string.Join(", ", gone.ToArray())).Append("] (editor ship had ").Append(parts).Append(" part(s)); ");
                 yield return null;
 
+                var upac = UIPartActionController.Instance;
+                if (upac != null && saved.fieldPrefabs != null && !SamePrefabs(upac.fieldPrefabs, saved.fieldPrefabs))
+                {
+                    upac.fieldPrefabs.Clear();
+                    upac.fieldPrefabs.AddRange(saved.fieldPrefabs);
+                    SetupPawControls(upac, "flight");
+                    report.Append("part menu field prefabs restored; ");
+                }
+                HostedLauncher.BackToFlight();
+                report.Append("app launcher back in its flight layout; ");
                 Restoring = true;
                 try { Restore(report); }
                 finally { Restoring = false; KeepPausedOnClose = false; }
@@ -625,6 +647,27 @@ namespace KSPShipyard
         };
 
         public static readonly List<string> StartedAddons = new List<string>();
+
+        private static readonly MethodInfo setupItemControls = AccessTools.Method(typeof(UIPartActionController), "SetupItemControls");
+
+        private static bool SamePrefabs(List<UIPartActionFieldItem> a, List<UIPartActionFieldItem> b)
+        {
+            if (a.Count != b.Count) return false;
+            for (int i = 0; i < a.Count; i++) if (a[i] != b[i]) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// Editor addons add part menu controls (B9PartSwitch's subtype selector) to flight's UIPartActionController after its
+        /// Start already indexed them; KSP's own SetupItemControls indexes the list again (as the controller's Start would have).
+        /// </summary>
+        private static void SetupPawControls(UIPartActionController upac, string why)
+        {
+            if (upac == null || setupItemControls == null || saved?.fieldPrefabs == null) return;
+            if (why != "flight" && SamePrefabs(upac.fieldPrefabs, saved.fieldPrefabs)) return;
+            try { setupItemControls.Invoke(upac, null); Log($"part menu controls indexed again ({why}): {upac.fieldPrefabs.Count} field prefab(s)"); }
+            catch (Exception e) { Debug.LogError($"[{ShipyardVersion.Name}] hosted editor: SetupItemControls failed: {e}"); }
+        }
 
         private static void StartEditorAddons()
         {

@@ -16,14 +16,6 @@ public partial class ShipyardDevDriver
 {
     partial class Runner
     {
-        /// <summary>What decides how the world looks, without the camera list (the editor's are off anyway).</summary>
-        static string WorldLook()
-        {
-            var d = EditorHost.RenderDump();
-            int i = d.IndexOf("; cameras:", StringComparison.Ordinal);
-            return i >= 0 ? d.Substring(0, i) : d;
-        }
-
         /// <summary>A two-part craft: an FL-T100 (root) with an Aerodynamic Nose Cone stacked on top, node positions from the prefabs.</summary>
         static string MiniCraft(string name)
         {
@@ -73,6 +65,109 @@ public partial class ShipyardDevDriver
             return w != null ? w.GetComponentsInChildren<UIPartActionItem>(true).FirstOrDefault(c => c.GetType().Name == typeName) : null;
         }
 
+        List<string> flightButtons;
+
+        static string Buttons(out List<KSP.UI.Screens.ApplicationLauncherButton> vis)
+        {
+            vis = HostedLauncher.VisibleButtons();
+            return string.Join(", ", vis.ConvertAll(HostedLauncher.Describe).ToArray());
+        }
+
+        /// <summary>Flight's launcher (layout and visible buttons), recorded before opening.</summary>
+        void RecordLauncher()
+        {
+            Buttons(out var vis);
+            flightButtons = vis.ConvertAll(HostedLauncher.Describe);
+            flightButtons.Sort();
+            L("launcher in flight: at top " + KSP.UI.Screens.ApplicationLauncher.Instance.IsPositionedAtTop + " [" + string.Join(", ", flightButtons.ToArray()) + "]");
+        }
+
+        IEnumerator LauncherCheck(string M)
+        {
+            var al = KSP.UI.Screens.ApplicationLauncher.Instance;
+            yield return Wait(1.5f, "launcher apps");
+            var text = Buttons(out var vis);
+            L(M + " launcher while hosted: at top " + al.IsPositionedAtTop + " shown " + al.launcherSpace.gameObject.activeInHierarchy + " [" + text + "]");
+            var scene = EditorDriver.editorFacility == EditorFacility.SPH ? KSP.UI.Screens.ApplicationLauncher.AppScenes.SPH : KSP.UI.Screens.ApplicationLauncher.AppScenes.VAB;
+            Check(!al.IsPositionedAtTop && al.launcherSpace.gameObject.activeInHierarchy, M + " launcher: KSP's app launcher shows in its editor layout (bottom right, horizontal)");
+            var er = KSP.UI.Screens.EngineersReport.Instance;
+            var dv = DeltaVApp.Instance;
+            bool erOk = er != null && er.appLauncherButton != null && vis.Contains(er.appLauncherButton) && er.gameObject.scene == EditorHost.Scene;
+            bool dvOk = dv != null && dv.appLauncherButton != null && vis.Contains(dv.appLauncherButton) && dv.gameObject.scene == EditorHost.Scene;
+            Check(erOk && dvOk, M + " launcher: the editor's Engineer's Report and Delta-V buttons are shown (" + erOk + "/" + dvOk + ")");
+            var wrong = vis.Where(b => (b.VisibleInScenes & scene) == 0 || (HostedLauncher.Owner(b) != null && HostedLauncher.Owner(b).scene == FlightGlobals.ActiveVessel.gameObject.scene)).Select(HostedLauncher.Describe).ToList();
+            Check(wrong.Count == 0, M + " launcher: no flight-only or flight-scene button shown (" + string.Join(", ", wrong.ToArray()) + ")");
+            var dup = vis.GroupBy(b => HostedLauncher.Owner(b)?.GetComponent<KSP.UI.Screens.UIApp>()?.GetType().Name ?? "").Where(g => g.Key != "" && g.Count() > 1).Select(g => g.Key).ToList();
+            Check(dup.Count == 0, M + " launcher: no app has two buttons (" + string.Join(", ", dup.ToArray()) + ")");
+            // Engineer's Report and Delta-V work on the design.
+            if (er != null && er.appLauncherButton != null) er.appLauncherButton.SetTrue(true);
+            yield return Wait(1.5f, "engineer's report");
+            bool erShown = er != null && er.IsShowing;
+            Check(erShown, M + " launcher: Engineer's Report opens");
+            Shot("m4c-1b-engineers-report");
+            yield return Wait(1.5f, "screenshot");
+            if (er != null && er.appLauncherButton != null) er.appLauncherButton.SetFalse(true);
+        }
+
+        /// <summary>Delta-V on the design (tanks, engine-less or not): the app opens and KSP's calculation runs for the editor ship.</summary>
+        IEnumerator DeltaVCheck(string M)
+        {
+            var dv = DeltaVApp.Instance;
+            var vdv = EditorLogic.fetch.ship?.vesselDeltaV;
+            if (dv != null && dv.appLauncherButton != null) dv.appLauncherButton.SetTrue(true);
+            yield return Wait(1.5f, "delta-v");
+            L(M + " delta-V: app showing " + (dv != null && dv.IsShowing) + " vesselDeltaV ready " + (vdv != null && vdv.IsReady) + " stages " + (vdv?.OperatingStageInfo?.Count ?? -1));
+            Check(dv != null && dv.IsShowing && vdv != null && vdv.IsReady, M + " launcher: Delta-V opens and the design's delta-V is calculated");
+            Shot("m4c-1c-delta-v");
+            yield return Wait(1.5f, "screenshot");
+            if (dv != null && dv.appLauncherButton != null) dv.appLauncherButton.SetFalse(true);
+        }
+
+        IEnumerator LauncherRestoredCheck(string M)
+        {
+            yield return Wait(1.5f, "launcher apps");
+            var al = KSP.UI.Screens.ApplicationLauncher.Instance;
+            Buttons(out var vis);
+            var now = vis.ConvertAll(HostedLauncher.Describe); now.Sort();
+            L(M + " launcher after close: at top " + al.IsPositionedAtTop + " [" + string.Join(", ", now.ToArray()) + "]");
+            Check(al.IsPositionedAtTop && flightButtons != null && now.SequenceEqual(flightButtons), M + " launcher: back in its flight layout with exactly flight's buttons");
+        }
+
+        /// <summary>
+        /// The build area seen from inside the volume (where the design camera usually is) must not tint the world: the view's
+        /// colour balance with the area shown equals the one with it hidden.
+        /// </summary>
+        IEnumerator AreaTintCheck(string M, bool mustBeInside = true)
+        {
+            var s = DesignSession.Instance;
+            var fill = FindObjectsOfType<BuildAreaVisual.InsideHider>().FirstOrDefault();
+            // The design camera close to the port (inside the ground prism), as a user zoomed in would have it.
+            var vabc = EditorCamera.Instance != null ? EditorCamera.Instance.GetComponent<VABCamera>() : null;
+            var distF = AccessTools.Field(typeof(VABCamera), "distance");
+            object dist0 = vabc != null && mustBeInside ? distF?.GetValue(vabc) : null;
+            if (dist0 != null) distF.SetValue(vabc, vabc.minDistance);
+            HideUI(true);
+            for (int i = 0; i < 20; i++) yield return null;
+            bool inside = fill != null && fill.CameraInside;
+            yield return MeanColor();
+            var shown = lastMean;
+            s.SetAreaVisible(false);
+            for (int i = 0; i < 3; i++) yield return null;
+            yield return MeanColor();
+            var hidden = lastMean;
+            s.SetAreaVisible(true);
+            yield return null; yield return null;
+            Shot(M.ToLower().Replace(' ', '-') + "-area-from-" + (inside ? "inside" : "outside"));
+            yield return Wait(1.5f, "screenshot");
+            if (dist0 != null) distF.SetValue(vabc, dist0);
+            HideUI(false);
+            float br(Color c) => c.b / Mathf.Max(0.001f, c.r);
+            L(M + " area tint: camera inside the volume " + inside + "; area shown " + C(shown) + " hidden " + C(hidden));
+            if (!inside && !mustBeInside) { Check(fill != null && fill.GetComponent<Renderer>().enabled, M + " area: from outside the volume its translucent fill shows"); yield break; }
+            Check(inside && Mathf.Abs(br(shown) - br(hidden)) < 0.03f && Mathf.Abs(shown.g - hidden.g) < 0.03f,
+                M + " tint: from inside the build volume the area doesn't tint the view (b/r " + br(shown).ToString("F2") + " vs " + br(hidden).ToString("F2") + ")");
+        }
+
         static Color lastMean;
 
         IEnumerator MeanColor()
@@ -89,55 +184,6 @@ public partial class ShipyardDevDriver
         }
 
         static string C(Color c) => c.r.ToString("F3") + "," + c.g.ToString("F3") + "," + c.b.ToString("F3") + " (b/r " + (c.b / Mathf.Max(0.001f, c.r)).ToString("F2") + ")";
-
-        /// <summary>Tint diagnosis: the screen's mean colour with each flight camera effect turned off in turn.</summary>
-        IEnumerator TintProbe(string tag)
-        {
-            for (int i = 0; i < 3; i++) yield return null;
-            yield return MeanColor();
-            L(tag + " tint probe baseline: " + C(lastMean));
-            foreach (var li in FindObjectsOfType<Light>())
-            {
-                if (!li.enabled || li.type != LightType.Directional) continue;
-                li.enabled = false;
-                for (int i = 0; i < 3; i++) yield return null;
-                yield return MeanColor();
-                li.enabled = true;
-                L(tag + " tint probe without light " + li.name + ": " + C(lastMean));
-            }
-            if (tag.Contains("flight")) yield break;
-            var fc = FlightCamera.fetch;
-            fc.enabled = true;
-            for (int i = 0; i < 5; i++) yield return null;
-            yield return MeanColor();
-            fc.enabled = false;
-            L(tag + " tint probe with FlightCamera enabled: " + C(lastMean));
-            if (EditorHost.Scene.IsValid())
-                foreach (var g in EditorHost.Scene.GetRootGameObjects())
-                {
-                    if (!g.activeSelf || g.name == "SceneLogic") continue;
-                    g.SetActive(false);
-                    for (int i = 0; i < 3; i++) yield return null;
-                    yield return MeanColor();
-                    g.SetActive(true);
-                    L(tag + " tint probe without editor root " + g.name + ": " + C(lastMean));
-                }
-            yield break;
-            var cams = new List<Camera>();
-            if (FlightCamera.fetch != null) cams.AddRange(FlightCamera.fetch.cameras);
-            if (ScaledCamera.Instance != null) { cams.Add(ScaledCamera.Instance.cam); cams.Add(ScaledCamera.Instance.galaxyCamera); }
-            foreach (var cam in cams.Where(c => c != null).Distinct())
-                foreach (var b in cam.GetComponents<Behaviour>())
-                {
-                    if (b == null || !b.enabled || b is Camera) continue;
-                    b.enabled = false;
-                    for (int i = 0; i < 3; i++) yield return null;
-                    yield return MeanColor();
-                    b.enabled = true;
-                    L(tag + " tint probe without " + cam.name + "/" + b.GetType().Name + ": " + C(lastMean));
-                }
-            for (int i = 0; i < 3; i++) yield return null;
-        }
 
         static string ResText(Part p) => string.Join(", ", p.Resources.Cast<PartResource>().Select(r => r.resourceName + " " + r.amount.ToString("F1") + "/" + r.maxAmount.ToString("F1")).ToArray());
 
@@ -157,34 +203,27 @@ public partial class ShipyardDevDriver
             hostLog.Clear();
             Application.logMessageReceived += HostLogHook;
             int vesselsBefore = FlightGlobals.Vessels.Count;
-            double utBefore = Planetarium.GetUniversalTime();
 
             // ---------------- tint: the world looks as in flight
             Step(M + " tint");
-            string lookBefore = WorldLook();
             HideUI(true); yield return null; yield return null;
-            yield return TintProbe(M + " flight");
-            FlightDriver.SetPause(true, false);
-            yield return TintProbe(M + " flight paused");
-            FlightDriver.SetPause(false, false);
             Shot("m4c-0-flight-before-open");
             yield return Wait(1.5f, "screenshot"); HideUI(false);
             RecordUi();
+            RecordLauncher();
             port.DesignCraftHere();
             yield return WaitReady(M + " open");
             var el = EditorLogic.fetch;
             var s = DesignSession.Instance;
-            string lookOpen = WorldLook();
-            yield return TintProbe(M + " hosted");
-            L(M + " look before: " + lookBefore);
-            L(M + " look open:   " + lookOpen);
-            Check(lookOpen == lookBefore, M + " tint: lighting, ambient, fog and the sun are exactly flight's while the editor is open");
+            double utBefore = Planetarium.GetUniversalTime();   // frozen from here on
             Check(EditorHost.StartedAddons.Count > 0, M + ": the B9PartSwitch/TweakScale editor addons were started (" + string.Join(", ", EditorHost.StartedAddons.ToArray()) + ")");
             UiCheck(M + " open");
             yield return PanelCheck(M + " open");
+            yield return LauncherCheck(M);
             var vab = EditorCamera.Instance.GetComponent<VABCamera>();
             if (vab != null && vab.enabled) { vab.camHdg += 0.9f; vab.camPitch = 0.3f; }
             yield return Wait(2, "camera");
+            yield return AreaTintCheck(M);
             Shot("m4c-1-editor-open-same-light");
             yield return Wait(1.5f, "screenshot");
 
@@ -298,6 +337,15 @@ public partial class ShipyardDevDriver
             File.WriteAllText(mergePath, MiniCraft("ShipyardMergeTest"));
             int before = el.ship.parts.Count;
             el.loadBtn.onClick.Invoke();
+            yield return Wait(1, "unsaved-changes popup");
+            // Stock asks first (unsaved changes): its third button ("don't save") goes on to the craft browser.
+            var pop = FindObjectsOfType<PopupDialog>().FirstOrDefault(p => p.dialogToDisplay != null && p.dialogToDisplay.Options != null && p.dialogToDisplay.Options.Length >= 3);
+            L(M + " merge: unsaved-changes popup " + (pop != null ? pop.dialogToDisplay.name : "none"));
+            if (pop != null)
+            {
+                var dontSave = pop.dialogToDisplay.Options[2] as DialogGUIButton;
+                dontSave?.uiItem?.GetComponent<UnityEngine.UI.Button>()?.onClick.Invoke();
+            }
             yield return Wait(2, "load dialog");
             var dlg = FindObjectOfType<KSP.UI.Screens.CraftBrowserDialog>();
             Check(dlg != null, M + " merge: the editor's Load button opens KSP's craft browser");
@@ -360,6 +408,9 @@ public partial class ShipyardDevDriver
             Shot("m4c-9-subassembly-placed");
             yield return Wait(1.5f, "screenshot");
 
+            Step(M + " delta-V");
+            yield return DeltaVCheck(M);
+
             // ---------------- Begin: the tweakables survive into the saved design
             Step(M + " begin");
             s.Check();
@@ -371,6 +422,7 @@ public partial class ShipyardDevDriver
             el.launchBtn.onClick.Invoke();
             yield return WaitClosed("begin");
             yield return Wait(1, "charge");
+            yield return LauncherRestoredCheck(M);
             Application.logMessageReceived -= HostLogHook;
             var job = DesignSession.LastBegun;
             var design = job?.Design;

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using KSPShipyard.Geometry;
 using UnityEngine;
+using Plane = UnityEngine.Plane;
 
 namespace KSPShipyard
 {
@@ -73,16 +74,10 @@ namespace KSPShipyard
             var verts = bm.Vertices.Select(BuildAreaCollector.ToVector3).ToArray();
             var tris = bm.Triangles.ToArray();
 
-            // Double-sided translucent faces.
-            var allTris = new int[tris.Length * 2];
-            for (int i = 0; i < tris.Length; i += 3)
-            {
-                allTris[i] = tris[i]; allTris[i + 1] = tris[i + 1]; allTris[i + 2] = tris[i + 2];
-                allTris[tris.Length + i] = tris[i]; allTris[tris.Length + i + 1] = tris[i + 2]; allTris[tris.Length + i + 2] = tris[i + 1];
-            }
+            // Translucent faces: InsideHider draws the ones facing the camera (one layer, none from inside).
             var mesh = new Mesh { name = MeshName };
             mesh.vertices = verts;
-            mesh.triangles = allTris;
+            mesh.triangles = tris;
             SetVertexColors(mesh, new Color(c.r, c.g, c.b, faceAlpha));
             mesh.RecalculateBounds();
             var face = new GameObject("faces");
@@ -92,6 +87,7 @@ namespace KSPShipyard
             fr.sharedMaterial = faceMat;
             fr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             fr.receiveShadows = false;
+            face.AddComponent<InsideHider>().Init(verts, tris);
 
             // Outline: edges between faces that are not coplanar (skips triangulation diagonals).
             float width = mode == BuildMode.Ground ? 0.12f : 0.06f;
@@ -119,6 +115,66 @@ namespace KSPShipyard
             foreach (var mf in root.GetComponentsInChildren<MeshFilter>())
                 if (mf.sharedMesh != null && mf.sharedMesh.name == MeshName) Object.Destroy(mf.sharedMesh);
             Object.Destroy(root);
+        }
+
+        /// <summary>
+        /// The translucent fill is one layer: only the faces turned towards the camera from outside are drawn (the volume is
+        /// convex, so that is its near side). From inside the volume (where the design camera often is) no face is, so the fill
+        /// never lies over the view and tints the world; the edges and markers always show.
+        /// </summary>
+        public sealed class InsideHider : MonoBehaviour
+        {
+            private Vector3[] v;
+            private int[] outward;   // triangles wound with outward normals
+            private Vector3[] normals;
+            private Mesh mesh;
+            private Renderer r;
+            private readonly List<int> shown = new List<int>();
+            private int lastMask = -1;
+
+            /// <summary>True when the camera was inside the volume (no face drawn) at the last update.</summary>
+            public bool CameraInside { get; private set; }
+
+            public void Init(Vector3[] verts, int[] t)
+            {
+                v = verts;
+                r = GetComponent<Renderer>();
+                mesh = GetComponent<MeshFilter>().sharedMesh;
+                var c = Vector3.zero;
+                foreach (var p in v) c += p;
+                if (v.Length > 0) c /= v.Length;
+                var o = new List<int>(); var n = new List<Vector3>();
+                for (int i = 0; i < t.Length; i += 3)
+                {
+                    int a = t[i], b = t[i + 1], d = t[i + 2];
+                    var nn = Vector3.Cross(v[b] - v[a], v[d] - v[a]);
+                    if (nn.sqrMagnitude < 1e-12f) continue;
+                    if (Vector3.Dot(nn, c - v[a]) > 0) { var x = b; b = d; d = x; nn = -nn; }
+                    o.Add(a); o.Add(b); o.Add(d); n.Add(nn.normalized);
+                }
+                outward = o.ToArray();
+                normals = n.ToArray();
+            }
+
+            private void LateUpdate()
+            {
+                var cam = FlightCamera.fetch != null && FlightCamera.fetch.mainCamera != null ? FlightCamera.fetch.mainCamera : Camera.main;
+                if (cam == null || mesh == null || outward == null) return;
+                var p = transform.InverseTransformPoint(cam.transform.position);
+                // A near-plane margin: a face the camera is about to clip through doesn't count as facing it.
+                float margin = cam.nearClipPlane * 2f / Mathf.Max(1e-4f, transform.lossyScale.x);
+                shown.Clear();
+                int hash = 17;
+                for (int f = 0; f < normals.Length; f++)
+                    if (Vector3.Dot(normals[f], p - v[outward[f * 3]]) > margin)
+                    {
+                        shown.Add(outward[f * 3]); shown.Add(outward[f * 3 + 1]); shown.Add(outward[f * 3 + 2]);
+                        hash = hash * 31 + f;
+                    }
+                CameraInside = shown.Count == 0;
+                r.enabled = !CameraInside;
+                if (hash != lastMask || shown.Count == 0) { lastMask = hash; if (shown.Count > 0) mesh.SetTriangles(shown, 0); }
+            }
         }
 
         private static void SetVertexColors(Mesh m, Color c)

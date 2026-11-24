@@ -72,7 +72,8 @@ public partial class ShipyardDevDriver
                 foreach (Transform c in t)
                     if (Visible(c.gameObject))
                     {
-                        bool flight = uiBefore.Contains(c.gameObject);
+                        // The app launcher shows its editor layout and buttons while hosted: editor UI then.
+                        bool flight = uiBefore.Contains(c.gameObject) && !(HostedLauncher.InEditorMode && HostedLauncher.IsLauncherUi(c.gameObject));
                         active.Add(t.name + "/" + c.name + (flight ? " [FLIGHT]" : ""));
                         if (flight) leaks.Add(t.name + "/" + c.name);
                     }
@@ -250,6 +251,7 @@ public partial class ShipyardDevDriver
             RootCheck(M, port);
             Check(el.ship.parts.Count == 1, M + ": the design starts with the root only (" + el.ship.parts.Count + ")");
             UiCheck(M + " open");
+            yield return AreaTintCheck(M, false);
             yield return PanelCheck(M + " open");
             var rootPart = EditorLogic.RootPart;
 

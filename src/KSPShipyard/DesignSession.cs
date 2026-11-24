@@ -416,7 +416,10 @@ namespace KSPShipyard
             var c = new DesignCost { PartCount = parts.Count };
             foreach (var p in parts)
             {
-                c.DryMass += p.mass + p.GetModuleMass(p.mass);
+                // As the editor does it (ShipConstruct.GetShipMass): Part.UpdateMass, then the part's mass (prefab plus what the
+                // modules add: variants, B9, TweakScale).
+                p.UpdateMass();
+                c.DryMass += p.mass;
                 foreach (var r in p.Resources)
                 {
                     if (r.amount <= 0) continue;

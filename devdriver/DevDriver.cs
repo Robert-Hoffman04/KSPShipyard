@@ -610,6 +610,14 @@ public partial class ShipyardDevDriver : MonoBehaviour
             Check(te.Count > 0 && te[0] != null, tag + ": tank menu opens (" + te.Count + " entries)");
             var pe = new List<string>();
             yield return OpenPaw(port.part, pe);
+            if (controlled && !string.Join(" || ", pe.ConvertAll(x => x ?? "").ToArray()).Contains("Control from Here"))
+            {
+                // The stock entries' visibility is refreshed by the menu itself; read it once more after it settled.
+                L("  port menu without the stock entries on first read; reading again");
+                yield return Wait(1, "port menu refresh");
+                pe.Clear();
+                yield return OpenPaw(port.part, pe);
+            }
             string all = string.Join(" || ", pe.ConvertAll(x => x ?? "").ToArray());
             bool opened = pe.Count > 0 && pe[0] != null;
             if (controlled) Check(opened && all.Contains("Control from Here"), tag + ": docking port menu opens with the stock docking entries");
