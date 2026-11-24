@@ -154,6 +154,26 @@ namespace KSPShipyard
             + $"times sky {MsSky:F0} ms craft {MsCraft:F0} ms vessels {MsVessels:F0} ms terrain {MsTerrain:F0} ms total {MsTotal:F0} ms; "
             + $"sky {SkyMethod} x{SkyPasses}; flight reflection {FlightReflection}; fallbacks [{string.Join(", ", Fallbacks)}]";
 
+        /// <summary>Texture slots of the copied materials (PLAN §6.2 step 6): total, and how many point at a destroyed texture.</summary>
+        public void TextureCheck(out int slots, out int destroyed, out int textures)
+        {
+            slots = destroyed = 0;
+            var seen = new HashSet<int>();
+            foreach (var m in materialCopies.Values)
+            {
+                if (m == null) continue;
+                foreach (var name in m.GetTexturePropertyNames())
+                {
+                    var t = m.GetTexture(name);
+                    if (ReferenceEquals(t, null)) continue;
+                    slots++;
+                    if (t == null) destroyed++;
+                    else seen.Add(t.GetInstanceID());
+                }
+            }
+            textures = seen.Count;
+        }
+
         public void Dispose()
         {
             if (Root != null) UnityEngine.Object.Destroy(Root);
@@ -227,6 +247,17 @@ namespace KSPShipyard
             Debug.Log($"[{ShipyardVersion.Name}] scene snapshot taken: {snap.Describe()}");
             foreach (var n in snap.Notes) Debug.Log($"[{ShipyardVersion.Name}] snapshot note: {n}");
             done(snap);
+        }
+
+        /// <summary>Sun visibility at the port right now (the snapshot's probe, without taking a snapshot); NaN if not measurable.</summary>
+        public static IEnumerator MeasureSunVisibility(ModuleShipyardPort port, Action<float, string> result)
+        {
+            var stack = FlightStack(out _).Where(c => c.enabled && c.gameObject.activeInHierarchy).ToList();
+            var main = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : null;
+            if (main == null || !stack.Contains(main)) { result(float.NaN, "no flight camera"); yield break; }
+            Vector3 Pos() { port.GetFrame(out var p, out _); return p; }
+            Vector3 Up() => (Vector3)(port.vessel.GetWorldPos3D() - port.vessel.mainBody.position).normalized;
+            yield return SkyCapture.ProbeSun(stack, main, Pos, Up, Sun.Instance != null ? Sun.Instance.sunLight : null, SceneryLayer, (v, d, _) => result(v, d));
         }
 
         private static void Run(SceneSnapshot snap, string what, Action a)

@@ -398,6 +398,8 @@ public class ShipyardDevDriver : MonoBehaviour
                 Check(snap.TerrainQuads > 0, "landed: terrain quads copied (" + snap.TerrainQuads + ")");
                 Check(snap.VesselCount >= (Flag("shipyard-dev-nomarkers") ? 0 : 2), "landed: nearby vessels copied (" + snap.VesselCount + ")");
                 Check(snap.SkyFaces[0] != null, "landed: sky captured");
+                snap.TextureCheck(out int slots, out int dead, out int texCount);
+                Check(slots > 0 && dead == 0, "landed: snapshot material textures alive in the design view (" + slots + " slots, " + texCount + " textures, " + dead + " destroyed)");
             }
             yield return DesignShot("m4-landed-design");
             yield return MotionShot("m4-landed-design-motion");
@@ -555,9 +557,17 @@ public class ShipyardDevDriver : MonoBehaviour
                 // At least 3 deg clear of every body's limb (not in or near an eclipse).
                 bool clear = vis && clearance >= 3;
                 bool ok = clear && el >= 30;   // orbit: well inside the sunlit half, so it stays lit for the whole pair
+                if (ok)
+                {
+                    // Clouds count too: the port must not be in a cloud's shadow (EVE), measured with the snapshot's probe.
+                    float cloudVis = float.NaN; string how = "";
+                    yield return SceneSnapshot.MeasureSunVisibility(Port(), (x, d) => { cloudVis = x; how = d; });
+                    info += ", cloud/shadow sun visibility at the port " + cloudVis.ToString("F2") + " (" + how + ")";
+                    if (!(cloudVis >= 0.8f)) ok = false;
+                }
                 L("daylight check: " + info + (ok ? " -> ok" : " -> warping"));
                 if (ok) yield break;
-                double step = landed ? v.mainBody.rotationPeriod / 24 : v.orbit.period / 12;
+                double step = landed ? (clear && el >= 30 ? 600 : v.mainBody.rotationPeriod / 24) : v.orbit.period / 12;
                 double target = Planetarium.GetUniversalTime() + step;
                 TimeWarp.fetch.WarpTo(target);
                 float t = Time.realtimeSinceStartup;

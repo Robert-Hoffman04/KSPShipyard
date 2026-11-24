@@ -45,6 +45,10 @@ namespace KSPShipyard
                 RenderSettings.fog = fog.Item1; RenderSettings.fogColor = fog.Item2; RenderSettings.fogMode = fog.Item3;
                 RenderSettings.fogDensity = fog.Item4; RenderSettings.fogStartDistance = fog.Item5; RenderSettings.fogEndDistance = fog.Item6;
             });
+            float reflIntensity = RenderSettings.reflectionIntensity;
+            Remember("RenderSettings reflection intensity", () => RenderSettings.reflectionIntensity = reflIntensity);
+            var probe = RenderSettings.ambientProbe;
+            Remember("RenderSettings ambient probe", () => RenderSettings.ambientProbe = probe);
             var refl = (RenderSettings.customReflection, RenderSettings.defaultReflectionMode);
             // The editor's own cubemap goes away with the editor scene, so it is never put back: flight uses the skybox mode.
             Remember("RenderSettings reflection", () =>
@@ -87,6 +91,7 @@ namespace KSPShipyard
                 try { restore[i].Value(); done.Add(restore[i].Key); }
                 catch (System.Exception e) { Debug.LogError($"[{ShipyardVersion.Name}] design view: restoring {restore[i].Key} failed: {e}"); }
             }
+            foreach (var kv in probeIntensity) if (kv.Key != null) kv.Key.intensity = kv.Value;
             if (Snapshot != null && Snapshot.Root != null) Snapshot.Root.SetActive(false);
             Debug.Log($"[{ShipyardVersion.Name}] design view: restored {string.Join(", ", done)}");
         }
@@ -126,6 +131,7 @@ namespace KSPShipyard
             snap.Root.SetActive(true);
 
             Sun = NewLight("KSPShipyard sun", LightType.Directional);
+            Sun.cullingMask |= 1 << ProbeLayer;
             Sun.transform.rotation = frameRot * snap.SunRotation;
             Sun.color = snap.SunColor;
             // Clouds shading the port in flight (measured by the snapshot's probe) shade the copies the same way.
@@ -153,7 +159,7 @@ namespace KSPShipyard
                 l.range = ll.Range;
                 l.spotAngle = ll.SpotAngle;
                 l.shadows = ll.Shadows;
-                l.cullingMask = ll.CullingMask & ~(1 << SceneSnapshot.SkyLayer);
+                l.cullingMask = ll.CullingMask & ~(1 << SceneSnapshot.SkyLayer) & ~(1 << ProbeLayer);
             }
 
             WorkLamp = NewLight("KSPShipyard work lamp", LightType.Spot);
@@ -179,7 +185,7 @@ namespace KSPShipyard
             go.transform.SetParent(transform, false);
             var l = go.AddComponent<Light>();
             l.type = type;
-            l.cullingMask = ~(1 << SceneSnapshot.SkyLayer);
+            l.cullingMask = ~(1 << SceneSnapshot.SkyLayer) & ~(1 << ProbeLayer);
             return l;
         }
 
@@ -278,6 +284,7 @@ namespace KSPShipyard
             RenderSettings.ambientEquatorColor = s.AmbientEquator;
             RenderSettings.ambientGroundColor = s.AmbientGround;
             RenderSettings.ambientIntensity = s.AmbientIntensity;
+            RenderSettings.ambientProbe = s.AmbientProbe;
             RenderSettings.fog = s.Fog;
             RenderSettings.fogColor = s.FogColor;
             RenderSettings.fogMode = s.FogMode;
@@ -326,6 +333,120 @@ namespace KSPShipyard
                 reflectionDone = true;
                 BuildReflection();
             }
+            else if (reflectionDone && !calibrated)
+            {
+                calibrated = true;
+                StartCoroutine(Calibrate());
+            }
+        }
+
+        private bool calibrated;
+        private float reflectionScale = 1f;
+        private readonly Dictionary<ReflectionProbe, float> probeIntensity = new Dictionary<ReflectionProbe, float>();
+        private const int ProbeLayer = 30;
+
+        /// <summary>
+        /// Matches the design view's lighting to flight with the same white probe the snapshot measured there: the ambient
+        /// light (and ambient probe) is scaled so the probe's ambient-only brightness matches, and the sun so its unshadowed
+        /// addition matches; the measured sun visibility (cloud shadows) is then applied. Visual mods change flight lighting in
+        /// ways a copy of the light settings misses (Scatterer's extinction, Deferred's ambient handling), so it is measured.
+        /// Each measurement is rendered in its own frame (light changes apply from the next frame) and repeated a few times,
+        /// since the response is not exactly linear.
+        /// </summary>
+        private System.Collections.IEnumerator Calibrate()
+        {
+            var s = Snapshot;
+            if (float.IsNaN(s.ProbeAmbient)) { Debug.Log($"[{ShipyardVersion.Name}] design scene: lighting not calibrated (no flight probe)"); yield break; }
+            var quad = SkyCapture.MakeProbe(ProbeLayer, out var mat);
+            if (quad == null) yield break;
+            var cam = editorCam;
+            var saved = SkyCapture.CamState.Save(cam);
+            var rt = new RenderTexture(64, 64, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
+            rt.Create();
+            var root = s.Root.transform;
+            SkyCapture.PoseProbe(quad, root.position, root.rotation * s.ProbeUpLocal, out var cp, out var cr);
+            // The editor camera itself renders the probe (its rendering path and the mods' components on it light parts),
+            // posed just before culling because the editor camera scripts move it in LateUpdate.
+            Camera.CameraCallback onPreCull = c => { if (c == cam) cam.transform.SetPositionAndRotation(cp, cr); };
+            int sunMask = Sun.cullingMask;
+            var log = new System.Text.StringBuilder();
+            float ambient = float.NaN, sunScale = 1f;
+            bool sunOn = Sun.enabled;
+            bool lampOn = WorkLamp != null && WorkLamp.enabled;
+            if (WorkLamp != null) WorkLamp.enabled = false;
+            var skyOn = SkyCamera != null && SkyCamera.enabled;
+            if (SkyCamera != null) SkyCamera.enabled = false;
+            System.Collections.IEnumerator Measure(System.Action<float> got)
+            {
+                yield return null;
+                yield return null;
+                yield return new WaitForEndOfFrame();
+                got(SkyCapture.ReadProbe(rt));
+            }
+            var otherLights = new List<(Light l, int mask)>();
+            foreach (var l in FindObjectsOfType<Light>())
+                if (l != Sun && (l.cullingMask & (1 << ProbeLayer)) != 0) { otherLights.Add((l, l.cullingMask)); l.cullingMask &= ~(1 << ProbeLayer); }
+            Camera.onPreCull += onPreCull;
+            try
+            {
+                cam.targetTexture = rt;
+                cam.rect = new Rect(0, 0, 1, 1);
+                cam.fieldOfView = 25f;
+                cam.aspect = 1f;
+                cam.cullingMask = 1 << ProbeLayer;
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                for (int it = 0; it < 8 && !restored; it++)
+                {
+                    Sun.cullingMask = sunMask & ~(1 << ProbeLayer);
+                    yield return Measure(v => ambient = v);
+                    if (restored) yield break;
+                    float k = ambient > 0.005f ? Mathf.Clamp(s.ProbeAmbient / ambient, 0.25f, 4f) : 1f;
+                    log.Append($" ambient {ambient:F3}->x{k:F2}");
+                    if (Mathf.Abs(k - 1f) > 0.02f)
+                    {
+                        // Ambient also reaches surfaces as reflections (the sky reflection cubemap, Deferred's editor probe).
+                        reflectionScale = Mathf.Clamp01(reflectionScale * k);
+                        RenderSettings.reflectionIntensity = reflectionScale;
+                        foreach (var rp in FindObjectsOfType<ReflectionProbe>())
+                        {
+                            if (!probeIntensity.ContainsKey(rp)) probeIntensity[rp] = rp.intensity;
+                            rp.intensity = probeIntensity[rp] * reflectionScale;
+                        }
+                        s.AmbientLight *= k; s.AmbientSky *= k; s.AmbientEquator *= k; s.AmbientGround *= k;
+                        var sh = s.AmbientProbe; sh *= k; s.AmbientProbe = sh;
+                        ApplyRenderSettings();
+                    }
+                    if (!sunOn || float.IsNaN(s.ProbeSunDirect)) continue;
+                    Sun.cullingMask = sunMask;
+                    Sun.intensity = s.SunIntensity * sunScale;
+                    float total = 0;
+                    yield return Measure(v => total = v);
+                    if (restored) yield break;
+                    float direct = total - ambient;
+                    float f = direct > 0.005f ? Mathf.Clamp(s.ProbeSunDirect / direct, 0.5f, 2f) : 1f;
+                    sunScale = Mathf.Clamp(sunScale * f, 0.1f, 10f);
+                    log.Append($" sun {direct:F3}->x{f:F2}");
+                }
+            }
+            finally
+            {
+                Camera.onPreCull -= onPreCull;
+                saved.Restore();
+                foreach (var (l, m) in otherLights) if (l != null) l.cullingMask = m;
+                if (SkyCamera != null) SkyCamera.enabled = skyOn;
+                if (WorkLamp != null && lampOn) WorkLamp.enabled = true;
+                if (Sun != null)
+                {
+                    Sun.cullingMask = sunMask;
+                    Sun.intensity = s.SunIntensity * sunScale * s.SunVisibility;
+                }
+                Destroy(quad);
+                Destroy(mat);
+                rt.Release();
+                Destroy(rt);
+            }
+            Debug.Log($"[{ShipyardVersion.Name}] design scene: lighting calibrated to flight (ambient target {s.ProbeAmbient:F3}, sun direct target {s.ProbeSunDirect:F3}):{log}; "
+                + $"reflections x{reflectionScale:F2} ({probeIntensity.Count} probes), sun scale {sunScale:F2} times visibility {s.SunVisibility:F2}: intensity {(Sun != null ? Sun.intensity : 0):F2}, ambient {RenderSettings.ambientLight}");
         }
 
         /// <summary>RenderSettings.customReflection (normally the VAB/SPH cubemap) from the captured sky (PLAN §6.1).</summary>

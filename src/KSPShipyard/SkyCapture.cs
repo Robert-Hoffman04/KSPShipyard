@@ -45,7 +45,7 @@ namespace KSPShipyard
         public static bool Installed(VisualMod m) =>
             AssemblyLoader.loadedAssemblies.Any(a => m.Assemblies.Contains(a.name) || m.Assemblies.Contains(a.assembly.GetName().Name));
 
-        private sealed class CamState
+        internal sealed class CamState
         {
             public Camera Cam;
             public bool Enabled;
@@ -330,7 +330,7 @@ namespace KSPShipyard
             if (quad == null) { result(float.NaN, "no probe shader", values); yield break; }
             var saved = stack.Select(CamState.Save).ToList();
             var sunShadows = sun != null ? sun.shadows : LightShadows.None;
-            bool sunEnabled = sun != null && sun.enabled;
+            int sunMask = sun != null ? sun.cullingMask : 0;
             var rt = new RenderTexture(64, 64, 24, RenderTextureFormat.ARGB32) { name = "KSPShipyard sun probe", antiAliasing = 1 };
             rt.Create();
             var cams = new HashSet<Camera>(stack);
@@ -345,6 +345,10 @@ namespace KSPShipyard
             Application.LogCallback onLog = (msg, st, type) => { if (type == LogType.Exception || type == LogType.Error) error = error ?? msg; };
             Camera.onPreCull += onPreCull;
             Application.logMessageReceived += onLog;
+            // Only the sun and the ambient light reach the probe (lamps and planet shine are left out on both sides).
+            var otherLights = new List<(Light l, int mask)>();
+            foreach (var l in UnityEngine.Object.FindObjectsOfType<Light>())
+                if (l != sun && (l.cullingMask & (1 << probeLayer)) != 0) { otherLights.Add((l, l.cullingMask)); l.cullingMask &= ~(1 << probeLayer); }
             try
             {
                 for (int i = 0; i < stack.Count; i++)
@@ -361,8 +365,10 @@ namespace KSPShipyard
                 {
                     if (sun != null)
                     {
+                        // "Sun off" leaves the probe's layer out of the sun's culling mask: the game re-enables the sun light
+                        // every frame, so switching it off has no effect.
                         sun.shadows = v == 1 ? LightShadows.None : sunShadows;
-                        sun.enabled = v != 2 && sunEnabled;
+                        sun.cullingMask = v == 2 ? sunMask & ~(1 << probeLayer) : sunMask;
                     }
                     for (int n = 0; n < 4; n++) yield return null;
                     yield return new WaitForEndOfFrame();
@@ -374,7 +380,8 @@ namespace KSPShipyard
             {
                 Camera.onPreCull -= onPreCull;
                 Application.logMessageReceived -= onLog;
-                if (sun != null) { sun.shadows = sunShadows; sun.enabled = sunEnabled; }
+                if (sun != null) { sun.shadows = sunShadows; sun.cullingMask = sunMask; }
+                foreach (var (l, m) in otherLights) if (l != null) l.cullingMask = m;
                 foreach (var st in saved) { try { st.Restore(); } catch (Exception e) { Debug.LogError($"[{ShipyardVersion.Name}] sun probe: restoring camera failed: {e}"); } }
                 UnityEngine.Object.Destroy(quad);
                 UnityEngine.Object.Destroy(mat);
@@ -392,7 +399,8 @@ namespace KSPShipyard
         public static GameObject MakeProbe(int layer, out Material mat)
         {
             mat = null;
-            var shader = Shader.Find("Standard") ?? Shader.Find("KSP/Diffuse");
+            // KSP/Diffuse, like the parts: Unity's Standard shader takes its ambient from the SH probe, KSP's shaders from the legacy ambient colour.
+            var shader = Shader.Find("KSP/Diffuse") ?? Shader.Find("Standard");
             if (shader == null) return null;
             var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
             quad.name = "KSPShipyard light probe";
