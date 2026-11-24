@@ -3,12 +3,14 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using KSPShipyard;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
-// Test-instance only: creates a sandbox save, launches generated test craft and screenshots the build area
-// (orbital hull in orbit, ground prism on the launch pad with on-craft and placed markers). Not shipped.
+// Test-instance only: creates a sandbox save and launches generated test craft. M2 (optional): screenshots the build area
+// (orbital hull in orbit, ground prism on the pad). M3: design view round trips (Exit x5, Begin x1). Not shipped.
 [KSPAddon(KSPAddon.Startup.MainMenu, false)]
 public class ShipyardDevDriver : MonoBehaviour
 {
@@ -89,8 +91,27 @@ public class ShipyardDevDriver : MonoBehaviour
             // Ground: 3 ground markers on horizontal beams near the bottom of the tank.
             File.WriteAllText(groundCraft, BuildCraft("ShipyardTestGround", GroundMarker, new[] {
                 (0f, -1.5f, 0f), (120f, -1.5f, 0f), (240f, -1.5f, 0f) }));
-            L("wrote " + orbitalCraft + " and " + groundCraft);
+            string yardCraft = Path.Combine(shipDir, "ShipyardTestYard.craft");
+            // M3 construction craft: the ground craft plus a Mk1 pod for an engineer and a radial Ore tank.
+            File.WriteAllText(yardCraft, BuildCraft("ShipyardTestYard", GroundMarker, new[] {
+                (0f, -1.5f, 0f), (120f, -1.5f, 0f), (240f, -1.5f, 0f) }, crewAndOre: true));
+            L("wrote " + orbitalCraft + ", " + groundCraft + " and " + yardCraft);
 
+            SceneManager.sceneLoaded += OnSceneLoaded;
+            if (File.Exists(Path.Combine(KSPUtil.ApplicationRootPath, "shipyard-dev-m2")))
+            {
+                var m2 = M2(orbitalCraft, groundCraft);
+                while (m2.MoveNext()) yield return m2.Current;
+            }
+            else L("M2 build-area screenshots skipped (create shipyard-dev-m2 in the KSP root to run them)");
+            var m3 = M3(yardCraft);
+            while (m3.MoveNext()) yield return m3.Current;
+        }
+
+        // ---- M2: build area in flight ----
+
+        IEnumerator M2(string orbitalCraft, string groundCraft)
+        {
             // ---- orbital ----
             Step("orbital launch");
             FlightDriver.StartWithNewLaunch(orbitalCraft, "Squad/Flags/default", "LaunchPad", new VesselCrewManifest());
@@ -158,6 +179,271 @@ public class ShipyardDevDriver : MonoBehaviour
             if (port.AreaShown) failed = true;
         }
 
+        // ---- M3: design view round trips ----
+
+        int roundTrips, roundTripsOk;
+        readonly List<string> sceneryLoads = new List<string>();
+
+        void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            L("scene loaded: '" + scene.name + "' mode " + mode);
+            if (scene.name == "VABscenery" || scene.name == "SPHscenery")
+            {
+                sceneryLoads.Add(scene.name);
+                L("FAIL-CHECK: building scenery scene '" + scene.name + "' was loaded");
+                failed = true;
+            }
+        }
+
+        IEnumerator M3(string yardCraft)
+        {
+            Step("M3 launch construction craft");
+            var manifest = VesselCrewManifest.FromConfigNode(ConfigNode.Load(yardCraft));
+            var roster = HighLogic.CurrentGame.CrewRoster;
+            ProtoCrewMember engineer = null;
+            foreach (var c in roster.Crew)
+                if (c.trait == "Engineer" && c.rosterStatus == ProtoCrewMember.RosterStatus.Available) { engineer = c; break; }
+            if (engineer == null) throw new Exception("no available engineer in the roster");
+            var pcm = manifest.GetCrewableParts()[0];
+            foreach (var c in pcm.GetPartCrew()) if (c != null) pcm.RemoveCrew(c.name);
+            pcm.AddCrewToSeat(engineer, 0);
+            L("crew manifest: " + engineer.name + " (" + engineer.trait + ") in " + pcm.PartInfo.name);
+            FlightDriver.StartWithNewLaunch(yardCraft, "Squad/Flags/default", "LaunchPad", manifest);
+            yield return WaitScene(GameScenes.FLIGHT);
+            yield return WaitVessel();
+            yield return Wait(8, "settle on the pad");
+            var v = FlightGlobals.ActiveVessel;
+            Step("M3 fill Ore");
+            foreach (var p in v.parts)
+                if (p.Resources.Contains("Ore")) { p.Resources["Ore"].amount = p.Resources["Ore"].maxAmount; L("Ore set to " + p.Resources["Ore"].amount + " in " + p.partInfo.name); }
+            L("construction craft '" + v.vesselName + "' persistentId " + v.persistentId + " situation " + v.situation + " crew "
+                + string.Join(", ", v.GetVesselCrew().ConvertAll(c => c.name + "/" + c.trait).ToArray()));
+            uint vesselId = v.persistentId;
+            var intro = FindObjectOfType<ScenarioNewGameIntro>();
+            if (intro != null) { intro.editorComplete = true; L("new-game intro: editor part marked complete"); }
+
+            for (int trip = 1; trip <= 6; trip++)
+            {
+                bool begin = trip == 6;
+                bool attachTest = trip == 1 || begin;
+                string tag = "trip " + trip + (begin ? " (Begin)" : " (Exit)");
+                Step(tag + ": design craft here");
+                var port = Port();
+                if (port == null) throw new Exception("no build port on the active vessel");
+                yield return Wait(2, "port event refresh");
+                bool evt = port.Events["DesignCraftHere"].active;
+                L(tag + ": Design craft here event active=" + evt + ", pre-check problems: [" + string.Join(" | ", DesignView.PreChecks(port, out _).ToArray()) + "]");
+                if (!evt) { failed = true; throw new Exception("Design craft here is not offered"); }
+                if (trip == 1)
+                {
+                    port.ShowBuildArea();
+                    Cam(22, 0.35f, 0.8f);
+                    yield return Wait(2, "show area");
+                    Shot("m3-0-flight-construction-craft");
+                    yield return Wait(1, "screenshot");
+                    port.HideBuildArea();
+                }
+                port.DesignCraftHere();
+                var ctx = ConstructionContext.Current;
+                if (ctx == null) throw new Exception("no construction context after Design craft here");
+                L(tag + ": context " + ctx.Describe());
+                yield return WaitScene(GameScenes.EDITOR);
+                float t = Time.realtimeSinceStartup;
+                while (ShipyardEditor.Instance == null || !ShipyardEditor.Instance.Ready)
+                {
+                    if (Time.realtimeSinceStartup - t > 90) throw new TimeoutException("design view never became ready");
+                    L("waiting for the design view...");
+                    yield return new WaitForSeconds(1);
+                }
+                // First editor visit of a new game shows the stock VAB intro; close it for the screenshots.
+                foreach (var sc in FindObjectsOfType<ScenarioNewGameIntro>()) { L("removing new-game intro tutorial"); Destroy(sc); }
+                foreach (var d in FindObjectsOfType<PopupDialog>()) { L("closing dialog '" + d.name + "'"); Destroy(d.gameObject); }
+                yield return Wait(3, "editor settle");
+                // The intro tutorial leaves its input locks behind when removed this way; drop everything but the design view's lock.
+                foreach (var key in new List<string>(InputLockManager.lockStack.Keys))
+                    if (key != ShipyardEditor.LockId) { L("removing leftover input lock '" + key + "'"); InputLockManager.RemoveControlLock(key); }
+                yield return null;
+                var ed = ShipyardEditor.Instance;
+                var el = EditorLogic.fetch;
+                var root = EditorLogic.RootPart;
+                L(tag + ": editor facility " + EditorDriver.editorFacility + ", root " + root.partInfo.name + " at " + root.transform.position + " rot " + root.transform.rotation.eulerAngles
+                    + ", ship parts " + el.ship.parts.Count + ", canBegin " + ed.CanBegin + ", launch interactable " + el.launchBtn.interactable);
+                CheckNoBuilding(tag);
+                if (root.partInfo.name != ctx.PortPartName) { L(tag + ": FAIL-CHECK root is " + root.partInfo.name + ", expected " + ctx.PortPartName); failed = true; }
+                if (el.launchBtn.interactable) { L(tag + ": FAIL-CHECK Begin enabled with only the root"); failed = true; }
+                if (trip == 1) Shot("m3-1-editor-proxy-root-only");
+
+                // Root lock: the editor refuses to delete the root.
+                if (trip == 1)
+                {
+                    EditorLogic.DeletePart(root);
+                    yield return null;
+                    bool alive = EditorLogic.RootPart == root && root != null && el.ship.parts.Contains(root);
+                    L(tag + ": root survives a delete attempt: " + alive);
+                    if (!alive) { failed = true; throw new Exception("root lock failed"); }
+                }
+
+                if (attachTest)
+                {
+                    Step(tag + ": attach a part inside the area");
+                    var inside = AttachStack(root, "fuelTankSmallFlat", "top");
+                    yield return Wait(1.5f, "area check");
+                    ed.Check();
+                    L(tag + ": inside part at " + inside.transform.position + ": outside=" + ed.OutsideParts.Count + " canBegin " + ed.CanBegin
+                        + " launch interactable " + el.launchBtn.interactable + " reasons [" + string.Join(" | ", ed.BlockReasons.ToArray()) + "]");
+                    if (!ed.CanBegin || !el.launchBtn.interactable) { L(tag + ": FAIL-CHECK Begin should be enabled with only an inside part"); failed = true; }
+                    if (trip == 1) { Shot("m3-2-inside-part-begin-enabled"); yield return Wait(1, "screenshot"); }
+
+                    if (!begin)
+                    {
+                        Step(tag + ": attach a part outside the area");
+                        var outside = AttachStack(inside, "fuelTankSmallFlat", "top");
+                        var side = Vector3.ProjectOnPlane(-el.editorCamera.transform.right, Vector3.up).normalized;
+                        outside.transform.position += side * 7f;
+                        outside.attPos0 = outside.transform.localPosition;   // like the offset gizmo, outside the prism (circumradius 4.5 m)
+                        yield return Wait(1.5f, "area check");
+                        ed.Check();
+                        bool red = ed.OutsideParts.Contains(outside) && !ed.OutsideParts.Contains(inside);
+                        L(tag + ": outside part at " + outside.transform.position + ": outside list [" + string.Join(", ", ed.OutsideParts.ConvertAll(p => p.partInfo.name + "@" + p.transform.position).ToArray())
+                            + "] highlight " + outside.HighlightActive + " canBegin " + ed.CanBegin + " launch interactable " + el.launchBtn.interactable
+                            + " reasons [" + string.Join(" | ", ed.BlockReasons.ToArray()) + "]");
+                        if (!red || ed.CanBegin || el.launchBtn.interactable) { L(tag + ": FAIL-CHECK outside part must be red and block Begin"); failed = true; }
+                        // Pressing the (disabled) Begin must not leave the editor.
+                        ed.BeginConstruction();
+                        yield return Wait(1, "begin refused");
+                        L(tag + ": still in editor after refused Begin: " + (HighLogic.LoadedScene == GameScenes.EDITOR));
+                        yield return Wait(2, "camera move");
+                        L(tag + ": at screenshot: outside part at " + outside.transform.position + " visible renderers " + Array.FindAll(outside.GetComponentsInChildren<Renderer>(), r => r.isVisible).Length + ", camera " + el.editorCamera.transform.position + " fwd " + el.editorCamera.transform.forward
+                            + " rends [" + string.Join("; ", Array.ConvertAll(outside.GetComponentsInChildren<Renderer>(true), r => r.name + " L" + r.gameObject.layer + " en " + r.enabled + " act " + r.gameObject.activeInHierarchy + " c " + r.bounds.center + " vp " + el.editorCamera.WorldToViewportPoint(r.bounds.center))) + "]");
+                        Shot("m3-3-outside-part-red-begin-disabled");
+                        yield return Wait(1, "screenshot");
+                        ed.enabled = false; outside.SetHighlightDefault(); outside.SetHighlight(false, false);
+                        yield return Wait(1, "diag");
+                        Shot("diag-no-highlight");
+                        yield return Wait(1, "screenshot");
+                        ed.enabled = true;
+
+                        Step(tag + ": remove the outside part");
+                        RemovePart(outside);
+                        yield return Wait(1.5f, "area check");
+                        ed.Check();
+                        L(tag + ": after removal: outside=" + ed.OutsideParts.Count + " parts " + el.ship.parts.Count + " canBegin " + ed.CanBegin + " launch interactable " + el.launchBtn.interactable);
+                        if (!ed.CanBegin || !el.launchBtn.interactable) { L(tag + ": FAIL-CHECK Begin should be enabled again"); failed = true; }
+                        Shot("m3-4-outside-removed-begin-enabled");
+                    }
+                    else Shot("m3-5-begin-trip-before-begin");
+                }
+
+                yield return Wait(1.5f, "last screenshot");
+                Step(tag + (begin ? ": press Begin construction" : ": press Exit"));
+                if (begin) el.launchBtn.onClick.Invoke();
+                else el.exitBtn.onClick.Invoke();
+                yield return WaitScene(GameScenes.FLIGHT);
+                yield return WaitVessel();
+                yield return Wait(3, "flight settle");
+                var av = FlightGlobals.ActiveVessel;
+                bool same = av.persistentId == ctx.VesselPersistentId && av.persistentId == vesselId;
+                roundTrips++;
+                if (same) roundTripsOk++;
+                L(tag + ": back in flight: active vessel '" + av.vesselName + "' persistentId " + av.persistentId + " vs context " + ctx.VesselPersistentId
+                    + " -> " + (same ? "SAME" : "DIFFERENT") + "; context now " + (ConstructionContext.Current == null ? "cleared" : "STILL SET")
+                    + "; round trips ok " + roundTripsOk + "/" + roundTrips);
+                if (!same || ConstructionContext.Current != null) failed = true;
+                if (begin)
+                {
+                    var sc = ShipyardScenario.Instance;
+                    var job = sc?.JobForPort(ctx.PortPartPersistentId);
+                    L(tag + ": scenario jobs " + (sc == null ? "no scenario" : sc.Jobs.Count.ToString()) + "; job for port: " + (job == null ? "none" : job.Describe()));
+                    if (job == null || job.State != JobState.Pending || job.VesselPersistentId != vesselId || job.PartCount != 1) { L(tag + ": FAIL-CHECK no matching Pending job"); failed = true; }
+                    yield return Wait(2, "port event refresh");
+                    var port2 = Port();
+                    L(tag + ": Design craft here offered after Begin: " + port2.Events["DesignCraftHere"].active + " (expected False: the port has a job)");
+                    if (port2.Events["DesignCraftHere"].active) failed = true;
+                    Shot("m3-6-flight-after-begin");
+                }
+            }
+            L("M3 result: " + roundTripsOk + "/" + roundTrips + " round trips returned to the same vessel; scenery scene loads: " + sceneryLoads.Count);
+        }
+
+        void CheckNoBuilding(string tag)
+        {
+            var names = new List<string>();
+            for (int i = 0; i < SceneManager.sceneCount; i++) names.Add(SceneManager.GetSceneAt(i).name);
+            var standIn = GameObject.Find(EditorDriver.editorFacility == EditorFacility.SPH ? "SPHscenery" : "VABscenery");
+            int standInRenderers = standIn != null ? standIn.GetComponentsInChildren<Renderer>(true).Length : -1;
+            int standInColliders = standIn != null ? standIn.GetComponentsInChildren<Collider>(true).Length : -1;
+            // Every renderer in the loaded scenes that isn't on a part, our build-area drawing or UI.
+            var foreign = new List<string>();
+            foreach (var r in FindObjectsOfType<Renderer>())
+            {
+                if (r.GetComponentInParent<Part>() != null) continue;
+                if (r.gameObject.layer == 5 || r.GetType().Name == "ParticleSystemRenderer") continue;
+                var top = r.transform.root.name;
+                if (top.StartsWith("KSPShipyard") || top == "_UIMaster") continue;
+                foreign.Add(top + "/" + r.name);
+            }
+            L(tag + ": scenes [" + string.Join(", ", names.ToArray()) + "], stand-in '" + (standIn != null ? standIn.name : "none") + "' renderers " + standInRenderers
+                + " colliders " + standInColliders + ", non-part renderers " + foreign.Count + (foreign.Count > 0 ? ": " + string.Join(", ", foreign.GetRange(0, Math.Min(15, foreign.Count)).ToArray()) : ""));
+            if (names.Contains("VABscenery") || names.Contains("SPHscenery") || standInRenderers != 0) { L(tag + ": FAIL-CHECK building present"); failed = true; }
+        }
+
+        static readonly BindingFlags Any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+
+        /// <summary>Spawns a part and attaches its bottom node to the parent's node, through EditorLogic's own attachPart.</summary>
+        static Part AttachStack(Part parent, string partName, string parentNode)
+        {
+            var el = EditorLogic.fetch;
+            var ap = PartLoader.getPartInfoByName(partName);
+            var p = UnityEngine.Object.Instantiate(ap.partPrefab);
+            p.gameObject.SetActive(true);
+            p.name = ap.name;
+            p.partInfo = ap;
+            p.persistentId = FlightGlobals.CheckPartpersistentId(p.persistentId, p, false, true);
+            p.InitializeModules();
+            var pn = parent.FindAttachNode(parentNode);
+            var cn = p.FindAttachNode("bottom");
+            p.transform.rotation = parent.transform.rotation;
+            p.transform.position = parent.transform.TransformPoint(pn.position) - p.transform.TransformVector(cn.position);
+            var attType = typeof(EditorLogic).Assembly.GetType("Attachment");
+            var att = Activator.CreateInstance(attType, true);
+            attType.GetField("possible").SetValue(att, true);
+            attType.GetField("mode").SetValue(att, AttachModes.STACK);
+            attType.GetField("potentialParent").SetValue(att, parent);
+            attType.GetField("caller").SetValue(att, p);
+            attType.GetField("callerPartNode").SetValue(att, cn);
+            attType.GetField("otherPartNode").SetValue(att, pn);
+            attType.GetField("position").SetValue(att, p.transform.position);
+            attType.GetField("rotation").SetValue(att, p.transform.rotation);
+            typeof(EditorLogic).GetMethod("attachPart", Any).Invoke(el, new[] { p, att });
+            p.gameObject.SetLayerRecursive(0, true, 2097152);
+            GameEvents.onEditorPartEvent.Fire(ConstructionEventType.PartAttached, p);
+            GameEvents.onEditorShipModified.Fire(el.ship);
+            L("attached " + p.partInfo.name + " to " + parent.partInfo.name + " node " + parentNode + " at " + p.transform.position + "; ship parts " + el.ship.parts.Count);
+            return p;
+        }
+
+        static void RemovePart(Part p)
+        {
+            var el = EditorLogic.fetch;
+            typeof(EditorLogic).GetMethod("detachPart", Any).Invoke(el, new object[] { p });
+            // deletePart directly: EditorLogic.DeletePart assumes a part held by the mouse.
+            typeof(EditorLogic).GetMethod("deletePart", Any).Invoke(el, new object[] { p, false, true });
+            GameEvents.onEditorPartEvent.Fire(ConstructionEventType.PartDeleted, p);
+            GameEvents.onEditorShipModified.Fire(el.ship);
+            L("removed " + p.name + "; ship parts " + el.ship.parts.Count);
+        }
+
+        /// <summary>Waits while logging a heartbeat each second (launch-test.sh stops on 90 s without log output).</summary>
+        IEnumerator Wait(float seconds, string what)
+        {
+            float end = Time.realtimeSinceStartup + seconds;
+            while (Time.realtimeSinceStartup < end)
+            {
+                yield return new WaitForSeconds(Math.Min(1f, end - Time.realtimeSinceStartup));
+                if (Time.realtimeSinceStartup < end) L("  waiting: " + what);
+            }
+        }
+
         static ModuleShipyardPort Port() => FlightGlobals.ActiveVessel?.FindPartModuleImplementing<ModuleShipyardPort>();
 
         static void LogReport(string label)
@@ -219,7 +505,7 @@ public class ShipyardDevDriver : MonoBehaviour
         /// Rockomax X200-32 tank (root) with a Clamp-O-Tron on top. Each marker sits at the outer end of a 3.2 m I-beam
         /// surface-attached to the tank at (angle, height), tilted up by elev degrees, so the area is larger than the tank.
         /// </summary>
-        static string BuildCraft(string name, string marker, (float angle, float y, float elev)[] markers)
+        static string BuildCraft(string name, string marker, (float angle, float y, float elev)[] markers, bool crewAndOre = false)
         {
             var root = new Vector3(0, 10, 0);
             const string tank = "Rockomax32.BW_1", dock = "dockingPort2_2";
@@ -229,7 +515,19 @@ public class ShipyardDevDriver : MonoBehaviour
               .Append("steamPublishedFileId = 0\npersistentId = 1\nrot = 0,0,0,1\nmissionFlag = Squad/Flags/default\nvesselType = Ship\n");
             var tankLinks = new List<string> { dock };
             for (int i = 0; i < markers.Length; i++) tankLinks.Add("structuralIBeam2_" + (20 + i));
-            Part(sb, tank, root, Quaternion.identity, Vector3.zero, 0, tankLinks, new[] { "top," + dock }, null);
+            const string pod = "mk1pod.v2_30", ore = "RadialOreTank_31";
+            if (crewAndOre) { tankLinks.Add(pod); tankLinks.Add(ore); }
+            Part(sb, tank, root, Quaternion.identity, Vector3.zero, 0, tankLinks,
+                crewAndOre ? new[] { "top," + dock, "bottom," + pod } : new[] { "top," + dock }, null);
+            if (crewAndOre)
+            {
+                // Mk1 pod (for an engineer) under the tank, radial Ore tank on the tank's side between two marker beams.
+                var podPos = new Vector3(0, -1.86f - 0.6423756f, 0);
+                Part(sb, pod, root + podPos, Quaternion.identity, podPos, 0, new List<string>(), new[] { "top," + tank }, null);
+                var radial = new Vector3(Mathf.Cos(60 * Mathf.Deg2Rad), 0, Mathf.Sin(60 * Mathf.Deg2Rad));
+                var orePos = radial * 1.45f;
+                Part(sb, ore, root + orePos, Quaternion.LookRotation(-radial, Vector3.up), orePos, 1, new List<string>(), new string[0], "srfAttach," + tank);
+            }
             Part(sb, dock, root + new Vector3(0, 1.86f, 0), Quaternion.identity, new Vector3(0, 1.86f, 0), 0, new List<string>(), new[] { "bottom," + tank }, null);
             for (int i = 0; i < markers.Length; i++)
             {
@@ -270,6 +568,7 @@ public class ShipyardDevDriver : MonoBehaviour
             {
                 if (Time.realtimeSinceStartup - t > 180) throw new TimeoutException("waiting for scene " + s);
                 yield return new WaitForSeconds(1);
+                L("  waiting for scene " + s + " (now " + HighLogic.LoadedScene + ")");
             }
             L("in " + s);
         }
@@ -281,6 +580,7 @@ public class ShipyardDevDriver : MonoBehaviour
             {
                 if (Time.realtimeSinceStartup - t > 120) throw new TimeoutException("waiting for an unpacked active vessel");
                 yield return new WaitForSeconds(1);
+                L("  waiting for an unpacked active vessel");
             }
             L("active vessel '" + FlightGlobals.ActiveVessel.vesselName + "' " + FlightGlobals.ActiveVessel.situation);
         }

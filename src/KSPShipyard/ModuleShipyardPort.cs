@@ -12,9 +12,46 @@ namespace KSPShipyard
 
         public bool AreaShown => ShipyardFlight.Instance != null && ShipyardFlight.Instance.ShownPort == this;
 
+        /// <summary>Editor style for this port's design view (PLAN §6.1): VAB (default) or SPH.</summary>
+        [KSPField(isPersistant = true)]
+        public bool designInSPH;
+
+        public bool DesignInSPH => designInSPH;
+
+        private float nextDesignCheck;
+        private bool designAvailable;
+
         public override void OnStart(StartState state)
         {
             UpdateEvents();
+        }
+
+        [KSPEvent(guiActive = true, guiName = "#KSPShipyard_DesignCraftHere", active = false)]
+        public void DesignCraftHere()
+        {
+            DesignView.Enter(this);
+        }
+
+        [KSPEvent(guiActive = true, guiActiveEditor = true, guiName = "#KSPShipyard_DesignStyleVAB")]
+        public void ToggleDesignStyle()
+        {
+            designInSPH = !designInSPH;
+            UpdateEvents();
+        }
+
+        // "Design craft here" is shown only when the port is free and its build area is valid (checked once a second).
+        public void Update()
+        {
+            if (!HighLogic.LoadedSceneIsFlight || vessel == null || vessel != FlightGlobals.ActiveVessel) return;
+            if (Time.unscaledTime < nextDesignCheck) return;
+            nextDesignCheck = Time.unscaledTime + 1f;
+            bool ok = IsPortFree(out _) && ShipyardScenario.Instance?.JobForPort(part.persistentId) == null
+                && BuildAreaCollector.Collect(this, ShipyardConfig.Settings).Ok;
+            if (ok != designAvailable)
+            {
+                designAvailable = ok;
+                UpdateEvents();
+            }
         }
 
         [KSPEvent(guiActive = true, guiActiveUnfocused = true, unfocusedRange = 20f, guiName = "#KSPShipyard_ShowBuildArea")]
@@ -38,6 +75,8 @@ namespace KSPShipyard
             bool shown = AreaShown;
             Events[nameof(ShowBuildArea)].active = HighLogic.LoadedSceneIsFlight && !shown;
             Events[nameof(HideBuildArea)].active = HighLogic.LoadedSceneIsFlight && shown;
+            Events[nameof(DesignCraftHere)].active = HighLogic.LoadedSceneIsFlight && designAvailable;
+            Events[nameof(ToggleDesignStyle)].guiName = Localizer.Format(designInSPH ? "#KSPShipyard_DesignStyleSPH" : "#KSPShipyard_DesignStyleVAB");
         }
 
         /// <summary>True when nothing is docked or attached to the port's outward node.</summary>

@@ -18,6 +18,9 @@ namespace KSPShipyard
             Debug.Log($"[{Geometry.ShipyardVersion.Name}] loaded v{version}");
             LogGeometrySelfTest();
             new Harmony(HarmonyId).PatchAll(typeof(ShipyardLoader).Assembly);
+            // Every scene load is logged, so a run's log shows whether the VAB/SPH scenery was ever loaded.
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded += (scene, mode) =>
+                Debug.Log($"[{Geometry.ShipyardVersion.Name}] scene loaded: '{scene.name}' ({mode})");
         }
 
         // Proves the geometry library runs in KSP's Mono.
