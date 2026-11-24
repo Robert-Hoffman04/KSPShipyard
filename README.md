@@ -1,9 +1,13 @@
-# Shipyard (working name)
+# KSPShipyard
 
 A KSP 1.12 mod for building craft from other craft. A *construction craft* with an empty
-docking port, materials and engineers builds an *assembled craft* onto that port, inside a
-build area defined by orbital or ground marker parts. You design it with the VAB/SPH tools,
-then it takes materials, engineers and time to build.
+docking port, resources and engineers builds an *assembled craft* onto that port, inside a
+build area defined by orbital or ground marker parts.
 
-Status: planning. See [docs/PLAN.md](docs/PLAN.md) for the design and milestones, and
-[docs/investigation.md](docs/investigation.md) for the KSP internals it relies on.
+You design it with the VAB/SPH editor tools, in a static recreation of where the
+construction craft really is (the VAB/SPH building is never loaded). It costs Ore by default
+(configurable) plus every resource the design contains, and takes engineer time to build.
+Cancelling refunds everything in full.
+
+Status: planning. [docs/PLAN.md](docs/PLAN.md) is the approved specification (read-only).
+[docs/investigation.md](docs/investigation.md) covers the KSP internals it relies on.

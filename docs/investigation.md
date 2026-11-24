@@ -34,11 +34,31 @@ ilspycmd -t EditorLogic $M/Assembly-CSharp.dll -r $M > ref-decomp/EditorLogic.cs
   So Shipyard can swap listeners without Harmony.
 - Launch path: `launchVessel(site)` → `ShipConstruction.CreateBackup(ship)` → (dialogs) →
   `goForLaunch()` → `FlightDriver.StartWithNewLaunch(savedCraftPath, FlagURL, site, ShipManifest)`.
+- `EditorDriver.Awake` loads the building with
+  `SceneManager.LoadScene("VABscenery"|"SPHscenery", LoadSceneMode.Additive)`. It also turns
+  `VABCamera`/`SPHCamera` on or off on the scene's `EditorCamera`.
+- `EditorDriver.Start` (a coroutine) does the following:
+  - `GamePersistence.LoadGame("persistent", ...).Load()`: entering the editor reloads the
+    persistent save, so it must be saved first.
+  - Busy-waits for `GameObject.Find("VABCrew"/"SPHCrew")`, then for the scenery root
+    `"VABscenery"/"SPHscenery"`.
+  - Reads `UpgradeableInteriorScene` from the root's children. Level 2 VAB also looks up
+    `model_props`, `model_vab_prop_truck_01` and `model_vab_elevators`.
+  - Then calls `EditorBounds.CenterSceneryOrigin(root)`.
+  - Also sets `RenderSettings.customReflection` to `vabCamera.VABReflection` /
+    `sphCamera.SPHReflection`.
+
+  A stand-in hierarchy with those names lets the editor start without the building.
+- `EditorBounds` (public static `Instance`) has public fields for the camera and placement
+  limits: `constructionBounds`, `cameraOffsetBounds`, `cameraStartDistance`,
+  `cameraMinDistance`, `cameraMaxDistance`, `rootPartSpawnPoint`, `sceneryCenter`, plus
+  `SetExtents`.
 - `EditorDriver.StartAndLoadVessel(fullFilePath, facility)` opens the editor with a craft
   loaded. KSPOnDemandTextures' devdriver already uses it successfully.
 
 ## Ship construction and spawning
 
+- `ShipConstruct.GetShipMass(out dryMass, out fuelMass)` gives the design's dry mass for material cost.
 - `ShipConstruct.SaveShip() : ConfigNode` and `ShipConstruct.LoadShip(ConfigNode[, uint persistentID])`.
 - `ShipConstruction.AssembleForLaunch(ship, landedAt, displayLandedAt, flag, game, crew)` is
   public; it calls the internal overload below with `isLanded: true`.
@@ -76,6 +96,8 @@ ilspycmd -t EditorLogic $M/Assembly-CSharp.dll -r $M > ref-decomp/EditorLogic.cs
   already reference it.
 - CommunityResourcePack v112.0.1 is installed and defines `MaterialKits` (the plan's default
   material).
+- Visual mods that hook cameras (these matter for the snapshot): Scatterer, StockVolumetricClouds,
+  Deferred, ParallaxContinued (+ OuterParallax), Kopernicus.
 - Not installed: Extraplanetary Launchpads, KIS/KAS, Kerbal Construction Time.
 
 ## Prior art
