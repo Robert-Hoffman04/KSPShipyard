@@ -51,6 +51,8 @@ namespace KSPShipyard
             }
             var facility = port.DesignInSPH ? EditorFacility.SPH : EditorFacility.VAB;
             var ctx = ConstructionContext.Capture(port, report, ShipyardConfig.Settings, facility);
+            try { ctx.Snapshot = SceneSnapshot.Capture(port, ctx, ShipyardConfig.Settings); }
+            catch (System.Exception e) { Debug.LogError($"[{ShipyardVersion.Name}] scene snapshot failed; the design view will have an empty background: {e}"); }
             ConstructionContext.Set(ctx);
 
             // EditorDriver.Start reloads "persistent", so it must hold the current state; the backup is for the player.

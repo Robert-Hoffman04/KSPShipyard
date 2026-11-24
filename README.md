@@ -9,7 +9,7 @@ construction craft really is (the VAB/SPH building is never loaded). It costs Or
 (configurable) plus every resource the design contains, and takes engineer time to build.
 Cancelling refunds everything in full (if storage is too full, it warns you what would be lost first).
 
-Status: in development (M2: marker parts, build ports and *Show build area* in flight). [docs/PLAN.md](docs/PLAN.md) is the approved specification (read-only).
+Status: in development (M4 phase 1: the design view shows a static snapshot of the real location: sky, terrain, nearby vessels, lighting; stock visuals). [docs/PLAN.md](docs/PLAN.md) is the approved specification (read-only).
 [docs/investigation.md](docs/investigation.md) covers the KSP internals it relies on.
 
 ## Build and deploy

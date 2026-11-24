@@ -8,7 +8,7 @@ namespace KSPShipyard
 {
     /// <summary>
     /// What the design view needs from flight (docs/PLAN.md §5), captured at "Design craft here" and carried across the
-    /// scene switch in <see cref="Current"/> (mirrored in <see cref="ShipyardScenario"/>). M3: no scene snapshot yet.
+    /// scene switch in <see cref="Current"/> (mirrored in <see cref="ShipyardScenario"/>). The scene snapshot is not persisted.
     /// </summary>
     public sealed class ConstructionContext
     {
@@ -19,6 +19,7 @@ namespace KSPShipyard
 
         public static void Set(ConstructionContext c)
         {
+            if (Current != null && Current != c) Current.DisposeSnapshot();
             Current = c;
             Debug.Log($"[{ShipyardVersion.Name}] construction context set: {c.Describe()}");
         }
@@ -27,6 +28,7 @@ namespace KSPShipyard
         {
             if (Current == null) return;
             Debug.Log($"[{ShipyardVersion.Name}] construction context cleared ({why})");
+            Current.DisposeSnapshot();
             Current = null;
         }
 
@@ -52,6 +54,14 @@ namespace KSPShipyard
         /// <summary>Experience level of each engineer aboard.</summary>
         public List<int> EngineerLevels = new List<int>();
         public double CapturedUT;
+        /// <summary>The static scene (PLAN §6.2); in memory only, so a context restored from the save has none.</summary>
+        public SceneSnapshot Snapshot;
+
+        public void DisposeSnapshot()
+        {
+            Snapshot?.Dispose();
+            Snapshot = null;
+        }
 
         public int Engineers => EngineerLevels.Count;
 

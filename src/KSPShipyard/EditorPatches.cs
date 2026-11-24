@@ -128,6 +128,8 @@ namespace KSPShipyard
     /// </summary>
     internal static class SceneryStandIn
     {
+        internal const string BackgroundCameraName = "KSPShipyard background clear";
+
         internal static void Create(string sceneName, ConstructionContext ctx)
         {
             bool vab = sceneName == "VABscenery";
@@ -152,7 +154,18 @@ namespace KSPShipyard
             bounds.sceneryCenter = center.transform;
             ApplyBounds(bounds, ctx);
 
-            // Light so the craft is visible (M4 reproduces the real sun).
+            // Without the building nothing covers the background, and the editor's main camera doesn't clear colour: a camera
+            // behind everything clears every frame from the start, so nothing leaves trails before (or after) the static scene.
+            var clearGo = new GameObject(BackgroundCameraName);
+            clearGo.transform.SetParent(root.transform, false);
+            var clearCam = clearGo.AddComponent<Camera>();
+            clearCam.clearFlags = CameraClearFlags.SolidColor;
+            clearCam.backgroundColor = new Color(0.09f, 0.11f, 0.15f);
+            clearCam.cullingMask = 0;
+            clearCam.depth = -100;
+            clearCam.useOcclusionCulling = false;
+
+            // Light so the craft is visible without a snapshot (the static scene replaces it with the real sun).
             var lightGo = new GameObject("KSPShipyard design light");
             lightGo.transform.SetParent(root.transform, false);
             lightGo.transform.rotation = Quaternion.Euler(50f, -35f, 0f);

@@ -31,6 +31,9 @@ namespace KSPShipyard
         public const string LockId = "KSPShipyard_DesignView";
         private const float CheckInterval = 0.25f;
         public static readonly Color OutsideColor = new Color(1f, 0.1f, 0.05f);
+        public static readonly Color OverlapColor = new Color(1f, 0.85f, 0.1f);
+        /// <summary>Boxes must interpenetrate by more than this (m) to count as an overlap, so parts touching the craft don't warn.</summary>
+        public const float OverlapTolerance = 0.05f;
 
         public static ShipyardEditor Instance { get; private set; }
 
@@ -39,6 +42,10 @@ namespace KSPShipyard
         public BuildVolume Volume { get; private set; }
         public DesignCost Cost { get; private set; }
         public readonly List<Part> OutsideParts = new List<Part>();
+        /// <summary>Parts overlapping the snapshot of the construction craft (PLAN §7.2): a warning only.</summary>
+        public readonly List<Part> OverlapParts = new List<Part>();
+        public DesignScene Scene { get; private set; }
+        private bool uiHidden;
         /// <summary>Why Begin is disabled; empty when it can be pressed.</summary>
         public readonly List<string> BlockReasons = new List<string>();
         public bool CanBegin => Ready && BlockReasons.Count == 0;
@@ -100,14 +107,23 @@ namespace KSPShipyard
             InputLockManager.SetControlLock(ControlTypes.EDITOR_NEW | ControlTypes.EDITOR_CREW, LockId);
             if (el.editorScreen == EditorScreen.Crew) el.SelectPanelParts();
 
-            // Empty background instead of the building (M4 adds the static scene). Only the editor's main camera clears.
-            if (el.editorCamera != null)
+            foreach (var cam in Camera.allCameras)
+                Debug.Log($"[{ShipyardVersion.Name}] camera '{cam.name}' depth {cam.depth} clear {cam.clearFlags} mask 0x{cam.cullingMask:X} pos {cam.transform.position} fwd {cam.transform.forward}");
+            if (Context.Snapshot != null && Context.Snapshot.Root != null && el.editorCamera != null)
             {
+                // The static scene of the real location (PLAN §6), on the build port frame.
+                float lampRange = EditorBounds.Instance != null ? EditorBounds.Instance.cameraMaxDistance * 2.5f : 120f;
+                Scene = DesignScene.Create(Context.Snapshot, el.editorCamera, FrameWorldPosition, FrameWorldRotation, lampRange);
+            }
+            else if (el.editorCamera != null)
+            {
+                // No snapshot (e.g. the context came back from the save): an empty background.
+                Debug.LogWarning($"[{ShipyardVersion.Name}] design view without a scene snapshot");
                 el.editorCamera.clearFlags = CameraClearFlags.SolidColor;
                 el.editorCamera.backgroundColor = new Color(0.09f, 0.11f, 0.15f);
             }
-            foreach (var cam in Camera.allCameras)
-                Debug.Log($"[{ShipyardVersion.Name}] camera '{cam.name}' depth {cam.depth} clear {cam.clearFlags} mask 0x{cam.cullingMask:X} pos {cam.transform.position} fwd {cam.transform.forward}");
+            GameEvents.onHideUI.Add(OnHideUI);
+            GameEvents.onShowUI.Add(OnShowUI);
 
             areaVisual = BuildAreaVisual.Create("KSPShipyard design build area", Context.Mode, Context.Points, Volume,
                 BuildAreaVisual.EditorGroundDisplayHeight, 0.07f);
@@ -151,6 +167,9 @@ namespace KSPShipyard
         {
             if (Instance != this) return;
             Instance = null;
+            GameEvents.onHideUI.Remove(OnHideUI);
+            GameEvents.onShowUI.Remove(OnShowUI);
+            if (Scene != null) Destroy(Scene.gameObject);
             InputLockManager.RemoveControlLock(LockId);
             BuildAreaVisual.Destroy(areaVisual);
             // Leaving the editor any way at all ends the context, so the next normal VAB/SPH visit loads the building.
@@ -162,6 +181,15 @@ namespace KSPShipyard
             ? EditorLogic.RootPart.transform.TransformPoint(Context.FrameLocalPosition) : layout.FramePosition;
         public Quaternion FrameWorldRotation => EditorLogic.RootPart != null
             ? EditorLogic.RootPart.transform.rotation * Context.FrameLocalRotation : layout.FrameRotation;
+
+        /// <summary>Shows or hides the build area drawing (the dev driver hides it for flight/design comparison shots).</summary>
+        public void SetAreaVisible(bool visible)
+        {
+            if (areaVisual != null) areaVisual.SetActive(visible);
+        }
+
+        private void OnHideUI() => uiHidden = true;
+        private void OnShowUI() => uiHidden = false;
 
         public void ApplyButtons()
         {
@@ -207,6 +235,16 @@ namespace KSPShipyard
                         }
                 }
             }
+            OverlapParts.Clear();
+            var boxes = Context.Snapshot?.CraftBoxes;
+            if (boxes != null && boxes.Count > 0)
+            {
+                var toWorld = Matrix4x4.TRS(FrameWorldPosition, FrameWorldRotation, Vector3.one);
+                var craft = boxes.Select(b => b.Transformed(toWorld)).ToList();
+                foreach (var p in parts)
+                    if (PartBoxes(p).Any(pb => craft.Any(cb => Obb.Overlap(pb, cb, OverlapTolerance))))
+                        OverlapParts.Add(p);
+            }
             UpdateRed();
 
             Cost = ComputeCost(parts, Context);
@@ -224,13 +262,24 @@ namespace KSPShipyard
             }
             ApplyButtons();
 
-            var summary = $"parts {parts.Count} outside [{string.Join(", ", OutsideParts.Select(p => p.partInfo.name))}] dry {Cost.DryMass:F3} t "
+            var summary = $"parts {parts.Count} outside [{string.Join(", ", OutsideParts.Select(p => p.partInfo.name))}] overlap [{string.Join(", ", OverlapParts.Select(p => p.partInfo.name))}] dry {Cost.DryMass:F3} t "
                 + $"work {Cost.WorkHours:F1} h cost [{string.Join(", ", Cost.Total.Select(kv => kv.Key + " " + kv.Value.ToString("F2", CultureInfo.InvariantCulture)))}] "
                 + $"canBegin {CanBegin} reasons [{string.Join(" | ", BlockReasons)}]";
             if (summary != lastLogged)
             {
                 lastLogged = summary;
                 Debug.Log($"[{ShipyardVersion.Name}] design check: {summary}");
+            }
+        }
+
+        /// <summary>World-space boxes of a part's visible meshes (tighter than colliders, and editor parts don't always have theirs on).</summary>
+        public static IEnumerable<Obb> PartBoxes(Part p)
+        {
+            foreach (var mf in p.GetComponentsInChildren<MeshFilter>(false))
+            {
+                var r = mf.GetComponent<MeshRenderer>();
+                if (mf.sharedMesh == null || r == null || !r.enabled || mf.GetComponentInParent<Part>() != p) continue;   // not child parts
+                yield return Obb.From(mf.transform.localToWorldMatrix, mf.sharedMesh.bounds);
             }
         }
 
@@ -271,6 +320,7 @@ namespace KSPShipyard
         private void UpdateRed()
         {
             var want = new HashSet<Part>(OutsideParts);
+            want.UnionWith(OverlapParts);
             foreach (var p in redParts.ToList())
             {
                 if (p != null && want.Contains(p)) continue;
@@ -285,7 +335,7 @@ namespace KSPShipyard
             foreach (var p in want)
             {
                 // Re-applied every check: the editor resets highlights on hover and selection.
-                p.SetHighlightColor(OutsideColor);
+                p.SetHighlightColor(OutsideParts.Contains(p) ? OutsideColor : OverlapColor);
                 p.SetHighlightType(Part.HighlightType.AlwaysOn);
                 p.SetHighlight(true, false);
                 redParts.Add(p);
@@ -369,7 +419,7 @@ namespace KSPShipyard
 
         // ---- cost panel ----
 
-        private GUIStyle boxStyle, labelStyle, badStyle, goodStyle, headStyle;
+        private GUIStyle boxStyle, labelStyle, badStyle, goodStyle, headStyle, warnStyle, buttonStyle;
         private Rect panelRect = new Rect(0, 0, 0, 0);
 
         private static string Hours(double h)
@@ -380,7 +430,7 @@ namespace KSPShipyard
 
         private void OnGUI()
         {
-            if (!Ready || Cost == null || leaving) return;
+            if (!Ready || Cost == null || leaving || uiHidden) return;
             if (boxStyle == null)
             {
                 boxStyle = new GUIStyle(GUI.skin.box) { padding = new RectOffset(10, 10, 8, 8) };
@@ -391,6 +441,9 @@ namespace KSPShipyard
                 badStyle.normal.textColor = new Color(1f, 0.45f, 0.35f);
                 goodStyle = new GUIStyle(labelStyle);
                 goodStyle.normal.textColor = new Color(0.55f, 1f, 0.55f);
+                warnStyle = new GUIStyle(labelStyle);
+                warnStyle.normal.textColor = OverlapColor;
+                buttonStyle = new GUIStyle(GUI.skin.toggle) { fontSize = 13 };
             }
             float w = 340;
             GUILayout.BeginArea(new Rect(Screen.width - w - 12, 64, w, Screen.height - 150));
@@ -415,6 +468,13 @@ namespace KSPShipyard
             if (Volume == null) GUILayout.Label("Build area: not valid", badStyle);
             else if (OutsideParts.Count == 0) GUILayout.Label("Build area: all parts inside", goodStyle);
             else GUILayout.Label($"Build area: {OutsideParts.Count} part(s) outside (red)", badStyle);
+            if (OverlapParts.Count > 0)
+                GUILayout.Label($"Warning: {OverlapParts.Count} part(s) overlap the construction craft (yellow). This does not block construction.", warnStyle);
+            if (Scene != null && Scene.WorkLamp != null)
+            {
+                bool on = GUILayout.Toggle(Scene.WorkLampOn, " Work lamp", buttonStyle);
+                if (on != Scene.WorkLampOn) Scene.WorkLampOn = on;
+            }
             GUILayout.Space(4);
             if (CanBegin) GUILayout.Label("Ready: press Launch to <b>Begin construction</b>.", goodStyle);
             else
