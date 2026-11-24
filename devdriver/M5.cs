@@ -26,7 +26,7 @@ public partial class ShipyardDevDriver
             Check(app != null && app.appLauncherButton != null && vis.Contains(app.appLauncherButton) && app.gameObject.scene == EditorHost.Scene,
                 M + " app: the Shipyard button is in KSP's launcher, its app in the editor scene");
             if (app == null || app.appLauncherButton == null) yield break;
-            app.appLauncherButton.SetTrue(true);
+            ClickLauncher(app.appLauncherButton);
             yield return Wait(1.5f, "shipyard app");
             var s = DesignSession.Instance;
             s.Check();
@@ -57,24 +57,55 @@ public partial class ShipyardDevDriver
             yield return null;
             bool on = area != null && area.activeSelf && ShipyardScenario.Instance.ShowAreaInEditor;
             Check(before && off && on, M + " app: the toggle hides and shows the build-area outline (" + before + "/" + off + "/" + on + ")");
-            // Next to Engineer's Report for a style comparison.
+            // Stock rule: only one launcher app panel is open at a time (the launcher's mutually exclusive toggles).
+            // Driven by real pointer clicks on the buttons, so stock's own click path decides.
+            string m = M.ToLowerInvariant().Replace(' ', '-');
+            Shot(m + "-app-panel");
+            yield return Wait(1.5f, "screenshot");
             var er = EngineersReport.Instance;
-            ApplicationLauncher.Instance.DisableMutuallyExclusive(app.appLauncherButton);
-            if (er != null && er.appLauncherButton != null) er.appLauncherButton.SetTrue(true);
-            yield return Wait(1.5f, "both panels");
-            Check(app.PanelShown && er != null && er.IsShowing, M + " app: shown next to Engineer's Report");
-            Shot(M.ToLowerInvariant().Replace(' ', '-') + "-app-next-to-engineers-report");
+            var dv = FindObjectsOfType<DeltaVApp>().FirstOrDefault(d => d.gameObject.scene == EditorHost.Scene) ?? FindObjectOfType<DeltaVApp>();
+            if (er == null || er.appLauncherButton == null) { Check(false, M + " app: Engineer's Report not found"); yield break; }
+            ClickLauncher(er.appLauncherButton);
+            yield return Wait(1.5f, "engineer's report");
+            Check(er.IsShowing && !app.IsShowing && !app.PanelShown, M + " app: opening Engineer's Report closes the Shipyard panel (stock exclusive toggles)");
+            Shot(m + "-engineers-report-alone");
             yield return Wait(1.5f, "screenshot");
-            if (er != null && er.appLauncherButton != null) er.appLauncherButton.SetFalse(true);
-            ApplicationLauncher.Instance.EnableMutuallyExclusive(app.appLauncherButton);
-            Shot(M.ToLowerInvariant().Replace(' ', '-') + "-app-panel");
+            if (dv != null && dv.appLauncherButton != null)
+            {
+                ClickLauncher(dv.appLauncherButton);
+                yield return Wait(1.5f, "delta-v");
+                Check(dv.IsShowing && !er.IsShowing, M + " app: stock reference: opening Delta-V closes Engineer's Report");
+                ClickLauncher(app.appLauncherButton);
+                yield return Wait(1.5f, "shipyard app");
+                Check(app.IsShowing && app.PanelShown && !dv.IsShowing, M + " app: opening Shipyard closes Delta-V");
+            }
+            else
+            {
+                Check(false, M + " app: Delta-V app not found");
+                ClickLauncher(app.appLauncherButton);
+                yield return Wait(1.5f, "shipyard app");
+            }
+            Check(app.IsShowing && app.PanelShown && !er.IsShowing, M + " app: opening Shipyard closes Engineer's Report");
+            var rt = frame != null ? frame.transform as RectTransform : null;
+            var erFrame = Resources.FindObjectsOfTypeAll<KSP.UI.GenericAppFrame>().FirstOrDefault(f => f != frame && f.gameObject.scene.IsValid() && f.name.Contains("Engineer"));
+            L(M + " app frame size " + rt?.sizeDelta + ", Engineer's Report " + (erFrame?.transform as RectTransform)?.sizeDelta);
+            Check(rt != null && rt.sizeDelta.x >= 260, M + " app: panel width fits its content like stock's wider apps (" + rt?.sizeDelta + ")");
+            Shot(m + "-app-alone");
             yield return Wait(1.5f, "screenshot");
-            app.appLauncherButton.SetFalse(true);
+            ClickLauncher(app.appLauncherButton);
             yield return Wait(1, "closed");
             Check(!app.PanelShown, M + " app: the panel closes");
             Check(FindObjectsOfType<Canvas>().Count(cv => cv.isRootCanvas && cv.enabled && cv.name.Contains("Shipyard")) == 0
                 && !FindObjectsOfType<MonoBehaviour>().Any(b => b.GetType().Name == "DesignSession" && b.GetType().GetMethod("OnGUI", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic) != null),
                 M + " app: no separate Shipyard window (no IMGUI panel, no own canvas)");
+        }
+
+        /// <summary>A real left click on a launcher button (the stock click path, including its exclusive toggles).</summary>
+        static void ClickLauncher(ApplicationLauncherButton b)
+        {
+            var es = UnityEngine.EventSystems.EventSystem.current;
+            var ev = new UnityEngine.EventSystems.PointerEventData(es) { button = UnityEngine.EventSystems.PointerEventData.InputButton.Left };
+            UnityEngine.EventSystems.ExecuteEvents.Execute(b.toggleButton.gameObject, ev, UnityEngine.EventSystems.ExecuteEvents.pointerClickHandler);
         }
 
         /// <summary>After the design view closed: no Shipyard app, frame or button left.</summary>
@@ -230,11 +261,25 @@ public partial class ShipyardDevDriver
             Check(jb.Rate == rate && jb.WorkDone > d3, M + " progress: the engineer back aboard resumes the job (" + ShipyardScenario.StatusText(jb) + ")");
             yield return Wait(1.5f, "status");
             yield return PawShot(port.part, "m5-2-running-part-menu");
-            sc.WindowJob = jb;
-            yield return Wait(1.5f, "window");
+            port.ShowConstructionWindow();   // the port's "Construction status" event
+            yield return Wait(2.5f, "job window");
+            var ja = ShipyardJobApp.Instance;
+            ja?.Refresh();
+            L(M + " job window text:\n" + ja?.Text);
+            var jf = FindObjectsOfType<KSP.UI.GenericAppFrame>().FirstOrDefault(f => f.name.Contains("KSPShipyardJob"));
+            Check(ja != null && ja.Job == jb && ja.IsShowing && ja.PanelShown && jf != null && ja.appLauncherButton != null
+                && ja.Text.Contains("Status: = " + ShipyardScenario.StatusText(jb).Substring(0, 4)) && ja.Text.Contains("engineer-h") && ja.Text.Contains("Cancel construction"),
+                M + " job window: opens from the port as a stock launcher app panel with status, work, engineers, charges and Cancel");
+            Check(!FindObjectsOfType<MonoBehaviour>().Any(b => (b is ShipyardScenario || b is ShipyardJobApp || b is ModuleShipyardPort)
+                && b.GetType().GetMethod("OnGUI", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public) != null),
+                M + " job window: no IMGUI window");
             Shot("m5-3-job-window");
             yield return Wait(1.5f, "screenshot");
-            sc.WindowJob = null;
+            var jbtn = ja?.appLauncherButton;
+            ja?.CloseButton?.onClick.Invoke();
+            yield return Wait(1, "closed");
+            Check(ShipyardJobApp.Instance == null && sc.WindowJob == null && jbtn == null && !FindObjectsOfType<KSP.UI.GenericAppFrame>().Any(f => f.name.Contains("KSPShipyardJob")),
+                M + " job window: Close removes the panel and its launcher button");
 
             // ---------------- save and load
             Step(M + " save/load");

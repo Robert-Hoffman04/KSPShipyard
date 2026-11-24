@@ -1,4 +1,3 @@
-using HarmonyLib;
 using KSP.UI;
 using KSP.UI.Screens;
 using KSPShipyard.Geometry;
@@ -28,6 +27,7 @@ namespace KSPShipyard
         private readonly Dictionary<string, TextMeshProUGUI[]> rows = new Dictionary<string, TextMeshProUGUI[]>();
         private TextMeshProUGUI statusText;
         private float nextRefresh;
+        public const int Width = 300, Height = 440;
 
         /// <summary>The panel's text (key: value lines), for checks.</summary>
         public string Text { get; private set; } = "";
@@ -61,20 +61,17 @@ namespace KSPShipyard
         private void Build()
         {
             if (appFrame != null) return;
-            var er = Resources.FindObjectsOfTypeAll<EngineersReport>().FirstOrDefault(e => e != null && e.gameObject.scene == gameObject.scene)
-                ?? EngineersReport.Instance;
-            var framePrefab = er != null ? AccessTools.Field(typeof(EngineersReport), "appFramePrefab").GetValue(er) as GameObject : null;
-            var listPrefab = er != null ? AccessTools.Field(typeof(EngineersReport), "cascadingListPrefab").GetValue(er) as GameObject : null;
-            if (framePrefab == null || listPrefab == null) { Debug.LogWarning($"[{ShipyardVersion.Name}] shipyard app: Engineer's Report prefabs not found yet"); return; }
+            if (!StockAppUI.TryGet(out var framePrefab, out var listPrefab)) { Debug.LogWarning($"[{ShipyardVersion.Name}] shipyard app: Engineer's Report prefabs not found yet"); return; }
             appFrame = Instantiate(framePrefab).GetComponent<GenericAppFrame>();
-            appFrame.Setup(appLauncherButton, "KSPShipyard", "Shipyard");
+            // Stock's wider apps (Contracts) are 266 x 440; this panel's key/value rows need a little more to avoid wrapping.
+            appFrame.Setup(appLauncherButton, "KSPShipyard", "Shipyard", Width, Height);
             appFrame.AddGlobalInputDelegate(MouseInput_PointerEnter, MouseInput_PointerExit);
             ApplicationLauncher.Instance.AddOnRepositionCallback(appFrame.Reposition);
             list = Instantiate(listPrefab).GetComponent<GenericCascadingList>();
             list.Setup(appFrame.scrollList);
             list.transform.SetParent(ApplicationLauncher.Instance.appSpace, false);
 
-            var header = list.CreateHeader("Construction", out var button, scaleBg: true);
+            var header = list.CreateHeader(StockAppUI.Header("Construction"), out var button, scaleBg: true);
             var bodies = new List<UIListItem>();
             foreach (var key in new[] { "craft", "parts", "mass", "work", "engineers", "time", "resources", "area", "outline" })
             {
@@ -195,7 +192,7 @@ namespace KSPShipyard
         }
 
         /// <summary>A 38 px launcher icon drawn in code: a port ring with a craft outline above it.</summary>
-        private static Texture2D MakeIcon()
+        internal static Texture2D MakeIcon()
         {
             const int n = 38;
             var t = new Texture2D(n, n, TextureFormat.ARGB32, false) { name = "KSPShipyard app icon" };

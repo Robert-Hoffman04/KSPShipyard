@@ -434,13 +434,13 @@ namespace KSPShipyard
 
         // ---------------- job window (PLAN §9.2: Cancel from the job window)
 
-        public ShipyardJob WindowJob { get; set; }
-        private Rect windowRect = new Rect(0, 0, 320, 10);
-        private bool uiHidden;
-        private void OnHideUI() => uiHidden = true;
-        private void OnShowUI() => uiHidden = false;
-        private void Start() { GameEvents.onHideUI.Add(OnHideUI); GameEvents.onShowUI.Add(OnShowUI); }
-        private void OnDisable() { GameEvents.onHideUI.Remove(OnHideUI); GameEvents.onShowUI.Remove(OnShowUI); if (RefundDialog != null) { RefundDialog.Dismiss(); RefundDialog = null; } }
+        /// <summary>The job shown in the job window (a stock-style launcher app, <see cref="ShipyardJobApp"/>); null closes it.</summary>
+        public ShipyardJob WindowJob
+        {
+            get => ShipyardJobApp.Instance != null ? ShipyardJobApp.Instance.Job : null;
+            set { if (value == null) ShipyardJobApp.Instance?.Close(); else ShipyardJobApp.Open(value); }
+        }
+        private void OnDisable() { if (RefundDialog != null) { RefundDialog.Dismiss(); RefundDialog = null; } }
 
         public static string StatusText(ShipyardJob job)
         {
@@ -453,33 +453,6 @@ namespace KSPShipyard
                     if (job.Rate <= 0) return pct + ", paused: no engineers aboard";
                     return pct + ", " + KSPUtil.PrintTimeCompact(JobRules.EstimatedHours(job.WorkRequired, job.WorkDone, job.Rate) * 3600, false) + " left";
             }
-        }
-
-        private void OnGUI()
-        {
-            if (WindowJob == null || uiHidden || !HighLogic.LoadedSceneIsFlight || EditorHost.Hosting) return;
-            if (!Jobs.Contains(WindowJob)) { WindowJob = null; return; }
-            if (windowRect.x == 0) windowRect.x = Screen.width - windowRect.width - 280;
-            if (windowRect.y == 0) windowRect.y = 120;
-            windowRect = GUILayout.Window(GetInstanceID(), windowRect, DrawWindow, "Construction: " + WindowJob.ShipName, HighLogic.Skin.window);
-        }
-
-        private void DrawWindow(int id)
-        {
-            var j = WindowJob;
-            var lab = HighLogic.Skin.label;
-            GUILayout.Label("Status: " + StatusText(j), lab);
-            GUILayout.Label($"Work: {j.WorkDone:F1} / {j.WorkRequired:F1} engineer-h", lab);
-            GUILayout.Label($"Engineers aboard: {j.Engineers} ({j.Rate:F1} work-h/h)", lab);
-            GUILayout.Label($"Parts: {j.PartCount}, dry mass {j.DryMass:F3} t", lab);
-            GUILayout.Label("Charged: " + (j.Ledger.Count > 0 ? FormatAmounts(j.Ledger.OrderBy(k => k.Key)) : "nothing yet"), lab);
-            GUILayout.BeginHorizontal();
-            GUI.enabled = CanCancel(j, out _);
-            if (GUILayout.Button("Cancel construction", HighLogic.Skin.button)) RequestCancel(j);
-            GUI.enabled = true;
-            if (GUILayout.Button("Close", HighLogic.Skin.button)) WindowJob = null;
-            GUILayout.EndHorizontal();
-            GUI.DragWindow();
         }
     }
 }
