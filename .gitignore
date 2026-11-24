@@ -1,0 +1,10 @@
+bin/
+obj/
+*.user
+.vs/
+.idea/
+# build output copied into GameData
+GameData/Shipyard/Plugins/*.dll
+GameData/Shipyard/Plugins/*.pdb
+# local decompiled KSP code (copyrighted, never commit)
+ref-decomp/
