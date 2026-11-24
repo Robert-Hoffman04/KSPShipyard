@@ -1,0 +1,99 @@
+using System.Collections.Generic;
+using Xunit;
+
+namespace KSPShipyard.Geometry.Tests
+{
+    public class JobRulesTests
+    {
+        private static double Density(string r) => r == "Ore" ? 0.01 : r == "LiquidFuel" ? 0.005 : 0;
+
+        [Fact]
+        public void DefaultWorkMatchesCfgComment()
+        {
+            Assert.Equal(75, JobRules.WorkHours(new ShipyardSettings(), 10, 30), 9);
+        }
+
+        [Fact]
+        public void OreDensityConversion()
+        {
+            var r = JobRules.MaterialCost(new ShipyardSettings(), 1, Density);
+            Assert.True(r.Ok);
+            Assert.Equal(100, r.Amounts["Ore"], 9);
+            Assert.Equal(1240, JobRules.MaterialCost(new ShipyardSettings(), 12.4, Density).Amounts["Ore"], 6);
+        }
+
+        [Fact]
+        public void MasslessNeedsUnitsPerTonne()
+        {
+            var s = new ShipyardSettings();
+            s.Materials.Add(new MaterialSpec { Resource = "ElectricCharge", TonnesPerTonne = 1 });
+            var r = JobRules.MaterialCost(s, 2, Density);
+            Assert.False(r.Ok);
+            Assert.Contains("ElectricCharge", r.Error);
+            Assert.Empty(r.Amounts);
+
+            s.Materials[1] = new MaterialSpec { Resource = "ElectricCharge", UnitsPerTonne = 50 };
+            r = JobRules.MaterialCost(s, 2, Density);
+            Assert.True(r.Ok);
+            Assert.Equal(100, r.Amounts["ElectricCharge"], 9);
+            Assert.Equal(200, r.Amounts["Ore"], 9);
+
+            s.Materials[1] = new MaterialSpec { Resource = "X" };
+            Assert.False(JobRules.MaterialCost(s, 2, Density).Ok);
+        }
+
+        [Fact]
+        public void TotalCostMerges()
+        {
+            var t = JobRules.TotalCost(new Dictionary<string, double> { ["Ore"] = 100 },
+                new Dictionary<string, double> { ["Ore"] = 50, ["LiquidFuel"] = 360 });
+            Assert.Equal(150, t["Ore"]);
+            Assert.Equal(360, t["LiquidFuel"]);
+            Assert.Equal(2, t.Count);
+        }
+
+        [Fact]
+        public void RateProgressAndEstimate()
+        {
+            var s = new ShipyardSettings();
+            double rate = JobRules.Rate(s, new[] { 0, 2, 5 });
+            Assert.Equal(1 + 3 + 6, rate);
+            Assert.Equal(0, JobRules.Rate(s, new int[0]));
+
+            double done = JobRules.Advance(0, 75, rate, 3600);
+            Assert.Equal(10, done, 9);
+            Assert.Equal(6.5, JobRules.EstimatedHours(75, done, rate), 9);
+            Assert.Equal(75, JobRules.Advance(done, 75, rate, 100 * 3600));
+            Assert.Equal(done, JobRules.Advance(done, 75, 0, 3600));
+            Assert.Equal(done, JobRules.Advance(done, 75, rate, -5));
+            Assert.Equal(double.PositiveInfinity, JobRules.EstimatedHours(75, done, 0));
+            Assert.Equal(0, JobRules.EstimatedHours(75, 75, 0));
+        }
+
+        [Fact]
+        public void RefundAllFits()
+        {
+            var plan = JobRules.RefundSplit(new Dictionary<string, double> { ["Ore"] = 100, ["LiquidFuel"] = 50 },
+                new Dictionary<string, double> { ["Ore"] = 500, ["LiquidFuel"] = 50 });
+            Assert.False(plan.NeedsConfirmation);
+            Assert.Equal(100, plan.Refundable["Ore"]);
+            Assert.Equal(50, plan.Refundable["LiquidFuel"]);
+            Assert.Empty(plan.Lost);
+        }
+
+        [Fact]
+        public void RefundPartialAndMissingStorage()
+        {
+            var plan = JobRules.RefundSplit(
+                new Dictionary<string, double> { ["Ore"] = 2000, ["LiquidFuel"] = 360, ["Oxidizer"] = 10 },
+                new Dictionary<string, double> { ["Ore"] = 760, ["Oxidizer"] = 10.0000000001 });
+            Assert.True(plan.NeedsConfirmation);
+            Assert.Equal(760, plan.Refundable["Ore"]);
+            Assert.Equal(1240, plan.Lost["Ore"]);
+            Assert.Equal(0, plan.Refundable["LiquidFuel"]);
+            Assert.Equal(360, plan.Lost["LiquidFuel"]);
+            Assert.Equal(10, plan.Refundable["Oxidizer"]);
+            Assert.False(plan.Lost.ContainsKey("Oxidizer"));
+        }
+    }
+}

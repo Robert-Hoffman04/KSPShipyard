@@ -1,8 +1,8 @@
 namespace KSPShipyard.Geometry
 {
-    /// <summary>Placeholder until the geometry library lands (M1).</summary>
     public static class ShipyardVersion
     {
+        /// <summary>Mod name, used as the log prefix.</summary>
         public const string Name = "KSPShipyard";
     }
 }
