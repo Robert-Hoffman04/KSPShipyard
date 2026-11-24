@@ -27,6 +27,21 @@ public partial class ShipyardDevDriver
             foreach (var c in FindObjectsOfType<Canvas>()) if (c.isRootCanvas && !EditorHost.IsUiMasterCanvas(c)) rootCanvasesBefore.Add(c);
         }
 
+        /// <summary>Whether anything of this UI object can be seen: active, with a non-zero effective CanvasGroup alpha and an
+        /// enabled graphic, or any enabled renderer (the navball ball).</summary>
+        static bool Visible(GameObject g)
+        {
+            if (g == null || !g.activeInHierarchy) return false;
+            if (g.GetComponentsInChildren<Renderer>().Any(r => r.enabled)) return true;
+            float alpha = 1;
+            for (var t = g.transform; t != null; t = t.parent)
+            {
+                var cg = t.GetComponent<CanvasGroup>();
+                if (cg != null && cg.enabled) { alpha *= cg.alpha; if (cg.ignoreParentGroups) break; }
+            }
+            return alpha > 0.01f && g.GetComponentsInChildren<UnityEngine.UI.Graphic>().Any(x => x.enabled && x.color.a > 0.01f);
+        }
+
         /// <summary>Lists every visible UI object under the UI layers while the editor is open; fails on any that flight had.</summary>
         void UiCheck(string tag)
         {
@@ -34,7 +49,7 @@ public partial class ShipyardDevDriver
             var leaks = new List<string>();
             foreach (var t in EditorHost.UiParents())
                 foreach (Transform c in t)
-                    if (c.gameObject.activeInHierarchy)
+                    if (Visible(c.gameObject))
                     {
                         bool flight = uiBefore.Contains(c.gameObject);
                         active.Add(t.name + "/" + c.name + (flight ? " [FLIGHT]" : ""));
@@ -86,7 +101,13 @@ public partial class ShipyardDevDriver
             held.attachMode = tr.Field("mode").GetValue<AttachModes>();
             Traverse.Create(el).Field("attachment").SetValue(att);
             el.symmetryMode = symMode;
-            if (symMode > 0) AccessTools.Method(typeof(EditorLogic), "createSymmetry").Invoke(el, new[] { (object)symMode, att });
+            if (symMode > 0)
+            {
+                AccessTools.Method(typeof(EditorLogic), "createSymmetry").Invoke(el, new[] { (object)symMode, att });
+                // As the place state does each frame: the counterparts' own attachments.
+                Traverse.Create(el).Field("cPartAttachments").SetValue(AccessTools.Method(typeof(EditorLogic), "CheckSymPartsAttach").Invoke(el, new[] { att }));
+            }
+            else Traverse.Create(el).Field("cPartAttachments").SetValue(Array.CreateInstance(AttachmentType, 0));
             // Same frame: the place state recomputes the attachment from the mouse every frame.
             var fsm = Traverse.Create(el).Field("fsm").GetValue<KerbalFSM>();
             var evt = Traverse.Create(el).Field("on_partAttached").GetValue<KFSMEvent>();
@@ -136,8 +157,9 @@ public partial class ShipyardDevDriver
             float t = Time.realtimeSinceStartup;
             while (!EditorHost.Ready || DesignSession.Instance == null)
             {
-                if (Time.realtimeSinceStartup - t > 120) throw new TimeoutException(what + ": the hosted editor never became ready");
+                if (Time.realtimeSinceStartup - t > 80) throw new TimeoutException(what + ": the hosted editor never became ready");
                 yield return new WaitForSecondsRealtime(0.5f);
+                L("  waiting for " + what);
             }
             yield return Wait(3, "editor settle");
         }
@@ -147,8 +169,9 @@ public partial class ShipyardDevDriver
             float t = Time.realtimeSinceStartup;
             while (EditorHost.Hosting)
             {
-                if (Time.realtimeSinceStartup - t > 120) throw new TimeoutException(what + ": the hosted editor did not close");
-                yield return null;
+                if (Time.realtimeSinceStartup - t > 60) throw new TimeoutException(what + ": the hosted editor did not close");
+                yield return new WaitForSecondsRealtime(0.25f);
+                L("  waiting for " + what + " to close");
             }
             yield return null; yield return null;
         }
@@ -305,9 +328,19 @@ public partial class ShipyardDevDriver
             // ---------------- VAB/SPH switch: per port, keeps the design
             Step("M4b style switch");
             var namesBefore = el.ship.parts.Select(p => p.partInfo.name).OrderBy(n => n).ToList();
+            var oldSession = DesignSession.Instance;
             el.switchEditorBtn.onClick.Invoke();
-            yield return WaitClosed("switch");
-            yield return WaitReady("switch reopen");
+            float ts0 = Time.realtimeSinceStartup;
+            bool sawUnfrozen = false;
+            while (DesignSession.Instance == null || DesignSession.Instance == oldSession || !EditorHost.Ready)
+            {
+                if (Time.timeScale != 0f || !FlightDriver.Pause) sawUnfrozen = true;
+                if (Time.realtimeSinceStartup - ts0 > 60) throw new TimeoutException("the style switch did not reopen");
+                yield return null;
+            }
+            L("style switch reopened after " + (Time.realtimeSinceStartup - ts0).ToString("F1") + " s");
+            Check(!sawUnfrozen, "M4b: the game stayed frozen through the style switch");
+            yield return Wait(3, "editor settle");
             el = EditorLogic.fetch;
             var namesNow = el.ship.parts.Select(p => p.partInfo.name).OrderBy(n => n).ToList();
             Check(EditorHost.Facility == EditorFacility.SPH && port.designInSPH && EditorCamera.Instance.GetComponent<SPHCamera>().enabled,
@@ -366,7 +399,8 @@ public partial class ShipyardDevDriver
             while (!EditorHost.Ready || DesignSession.Instance == null)
             {
                 if (Time.realtimeSinceStartup - t0 > 180) throw new TimeoutException("the design view did not reopen after loading");
-                yield return new WaitForSecondsRealtime(0.5f);
+                yield return new WaitForSecondsRealtime(1f);
+                L("  waiting for the design view to reopen");
             }
             yield return Wait(3, "reopened");
             hostLog.Clear();

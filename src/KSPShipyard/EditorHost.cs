@@ -55,6 +55,8 @@ namespace KSPShipyard
 
         /// <summary>Set by the reopen after loading a save (it paused the game itself): closing then unpauses.</summary>
         internal static bool PausedForReopen;
+        /// <summary>Set for a close that reopens at once: the game stays frozen in between.</summary>
+        internal static bool KeepPausedOnClose;
         /// <summary>Flight's StageManager while the editor's own one is the instance (PLAN §3: the editor's staging list).</summary>
         public static KSP.UI.Screens.StageManager FlightStageManager { get; internal set; }
 
@@ -114,7 +116,8 @@ namespace KSPShipyard
             public HashSet<string> canvases;
             public HashSet<int> flightUi = new HashSet<int>();
             public List<GameObject> flightUiObjects = new List<GameObject>();
-            public List<GameObject> hiddenUi = new List<GameObject>();
+            public List<HiddenUi> hiddenUi = new List<HiddenUi>();
+            public List<Renderer> hiddenRenderers = new List<Renderer>();
             public List<Canvas> flightRootCanvases = new List<Canvas>();
             public List<Canvas> hiddenRootCanvases = new List<Canvas>();
             public List<Collider> disabledColliders = new List<Collider>();
@@ -199,32 +202,60 @@ namespace KSPShipyard
             return ui != null && c.transform.IsChildOf(ui.transform);
         }
 
+        private sealed class HiddenUi
+        {
+            public GameObject go;
+            public CanvasGroup group;
+            public bool addedGroup;
+            public float alpha;
+            public bool blocks, interactable;
+        }
+
         /// <summary>
-        /// Every UI object that existed before the editor scene loaded belongs to flight: each one is deactivated (and kept
-        /// deactivated) while hosted, as is every other root canvas flight or a mod had. Only what the editor scene creates
-        /// shows, plus the transient layers (screen messages, dialogs, tooltips). Restored exactly on close.
+        /// Every UI object that existed before the editor scene loaded belongs to flight (navball, altimeter, staging, app
+        /// launcher, vessel labels, ...): while hosted each one is made invisible and click-through (a CanvasGroup at alpha 0,
+        /// and its non-UI renderers such as the navball ball off), as is every other root canvas flight or a mod had. Nothing
+        /// is deactivated, so flight's UI scripts keep running normally. Only what the editor scene creates shows, plus the
+        /// transient layers (screen messages, dialogs, tooltips). Restored exactly on close.
         /// </summary>
         private static void HideFlightUi(FlightState s, bool log)
         {
-            int before = s.hiddenUi.Count + s.hiddenRootCanvases.Count;
+            int before = s.hiddenUi.Count + s.hiddenRenderers.Count + s.hiddenRootCanvases.Count;
             foreach (var g in s.flightUiObjects)
-                if (g != null && g.activeSelf) { g.SetActive(false); s.hiddenUi.Add(g); }
+            {
+                if (g == null) continue;
+                var h = s.hiddenUi.Find(x => x.go == g);
+                if (h == null)
+                {
+                    h = new HiddenUi { go = g, group = g.GetComponent<CanvasGroup>() };
+                    if (h.group == null) { h.group = g.AddComponent<CanvasGroup>(); h.addedGroup = true; h.alpha = 1; h.blocks = true; h.interactable = true; }
+                    else { h.alpha = h.group.alpha; h.blocks = h.group.blocksRaycasts; h.interactable = h.group.interactable; }
+                    s.hiddenUi.Add(h);
+                }
+                if (h.group != null) { h.group.alpha = 0; h.group.blocksRaycasts = false; h.group.interactable = false; }
+                foreach (var r in g.GetComponentsInChildren<Renderer>(true))
+                    if (r.enabled) { r.enabled = false; s.hiddenRenderers.Add(r); }
+            }
             foreach (var c in s.flightRootCanvases)
                 if (c != null && c.enabled) { c.enabled = false; s.hiddenRootCanvases.Add(c); }
-            int now = s.hiddenUi.Count + s.hiddenRootCanvases.Count;
+            int now = s.hiddenUi.Count + s.hiddenRenderers.Count + s.hiddenRootCanvases.Count;
             if (log || now != before)
-                Log($"flight UI hidden: {s.hiddenUi.Count} object(s) [{string.Join(", ", s.hiddenUi.ConvertAll(g => g != null ? g.name : "-").ToArray())}], "
-                    + $"{s.hiddenRootCanvases.Count} root canvas(es) [{string.Join(", ", s.hiddenRootCanvases.ConvertAll(c => c != null ? c.name : "-").ToArray())}]");
+                Log($"flight UI hidden: {s.hiddenUi.Count} object(s) [{string.Join(", ", s.hiddenUi.ConvertAll(h => h.go != null ? h.go.name : "-").ToArray())}], "
+                    + $"{s.hiddenRenderers.Count} renderer(s), {s.hiddenRootCanvases.Count} root canvas(es) [{string.Join(", ", s.hiddenRootCanvases.ConvertAll(c => c != null ? c.name : "-").ToArray())}]");
         }
 
-        /// <summary>UI objects belonging to flight that are visible right now (empty while hosted, unless something leaks).</summary>
-        public static List<string> VisibleFlightUi()
+        private static void ShowFlightUi(FlightState s, StringBuilder report)
         {
-            var l = new List<string>();
-            if (saved == null) return l;
-            foreach (var g in saved.flightUiObjects) if (g != null && g.activeInHierarchy) l.Add(g.name);
-            foreach (var c in saved.flightRootCanvases) if (c != null && c.enabled && c.gameObject.activeInHierarchy) l.Add("canvas " + c.name);
-            return l;
+            foreach (var h in s.hiddenUi)
+            {
+                if (h.group == null) continue;
+                if (h.addedGroup) UnityEngine.Object.DestroyImmediate(h.group);
+                else { h.group.alpha = h.alpha; h.group.blocksRaycasts = h.blocks; h.group.interactable = h.interactable; }
+            }
+            foreach (var r in s.hiddenRenderers) if (r != null) r.enabled = true;
+            foreach (var c in s.hiddenRootCanvases) if (c != null) c.enabled = true;
+            report.Append("re-shown ").Append(s.hiddenUi.Count).Append(" flight UI object(s), ").Append(s.hiddenRenderers.Count).Append(" renderer(s) and ")
+                  .Append(s.hiddenRootCanvases.Count).Append(" root canvas(es); ");
         }
 
         /// <summary>The proxy root's own meshes are hidden: the real build port renders in the same place.</summary>
@@ -241,7 +272,7 @@ namespace KSPShipyard
         {
             public bool closing;
             private Camera editorCam;
-            private float nextFreezeLog;
+            private float nextFreezeLog, nextUiHide;
 
             public IEnumerator OpenRoutine()
             {
@@ -366,7 +397,7 @@ namespace KSPShipyard
             private void Update()
             {
                 if (!Hosting) return;
-                if (!Restoring && saved != null) HideFlightUi(saved, false);
+                if (!Restoring && saved != null && Time.unscaledTime >= nextUiHide) { nextUiHide = Time.unscaledTime + 0.2f; HideFlightUi(saved, false); }
                 // Freeze guard: nothing may unfreeze the game while the editor is hosted.
                 if (!Restoring && (Time.timeScale != 0f || !FlightDriver.Pause))
                 {
@@ -409,6 +440,13 @@ namespace KSPShipyard
                 var ds = GetComponentInChildren<DesignSession>();
                 if (ds != null) DestroyImmediate(ds.gameObject);
 
+                // Flight's StageManager is the instance again before the editor's goes with the scene (flight UI keeps reading it).
+                if (FlightStageManager != null)
+                {
+                    AccessTools.Property(typeof(KSP.UI.Screens.StageManager), "Instance").SetValue(null, FlightStageManager, null);
+                    FlightStageManager = null;
+                    report.Append("flight StageManager is the instance again; ");
+                }
                 if (Scene.IsValid() && Scene.isLoaded)
                 {
                     var op = SceneManager.UnloadSceneAsync(Scene);
@@ -431,7 +469,7 @@ namespace KSPShipyard
 
                 Restoring = true;
                 try { Restore(report); }
-                finally { Restoring = false; }
+                finally { Restoring = false; KeepPausedOnClose = false; }
                 Application.logMessageReceived -= OnLog;
                 Hosting = false;
                 Port = null;
@@ -450,9 +488,7 @@ namespace KSPShipyard
             private void Restore(StringBuilder report)
             {
                 var s = saved;
-                foreach (var g in s.hiddenUi) if (g != null) g.SetActive(true);
-                foreach (var c in s.hiddenRootCanvases) if (c != null) c.enabled = true;
-                report.Append("re-shown ").Append(s.hiddenUi.Count).Append(" flight UI object(s) and ").Append(s.hiddenRootCanvases.Count).Append(" root canvas(es); ");
+                ShowFlightUi(s, report);
                 int cols = 0;
                 foreach (var c in s.disabledColliders) if (c != null) { c.enabled = true; cols++; }
                 report.Append("re-enabled ").Append(cols).Append(" vessel collider(s); ");
@@ -515,7 +551,14 @@ namespace KSPShipyard
                 report.Append("input locks removed [").Append(string.Join(", ", extra.ToArray())).Append("] re-added [").Append(string.Join(", ", back.ToArray())).Append("]; ");
 
                 // Pause: as it was. If we paused, unpausing restores timeScale through TimeWarp; otherwise the pause lock comes back.
-                if (s.weePaused)
+                if (s.weePaused && KeepPausedOnClose)
+                {
+                    // Reopening right away (style switch): stay frozen; the next session unpauses when it closes.
+                    PausedForReopen = true;
+                    if (s.hadGamePauseLock) InputLockManager.SetControlLock((ControlTypes)s.gamePauseMask, "gamePause");
+                    report.Append("stayed paused for the reopen");
+                }
+                else if (s.weePaused)
                 {
                     FlightDriver.SetPause(false, false);
                     report.Append("unpaused (the game was running before)");

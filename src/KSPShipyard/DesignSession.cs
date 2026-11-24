@@ -88,6 +88,7 @@ namespace KSPShipyard
 
         private GameObject areaVisual;
         private readonly List<Obb> worldBoxes = new List<Obb>();
+        private readonly List<string> worldBoxNames = new List<string>();
         private readonly HashSet<Part> redParts = new HashSet<Part>();
         private float nextCheck;
         private string lastLogged;
@@ -182,9 +183,11 @@ namespace KSPShipyard
             Volume = vr.Ok ? vr.Volume : null;
 
             // The real world's vessels, for the overlap warning; they don't move while frozen.
+            // The build port itself is excluded: the design is attached to it.
             foreach (var v in FlightGlobals.VesselsLoaded)
                 foreach (var p in v.parts)
-                    worldBoxes.AddRange(PartBoxes(p));
+                    if (p != port.part)
+                        foreach (var b in PartBoxes(p)) { worldBoxes.Add(b); worldBoxNames.Add(v.vesselName + "/" + p.partInfo.name); }
 
             var el = EditorLogic.fetch;
             el.launchBtn.onClick.RemoveAllListeners();
@@ -277,9 +280,15 @@ namespace KSPShipyard
                         if (!Volume.Contains(BuildAreaCollector.ToVec3(toFrame.MultiplyPoint3x4(w)), tol)) { OutsideParts.Add(p); break; }
             }
             OverlapParts.Clear();
+            var hitNames = new HashSet<string>();
             foreach (var p in parts)
-                if (PartBoxes(p).Any(pb => worldBoxes.Any(wb => Obb.Overlap(pb, wb, OverlapTolerance))))
-                    OverlapParts.Add(p);
+            {
+                bool hit = false;
+                foreach (var pb in PartBoxes(p))
+                    for (int i = 0; i < worldBoxes.Count; i++)
+                        if (Obb.Overlap(pb, worldBoxes[i], OverlapTolerance)) { hit = true; hitNames.Add(p.partInfo.name + "~" + worldBoxNames[i]); }
+                if (hit) OverlapParts.Add(p);
+            }
             UpdateRed();
 
             Cost = ComputeCost(parts, Context);
@@ -297,7 +306,7 @@ namespace KSPShipyard
             }
             el.launchBtn.interactable = CanBegin;
 
-            var summary = $"parts {parts.Count} outside [{string.Join(", ", OutsideParts.Select(p => p.partInfo.name))}] overlap [{string.Join(", ", OverlapParts.Select(p => p.partInfo.name))}] dry {Cost.DryMass:F3} t "
+            var summary = $"parts {parts.Count} outside [{string.Join(", ", OutsideParts.Select(p => p.partInfo.name))}] overlap [{string.Join(", ", hitNames.ToArray())}] dry {Cost.DryMass:F3} t "
                 + $"work {Cost.WorkHours:F1} h cost [{string.Join(", ", Cost.Total.Select(kv => kv.Key + " " + kv.Value.ToString("F2", CultureInfo.InvariantCulture)))}] "
                 + $"canBegin {CanBegin} reasons [{string.Join(" | ", BlockReasons)}]";
             if (summary != lastLogged) { lastLogged = summary; Log("check: " + summary); }
@@ -424,6 +433,7 @@ namespace KSPShipyard
             port.designInSPH = !port.designInSPH;
             port.UpdateEvents();
             Log("design style switched to " + (port.designInSPH ? "SPH" : "VAB") + "; reopening with the design (" + (design?.GetNodes("PART").Length ?? 0) + " part(s))");
+            EditorHost.KeepPausedOnClose = true;
             EditorHost.Close("switch style", () => EditorHost.Open(port, design));
         }
 
