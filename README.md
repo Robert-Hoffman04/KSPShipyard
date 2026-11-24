@@ -9,7 +9,7 @@ build onto the real docking port in the live world (the VAB/SPH building is neve
 (configurable) plus every resource the design contains, and takes engineer time to build.
 Cancelling refunds everything in full (if storage is too full, it warns you what would be lost first).
 
-Status: in development. M5 is done: jobs are charged at Begin and progress with the engineers aboard over game time (time warp, unloaded, other scenes), survive save/load, show in the port's part menu and a job window, block the port from docking, and cancel with a full refund (with a confirmation when storage is too full); the design view's information is a Shipyard app in KSP's launcher with a build-area outline toggle. Next: M6 (spawning the finished craft on the port). [docs/PLAN.md](docs/PLAN.md) is the approved specification (read-only).
+Status: in development. M5 is done: jobs are charged at Begin and progress with the engineers aboard over game time (time warp, unloaded, other scenes), survive save/load, show in the port's part menu and a job window (a stock-style launcher app), block the port from docking, and cancel with a full refund (with a confirmation when storage is too full); the design view's information is a Shipyard app in KSP's launcher with a build-area outline toggle, opening and closing with the other launcher apps like stock. Verified in game: full M4a/M4b/M4c/M5 run, 357 checks, 0 failed. Next: M6 (spawning the finished craft on the port). [docs/PLAN.md](docs/PLAN.md) is the approved specification (read-only).
 [docs/investigation.md](docs/investigation.md) covers the KSP internals it relies on.
 
 ## Build and deploy
