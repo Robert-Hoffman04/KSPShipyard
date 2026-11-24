@@ -96,6 +96,7 @@ namespace KSPShipyard
             public bool fog;
             public Color fogColor;
             public Light sun;
+            public float shadowDistance; public int shadowCascades;
             public EditorDriver.StartupBehaviours editorStartup;
             public EditorFacility editorFacility;
             public string editorFile;
@@ -138,6 +139,8 @@ namespace KSPShipyard
                 fog = RenderSettings.fog,
                 fogColor = RenderSettings.fogColor,
                 sun = RenderSettings.sun,
+                shadowDistance = QualitySettings.shadowDistance,
+                shadowCascades = QualitySettings.shadowCascades,
                 editorStartup = EditorDriver.StartupBehaviour,
                 editorFacility = EditorDriver.editorFacility,
                 editorFile = EditorDriver.filePathToLoad,
@@ -241,7 +244,7 @@ namespace KSPShipyard
             {
                 var ec = EditorCamera.Instance;
                 editorCam = EditorLogic.fetch != null ? EditorLogic.fetch.editorCamera : (ec != null ? ec.cam : null);
-                foreach (var root in Scene.GetRootGameObjects()) Neutralise(root);
+                if (Scene.IsValid()) foreach (var root in Scene.GetRootGameObjects()) Neutralise(root);
                 if (ec != null) Neutralise(ec.gameObject);
                 if (editorCam != null)
                 {
@@ -257,7 +260,7 @@ namespace KSPShipyard
                 if (FlightCamera.fetch != null) FlightCamera.fetch.enabled = false;
             }
 
-            private void Neutralise(GameObject root)
+            internal static void Neutralise(GameObject root)
             {
                 foreach (var c in root.GetComponentsInChildren<Camera>(true))
                     if (c.enabled) { c.enabled = false; Suppressed.Add("camera " + c.name); }
@@ -383,7 +386,10 @@ namespace KSPShipyard
                 RenderSettings.fog = s.fog;
                 RenderSettings.fogColor = s.fogColor;
                 RenderSettings.sun = s.sun;
-                report.Append("RenderSettings; ");
+                if (QualitySettings.shadowDistance != s.shadowDistance) report.Append("shadow distance ").Append(QualitySettings.shadowDistance).Append(" -> ").Append(s.shadowDistance).Append("; ");
+                QualitySettings.shadowDistance = s.shadowDistance;
+                QualitySettings.shadowCascades = s.shadowCascades;
+                report.Append("RenderSettings and shadow settings; ");
 
                 EditorDriver.StartupBehaviour = s.editorStartup;
                 EditorDriver.editorFacility = s.editorFacility;
@@ -476,6 +482,8 @@ namespace KSPShipyard
                 sb.Append(string.Join(" ", new List<string>(types).ToArray())).Append("} ");
             }
             Log("editor scene roots: " + sb);
+            // Before the first frame renders: the editor's cameras, audio listener and lights never run in flight.
+            foreach (var g in scene.GetRootGameObjects()) Runner.Neutralise(g);
             CreateBounds();
         }
 

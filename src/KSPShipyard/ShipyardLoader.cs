@@ -18,7 +18,12 @@ namespace KSPShipyard
             Debug.Log($"[{Geometry.ShipyardVersion.Name}] loaded v{version}");
             LogGeometrySelfTest();
             var harmony = new Harmony(HarmonyId);
-            harmony.PatchAll(typeof(ShipyardLoader).Assembly);
+            // Class by class, so one patch that doesn't apply can't stop the rest (PatchAll stops at the first failure).
+            foreach (var t in AccessTools.GetTypesFromAssembly(typeof(ShipyardLoader).Assembly))
+            {
+                try { harmony.CreateClassProcessor(t).Patch(); }
+                catch (System.Exception e) { Debug.LogError($"[{Geometry.ShipyardVersion.Name}] Harmony patch class {t.FullName} failed: {e.Message}"); }
+            }
             ModCompat.Apply(harmony);
             EditorHostPatches.PatchDeltaTime(harmony);
             UnityEngine.SceneManagement.SceneManager.sceneLoaded += EditorHost.SceneLoaded;

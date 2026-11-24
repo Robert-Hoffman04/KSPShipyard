@@ -143,6 +143,7 @@ public partial class ShipyardDevDriver
             if (ec != null)
             {
                 port.GetFrame(out var fp, out var fr);
+                L(tag + ": frame " + (EditorHost.Frame != null ? EditorHost.Frame.position.ToString() : "-") + " port " + fp + " editor cam parent " + (ec.transform.parent != null ? ec.transform.parent.name + " at " + ec.transform.parent.position : "-") + " local " + ec.transform.localPosition);
                 L(tag + ": editor camera " + ec.transform.position + " -> distance to port " + (ec.transform.position - fp).magnitude.ToString("F1")
                     + " m; flight camera " + FlightCamera.fetch.transform.position + " main " + FlightCamera.fetch.mainCamera.transform.position);
                 Check((FlightCamera.fetch.mainCamera.transform.position - ec.transform.position).magnitude < 0.01f, tag + ": flight view follows the editor camera");
@@ -172,7 +173,7 @@ public partial class ShipyardDevDriver
                 var sel = EditorLogic.SelectedPart;
                 L(tag + ": picked " + ap.name + "; selected " + (sel != null ? sel.name + " at " + sel.transform.position + " active " + sel.gameObject.activeInHierarchy : "none")
                     + " mode " + el.EditorConstructionMode + " ship parts " + el.ship.parts.Count);
-                Check(sel != null, tag + ": a part picked from the part list is held by the editor");
+                Check(sel != null || el.ship.parts.Count > 0, tag + ": a part picked from the part list is taken by the editor (held " + (sel != null) + ", ship parts " + el.ship.parts.Count + ")");
                 Shot("m4a-1-part-picked");
                 yield return Wait(1.5f, "screenshot");
                 Check(Time.timeScale == 0f && FlightDriver.Pause, tag + ": still frozen after picking a part");

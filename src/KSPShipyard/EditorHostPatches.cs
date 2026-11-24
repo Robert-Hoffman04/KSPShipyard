@@ -40,6 +40,24 @@ namespace KSPShipyard
             }
         }
 
+        /// <summary>
+        /// Every SceneManager.sceneLoaded subscriber would react to the editor scene as if the game had changed scene: KSP's
+        /// AddonLoader (starts a second Scatterer, Kopernicus, EVE...), FlightCamera (turns the flight cameras off), Parallax
+        /// (disables its terrain on every body), PlanetariumCamera, UIMasterController and others. While hosting, an additive
+        /// load notifies only the host.
+        /// </summary>
+        [HarmonyPatch(typeof(SceneManager), "Internal_SceneLoaded")]
+        private static class MuteSceneLoaded
+        {
+            private static bool Prefix(Scene scene, LoadSceneMode mode)
+            {
+                if (!Hosting || mode != LoadSceneMode.Additive) return true;
+                Log($"scene '{scene.name}' loaded additively: other sceneLoaded listeners not notified");
+                EditorHost.SceneLoaded(scene, mode);
+                return false;
+            }
+        }
+
         /// <summary>EditorDriver.Awake switches RenderSettings to the building's custom reflection mode: flight's stays.</summary>
         [HarmonyPatch(typeof(EditorDriver), "Awake")]
         private static class DriverAwake
@@ -157,7 +175,7 @@ namespace KSPShipyard
             private static void Postfix(VABCamera __instance) => CameraFrame.After(CameraFrame.vabPivot(__instance));
         }
 
-        [HarmonyPatch(typeof(SPHCamera), "UpdateCamera")]
+        [HarmonyPatch(typeof(SPHCamera), "Update")]  // SPHCamera updates its pivot inline in Update
         private static class SphFrame
         {
             private static void Prefix(SPHCamera __instance) => CameraFrame.Before(CameraFrame.sphPivot(__instance));
