@@ -14,7 +14,7 @@ surface, from resources it carries, with engineers and time.
 | **Assembled craft** | The craft being designed and built. Its first part attaches to the build port. |
 | **Orbital marker** | A marker part mounted on the construction craft. Together, all orbital markers form the vertices of a 3D convex hull: the orbital build area. Valid only in space (orbiting, sub-orbital or escaping, never landed or splashed). |
 | **Ground marker** | A marker part either mounted on the construction craft *or* placed on the terrain as its own vessel. All ground markers in range are projected onto the plane perpendicular to local gravity. Their 2D convex hull, extruded upward to the build height (default 10 km), is the ground build area. Valid only while landed or splashed. |
-| **Build job** | A committed design. Its resources are taken up front; it accumulates engineer work over game time, and when finished the assembled craft appears attached to the build port. It can be cancelled for a full refund until it completes. |
+| **Build job** | A committed design. Its resources are taken up front; it accumulates engineer work over game time, and when finished the assembled craft appears attached to the build port. It can be cancelled for a full refund until it completes. If the construction craft lacks room for the refund, the player is warned before anything is lost. |
 
 Player flow:
 
@@ -36,6 +36,8 @@ Player flow:
 6. Right-click the build port → **Decouple node** to release the assembled craft. Before that,
    crew and resources can be transferred, because it is part of the same vessel.
 7. At any point before completion, **Cancel construction** refunds everything that was taken.
+   If the construction craft can't hold it all, the player is warned first and can keep building
+   instead.
 
 ## 2. Prior art
 
@@ -266,8 +268,21 @@ A job costs the sum of:
 - **Cancel construction:** available from the build port's right-click menu and the job window,
   at any time before completion, while the construction craft is loaded.
   - It refunds **100% of the ledger**, regardless of progress, into the construction craft.
-  - If the craft lacks free capacity for any resource, cancelling is blocked and the shortfall
-    per resource is shown. A refund is never partly lost.
+  - If the construction craft can't hold the whole refund, a confirmation dialog appears
+    before anything happens:
+
+    > **Not enough storage for the full refund**
+    > This craft can't hold everything being returned. The following will be lost:
+    > Ore 1 240 units (12.4 t) · LiquidFuel 360 units
+    >
+    > [ **Keep building** ]   [ Cancel and lose the excess ]
+
+    - **Keep building** closes the dialog. The job continues unchanged, and nothing is
+      refunded or lost.
+    - **Cancel and lose the excess** refunds everything that fits and discards the rest. The
+      log records the amounts lost.
+    - The dialog lists only resources that don't fit, with their amounts. When everything fits,
+      the job is cancelled without the dialog.
 - **Construction craft destroyed or recovered while a job is running:** the job and its ledger
   are lost, with a message.
 
@@ -350,7 +365,7 @@ Each milestone ends with an in-game check on a launcher instance:
 | **M2** | Marker parts (ground markers placeable via EVA), `ModuleShipyardPort`, *Show build area* in flight. | Screenshots of a correct orbital hull and a ground prism using both on-craft and terrain markers. |
 | **M3** | Design view round trip without the building: stand-in scenery, proxy root, root lock, Begin/Exit, area check, red parts, cost panel. | 5 of 5 round trips return to the same vessel. No building geometry is ever loaded (checked in the log). Out-of-area parts block Begin. |
 | **M4** | Static scene: cubemap, construction craft and vessel copies, terrain, sunlight, work lamp, ground/orbital orientation. | Side-by-side screenshots of flight and design view of the same craft, landed and orbiting, look the same. |
-| **M5** | Jobs: Pending → charged → Running, contained-resource cost, Ore material, engineer rate, background progress, job window, Cancel with full refund. | A job completes correctly across time warp, vessel switching and save/load. Cancel refunds exactly the ledger. |
+| **M5** | Jobs: Pending → charged → Running, contained-resource cost, Ore material, engineer rate, background progress, job window, Cancel with full refund. | A job completes correctly across time warp, vessel switching and save/load. Cancel refunds exactly the ledger. With storage too full, the dialog lists the right excess, and both choices behave as specified. |
 | **M6** | Spawn test (§10), with a choice between attach and fallback. Can be pulled forward right after M1. | A 200-part craft spawns attached, in orbit and landed, without explosions. Decouple node releases it. |
 | **M7** | Full completion path: Ready-on-load, ground terrain check, ports disabled during the job. | End-to-end career test in with-mod. |
 | **M8** | Polish: real marker models, localisation, MM examples for other materials, CKAN metadata. | Playtest feedback addressed. |
