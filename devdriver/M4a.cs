@@ -104,6 +104,7 @@ public partial class ShipyardDevDriver
             Application.logMessageReceived += HostLogHook;
             LogMemory(tag + " before open");
 
+            RecordUi();
             port.DesignCraftHere();
             float t = Time.realtimeSinceStartup;
             while (!EditorHost.Ready)
@@ -135,6 +136,7 @@ public partial class ShipyardDevDriver
             int listeners = FindObjectsOfType<AudioListener>().Count(l => l.enabled);
             Check(listeners == 1, tag + ": one audio listener (" + listeners + ")");
             Check(FlightRenderState() == renderBefore, tag + ": flight cameras and render settings unchanged while open (visual mods see the same flight scene)");
+            UiCheck(tag);
             var poseNow = VesselPose();
             L(tag + ": vessel at open " + Fmt(poseOpen) + "; 3 s later " + Fmt(poseNow));
             Check(Same(poseOpen, poseNow, 1e-4) && poseNow.srf == poseOpen.srf, tag + ": vessel did not move while open");

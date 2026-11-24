@@ -24,8 +24,8 @@ namespace KSPShipyard
                 try { harmony.CreateClassProcessor(t).Patch(); }
                 catch (System.Exception e) { Debug.LogError($"[{Geometry.ShipyardVersion.Name}] Harmony patch class {t.FullName} failed: {e.Message}"); }
             }
-            ModCompat.Apply(harmony);
             EditorHostPatches.PatchDeltaTime(harmony);
+            EditorHostPatches.EditorScope.Patch(harmony);
             UnityEngine.SceneManagement.SceneManager.sceneLoaded += EditorHost.SceneLoaded;
             // Every scene load is logged, so a run's log shows whether the VAB/SPH scenery was ever loaded.
             UnityEngine.SceneManagement.SceneManager.sceneLoaded += (scene, mode) =>

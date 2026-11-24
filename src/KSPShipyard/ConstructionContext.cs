@@ -7,19 +7,18 @@ using UnityEngine;
 namespace KSPShipyard
 {
     /// <summary>
-    /// What the design view needs from flight (docs/PLAN.md §5), captured at "Design craft here" and carried across the
-    /// scene switch in <see cref="Current"/> (mirrored in <see cref="ShipyardScenario"/>). The scene snapshot is not persisted.
+    /// What the design view needs from flight (docs/PLAN.md §5), captured at "Design craft here"; <see cref="Current"/> while
+    /// the hosted editor is open (mirrored in <see cref="ShipyardScenario"/>).
     /// </summary>
     public sealed class ConstructionContext
     {
         public const string NodeName = "CONTEXT";
 
-        /// <summary>The active context; non-null only between "Design craft here" and leaving the design view.</summary>
+        /// <summary>The active context; non-null only while the design view is open.</summary>
         public static ConstructionContext Current { get; private set; }
 
         public static void Set(ConstructionContext c)
         {
-            if (Current != null && Current != c) Current.DisposeSnapshot();
             Current = c;
             Debug.Log($"[{ShipyardVersion.Name}] construction context set: {c.Describe()}");
         }
@@ -28,7 +27,6 @@ namespace KSPShipyard
         {
             if (Current == null) return;
             Debug.Log($"[{ShipyardVersion.Name}] construction context cleared ({why})");
-            Current.DisposeSnapshot();
             Current = null;
         }
 
@@ -54,14 +52,6 @@ namespace KSPShipyard
         /// <summary>Experience level of each engineer aboard.</summary>
         public List<int> EngineerLevels = new List<int>();
         public double CapturedUT;
-        /// <summary>The static scene (PLAN §6.2); in memory only, so a context restored from the save has none.</summary>
-        public SceneSnapshot Snapshot;
-
-        public void DisposeSnapshot()
-        {
-            Snapshot?.Dispose();
-            Snapshot = null;
-        }
 
         public int Engineers => EngineerLevels.Count;
 
@@ -116,52 +106,6 @@ namespace KSPShipyard
             + $"variant '{PortVariant}', mode {Mode}, facility {Facility}, {Points.Count} markers, up {Up}, engineers {Engineers}, "
             + $"resources [{string.Join(", ", Available.Select(kv => kv.Key + " " + kv.Value.ToString("F1", CultureInfo.InvariantCulture)))}]";
 
-        // ---- editor layout (PLAN §6.3) ----
-
-        /// <summary>Rotation from the port frame to editor world: ground gravity up → +Y; orbital outward → +Y (VAB) / +Z (SPH).</summary>
-        public Quaternion FrameToEditorRotation()
-        {
-            if (Mode == BuildMode.Ground)
-                return Quaternion.FromToRotation(BuildAreaCollector.ToVector3(Up).normalized, Vector3.up);
-            return Facility == EditorFacility.SPH ? Quaternion.Euler(90f, 0f, 0f) : Quaternion.identity;
-        }
-
-        /// <summary>Where the port frame and the proxy root sit in the editor, and the build area's editor-space bounds.</summary>
-        public sealed class EditorLayout
-        {
-            public Vector3 FramePosition;
-            public Quaternion FrameRotation;
-            public Vector3 RootPosition;
-            public Quaternion RootRotation;
-            /// <summary>Displayed build area (ground prism to the display height) plus the frame origin, in editor world.</summary>
-            public Bounds AreaBounds;
-        }
-
-        public EditorLayout ComputeLayout()
-        {
-            var rot = FrameToEditorRotation();
-            var pts = new List<Vector3> { Vector3.zero };
-            var vr = BuildVolume();
-            if (vr.Ok)
-                pts.AddRange(vr.Volume.GetMesh(BuildAreaVisual.EditorGroundDisplayHeight).Vertices.Select(BuildAreaCollector.ToVector3));
-            else
-                pts.AddRange(Points.Select(BuildAreaCollector.ToVector3));
-            var rotated = pts.Select(p => rot * p).ToList();
-            // Frame on the vertical axis (EditorBounds clamps the camera around x = z = 0), area bottom at y = 0.
-            float minY = rotated.Min(p => p.y);
-            var framePos = new Vector3(0, Mathf.Max(0f, -minY), 0);
-            var b = new Bounds(framePos + rotated[0], Vector3.zero);
-            foreach (var p in rotated) b.Encapsulate(framePos + p);
-            var l = new EditorLayout
-            {
-                FramePosition = framePos,
-                FrameRotation = rot,
-                RootRotation = rot * Quaternion.Inverse(FrameLocalRotation),
-                AreaBounds = b,
-            };
-            l.RootPosition = framePos - l.RootRotation * FrameLocalPosition;
-            return l;
-        }
 
         // ---- persistence ----
 

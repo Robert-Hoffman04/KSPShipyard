@@ -10,7 +10,8 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 
 // Test-instance only: creates a sandbox save and launches generated test craft. M2 (optional): screenshots the build area
-// (orbital hull in orbit, ground prism on the pad). M3: design view round trips (Exit x5, Begin x1). Not shipped.
+// (orbital hull in orbit, ground prism on the pad). M4a: the hosted editor, five open/close cycles. M4b: designing on the
+// real port (area check, cost, Begin, Exit, save/load while open, staging and part menus). Not shipped.
 [KSPAddon(KSPAddon.Startup.MainMenu, false)]
 public partial class ShipyardDevDriver : MonoBehaviour
 {
@@ -105,7 +106,6 @@ public partial class ShipyardDevDriver : MonoBehaviour
             L("wrote " + orbitalCraft + ", " + groundCraft + ", " + yardCraft + " and " + orbitalYardCraft);
 
             SceneManager.sceneLoaded += OnSceneLoaded;
-            if (Flag("shipyard-dev-dump-sky")) KSPShipyard.SkyCapture.DumpDir = Path.Combine(ShotDir, "sky");
             if (Flag("shipyard-dev-m2"))
             {
                 var m2 = M2(orbitalCraft, groundCraft);
@@ -118,23 +118,17 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 while (m4a.MoveNext()) yield return m4a.Current;
             }
             else L("M4a skipped (shipyard-dev-skip-m4a)");
-            // The editor-scene round trip (old M3/M4 phase 2) is no longer the entry point; those runs stay only behind flags
-            // until M4b removes the code.
-            if (Flag("shipyard-dev-old-m4"))
+            if (!Flag("shipyard-dev-skip-m4b"))
             {
-                var m4 = M4(yardCraft, orbitalYardCraft, groundCraft);
-                while (m4.MoveNext()) yield return m4.Current;
+                var m4b = M4b(yardCraft);
+                while (m4b.MoveNext()) yield return m4b.Current;
             }
-            if (Flag("shipyard-dev-old-m3"))
-            {
-                var m3 = M3(yardCraft);
-                while (m3.MoveNext()) yield return m3.Current;
-            }
+            else L("M4b skipped (shipyard-dev-skip-m4b)");
         }
 
         static bool Flag(string name) => File.Exists(Path.Combine(KSPUtil.ApplicationRootPath, name));
 
-        // ---- M4: static scene, flight vs design view ----
+        // ---- checks ----
 
         readonly List<string> m4Results = new List<string>();
 
@@ -186,29 +180,6 @@ public partial class ShipyardDevDriver : MonoBehaviour
 
         Vector3 camLocalPos; Quaternion camLocalRot; float camFov, camNear;
 
-        /// <summary>Flight screenshot from the current camera; remembers the camera pose in the port frame for the design shot.</summary>
-        IEnumerator FlightShot(string name)
-        {
-            var port = Port();
-            if (port.AreaShown) port.HideBuildArea();
-            yield return Wait(2.5f, "camera settle");
-            var cam = FlightCamera.fetch.mainCamera;
-            port.GetFrame(out var fp, out var fr);
-            camLocalPos = Quaternion.Inverse(fr) * (cam.transform.position - fp);
-            camLocalRot = Quaternion.Inverse(fr) * cam.transform.rotation;
-            camFov = cam.fieldOfView;
-            camNear = cam.nearClipPlane;
-            L(name + ": flight camera in port frame pos " + camLocalPos + " rot " + camLocalRot.eulerAngles + " fov " + camFov
-                + "; sun " + (Sun.Instance != null ? Sun.Instance.sunLight.intensity.ToString("F2") + " dir " + Sun.Instance.sunLight.transform.forward : "none")
-                + "; situation " + port.vessel.situation + " alt " + port.vessel.altitude.ToString("F0") + "; " + SunInfo(port.vessel, out _, out _));
-            HideUI(true);
-            yield return null; yield return null;
-            Shot(name);
-            shotBefore = name;
-            yield return Wait(1, "screenshot");
-            HideUI(false);
-        }
-
         /// <summary>Flight camera stack and global render state, for the before/after regression check.</summary>
         static string FlightRenderState()
         {
@@ -228,308 +199,6 @@ public partial class ShipyardDevDriver : MonoBehaviour
               .Append(" shadows ").Append(QualitySettings.shadowDistance.ToString("F0")).Append('/').Append(QualitySettings.shadowCascades)
               .Append(" boost ").Append(Shader.GetGlobalFloat("_SpecularAmbientBoostDiffuse").ToString("F2")).Append('/').Append(Shader.GetGlobalFloat("_SpecularAmbientBoostEmissive").ToString("F2"));
             return sb.ToString();
-        }
-
-        string stateBefore;
-        FlightCamera.Modes camModeBefore;
-        string shotBefore;
-
-        IEnumerator EnterDesign(string tag)
-        {
-            stateBefore = FlightRenderState();
-            camModeBefore = FlightCamera.fetch.mode;
-            L(tag + ": flight render state before: " + stateBefore);
-            var port = Port();
-            yield return Wait(1.5f, "port event refresh");
-            if (!port.Events["DesignCraftHere"].active) { Check(false, tag + ": Design craft here offered"); throw new Exception("Design craft here is not offered"); }
-            LogMemory(tag + " before design");
-            DesignView.EnterEditorSceneRoundTrip(port);
-            yield return WaitContext();
-            var ctx = ConstructionContext.Current;
-            if (ctx == null) throw new Exception("no construction context");
-            var snap = ctx.Snapshot;
-            Check(snap != null, tag + ": snapshot taken");
-            if (snap != null) L(tag + ": snapshot " + snap.Describe());
-            yield return WaitScene(GameScenes.EDITOR);
-            float t = Time.realtimeSinceStartup;
-            while (ShipyardEditor.Instance == null || !ShipyardEditor.Instance.Ready)
-            {
-                if (Time.realtimeSinceStartup - t > 90) throw new TimeoutException("design view never became ready");
-                yield return new WaitForSeconds(1);
-                L("waiting for the design view...");
-            }
-            foreach (var sc in FindObjectsOfType<ScenarioNewGameIntro>()) Destroy(sc);
-            foreach (var d in FindObjectsOfType<PopupDialog>()) Destroy(d.gameObject);
-            yield return Wait(3, "editor settle");
-            RemoveLeftoverLocks();
-            LogMemory(tag + " in design");
-            CheckNoBuilding(tag);
-            var ed = ShipyardEditor.Instance;
-            Check(ed.Scene != null, tag + ": design scene shown");
-        }
-
-        /// <summary>Lists every input lock with its control mask; removes the intro tutorial's leftovers, keeps the editor's own.</summary>
-        void RemoveLeftoverLocks()
-        {
-            var g = HighLogic.CurrentGame?.Parameters?.Editor;
-            L("game parameters: Editor.CanLaunch " + (g != null ? g.CanLaunch.ToString() : "?") + " CanLoad " + (g != null ? g.CanLoad.ToString() : "?")
-                + " CanStartNew " + (g != null ? g.CanStartNew.ToString() : "?") + " mode " + HighLogic.CurrentGame?.Mode);
-            foreach (var key in new List<string>(InputLockManager.lockStack.Keys))
-            {
-                ulong mask = InputLockManager.lockStack[key];
-                bool launch = (mask & (ulong)ControlTypes.EDITOR_LAUNCH) != 0;
-                L("input lock '" + key + "' mask 0x" + mask.ToString("X") + (launch ? " (includes EDITOR_LAUNCH)" : ""));
-                if (key == ShipyardEditor.LockId || key == "EditorDriver_GameParameters") continue;
-                L("removing leftover input lock '" + key + "'");
-                InputLockManager.RemoveControlLock(key);
-            }
-        }
-
-        /// <summary>Design view screenshot from the flight shot's camera pose (editor camera script paused), without UI.</summary>
-        IEnumerator DesignShot(string name, bool withUi = true)
-        {
-            var ed = ShipyardEditor.Instance;
-            var el = EditorLogic.fetch;
-            var cam = el.editorCamera;
-            var vab = cam.GetComponent<VABCamera>();
-            var sph = cam.GetComponent<SPHCamera>();
-            bool vabOn = vab != null && vab.enabled, sphOn = sph != null && sph.enabled;
-            if (vab != null) vab.enabled = false;
-            if (sph != null) sph.enabled = false;
-            float fov = cam.fieldOfView, near = cam.nearClipPlane;
-            var rect = cam.rect;
-            L(name + ": editor camera rect " + rect + " projection m02 " + cam.projectionMatrix.m02 + " m12 " + cam.projectionMatrix.m12);
-            // The editor shifts its view right of the part list; the flight shot is centred.
-            cam.rect = new Rect(0, 0, 1, 1);
-            var off = cam.GetComponent<CameraOffCenter>();
-            bool offOn = off != null && off.enabled;
-            if (off != null) off.enabled = false;
-            cam.ResetProjectionMatrix();
-            cam.transform.SetPositionAndRotation(ed.FrameWorldPosition + ed.FrameWorldRotation * camLocalPos, ed.FrameWorldRotation * camLocalRot);
-            cam.fieldOfView = camFov;
-            cam.nearClipPlane = camNear;
-            ed.SetAreaVisible(false);
-            HideUI(true);
-            yield return null; yield return null; yield return null;
-            L(name + ": editor camera " + cam.transform.position + " rot " + cam.transform.rotation.eulerAngles + " fov " + cam.fieldOfView);
-            Shot(name);
-            yield return Wait(1, "screenshot");
-            HideUI(false);
-            ed.SetAreaVisible(true);
-            if (withUi)
-            {
-                yield return null; yield return null;
-                Shot(name + "-ui");
-                yield return Wait(1, "screenshot");
-            }
-            cam.fieldOfView = fov;
-            cam.nearClipPlane = near;
-            cam.rect = rect;
-            if (off != null) off.enabled = offOn;
-            if (vab != null) vab.enabled = vabOn;
-            if (sph != null) sph.enabled = sphOn;
-        }
-
-        /// <summary>Orbits the editor camera for 40 frames and screenshots mid-motion: every frame must be fully cleared (no trails).</summary>
-        IEnumerator MotionShot(string name)
-        {
-            var cam = EditorLogic.fetch.editorCamera;
-            var ed = ShipyardEditor.Instance;
-            var vab = cam.GetComponent<VABCamera>(); var sph = cam.GetComponent<SPHCamera>();
-            bool vabOn = vab != null && vab.enabled, sphOn = sph != null && sph.enabled;
-            if (vab != null) vab.enabled = false;
-            if (sph != null) sph.enabled = false;
-            var focus = ed.FrameWorldPosition;
-            for (int i = 0; i < 40; i++)
-            {
-                var offset = Quaternion.Euler(0, 140f + i * 4f, 0) * new Vector3(0, 6f, -25f);
-                cam.transform.position = focus + offset;
-                cam.transform.LookAt(focus);
-                if (i == 20) Shot(name);
-                yield return null;
-            }
-            yield return Wait(1, "screenshot");
-            if (vab != null) vab.enabled = vabOn;
-            if (sph != null) sph.enabled = sphOn;
-        }
-
-        IEnumerator ExitDesign(string tag)
-        {
-            EditorLogic.fetch.exitBtn.onClick.Invoke();
-            yield return WaitScene(GameScenes.FLIGHT);
-            yield return WaitVessel();
-            yield return Wait(4, "flight settle");
-            Check(ConstructionContext.Current == null, tag + ": context cleared after Exit");
-            FlightCamera.SetModeImmediate(camModeBefore);
-            Cam(lastDist, lastPitch, lastHdg);
-            yield return Wait(4, "camera settle");
-            var after = FlightRenderState();
-            L(tag + ": flight render state after: " + after);
-            Check(after == stateBefore, tag + ": flight cameras and render settings identical after the design view");
-            if (shotBefore != null)
-            {
-                var port = Port();
-                if (port.AreaShown) port.HideBuildArea();
-                HideUI(true);
-                yield return null; yield return null;
-                Shot(shotBefore + "-after");
-                yield return Wait(1, "screenshot");
-                HideUI(false);
-            }
-            LogMemory(tag + " back in flight");
-        }
-
-        IEnumerator M4(string yardCraft, string orbitalYardCraft, string groundCraft)
-        {
-            // ---- port menu on an uncrewed craft (no command part: the stock entries need control, ours must not) ----
-            Step("M4 uncrewed launch");
-            FlightDriver.StartWithNewLaunch(groundCraft, "Squad/Flags/default", "LaunchPad", new VesselCrewManifest());
-            yield return WaitScene(GameScenes.FLIGHT);
-            yield return WaitVessel();
-            yield return Wait(8, "settle");
-            yield return PortMenuCheck(false);
-
-            // ---- landed, VAB style ----
-            Step("M4 landed launch");
-            yield return LaunchYard(yardCraft);
-            var v = FlightGlobals.ActiveVessel;
-            yield return PortMenuCheck(true);
-            if (Flag("shipyard-dev-paw-only")) { L("paw only: rest of M4 skipped"); yield break; }
-            if (!Flag("shipyard-dev-nomarkers"))
-            {
-                SpawnPlacedMarker(v, 12, 20);
-                SpawnPlacedMarker(v, 40, 200);
-                yield return Wait(8, "placed markers");
-            }
-            Step("M4 landed pair");
-            yield return WarpToDay(FlightGlobals.ActiveVessel);
-            Cam(30, 0.25f, 0.9f);
-            yield return FlightShot("m4-landed-flight");
-            if (Flag("shipyard-dev-shadow-diag")) yield return ShadowDiag("m4-landed-flight");
-            yield return EnterDesign("landed");
-            var snap = ConstructionContext.Current.Snapshot;
-            if (snap != null)
-            {
-                Check(snap.CraftRenderers > 0, "landed: construction craft copied (" + snap.CraftRenderers + " renderers)");
-                Check(snap.TerrainQuads > 0, "landed: terrain quads copied (" + snap.TerrainQuads + ")");
-                Check(snap.VesselCount >= (Flag("shipyard-dev-nomarkers") ? 0 : 2), "landed: nearby vessels copied (" + snap.VesselCount + ")");
-                Check(snap.SkyFaces[0] != null, "landed: sky captured");
-                snap.TextureCheck(out int slots, out int dead, out int texCount);
-                Check(slots > 0 && dead == 0, "landed: snapshot material textures alive in the design view (" + slots + " slots, " + texCount + " textures, " + dead + " destroyed)");
-            }
-            yield return DesignShot("m4-landed-design");
-            yield return MotionShot("m4-landed-design-motion");
-
-            bool quick = Flag("shipyard-dev-quick");
-            if (quick)
-            {
-                yield return ExitDesign("landed");
-                if (Flag("shipyard-dev-landed-only")) { L("landed only: rest of M4 skipped"); yield break; }
-                L("quick: overlap and SPH trips skipped");
-                goto night;
-            }
-            // Overlap warning (PLAN §7.2): a part pushed into the construction craft warns but doesn't block.
-            Step("M4 overlap");
-            var ed = ShipyardEditor.Instance;
-            var el = EditorLogic.fetch;
-            var root = EditorLogic.RootPart;
-            var inside = AttachStack(root, "fuelTankSmallFlat", "top");
-            yield return Wait(1.5f, "area check");
-            ed.Check();
-            Check(ed.OverlapParts.Count == 0, "overlap: a part attached normally to the port does not warn (overlap " + ed.OverlapParts.Count + ")");
-            var into = AttachStack(inside, "fuelTankSmallFlat", "top");
-            var down = -(ed.FrameWorldRotation * Vector3.up);
-            into.transform.position = ed.FrameWorldPosition + down * 0.9f + ed.FrameWorldRotation * Vector3.right * 1.0f;
-            into.attPos0 = into.transform.localPosition;
-            yield return Wait(1.5f, "area check");
-            ed.Check();
-            var toWorld = Matrix4x4.TRS(ed.FrameWorldPosition, ed.FrameWorldRotation, Vector3.one);
-            foreach (var b in ed.Context.Snapshot.CraftBoxes) { var w = b.Transformed(toWorld); L("craft box centre " + w.Center + " half " + w.A0.magnitude.ToString("F2") + "," + w.A1.magnitude.ToString("F2") + "," + w.A2.magnitude.ToString("F2")); }
-            foreach (var b in ShipyardEditor.PartBoxes(into)) L("pushed part box centre " + b.Center + " half " + b.A0.magnitude.ToString("F2") + "," + b.A1.magnitude.ToString("F2") + "," + b.A2.magnitude.ToString("F2"));
-            L("pushed part at " + into.transform.position + " colliders " + into.GetComponentsInChildren<Collider>(true).Length);
-            Check(ed.OverlapParts.Contains(into), "overlap: a part pushed into the craft warns (overlap [" + string.Join(", ", ed.OverlapParts.ConvertAll(p => p.partInfo.name).ToArray()) + "], outside " + ed.OutsideParts.Count + ")");
-            Check(!ed.OutsideParts.Contains(into) ? ed.CanBegin : true, "overlap: the warning alone does not block Begin (canBegin " + ed.CanBegin + ", reasons [" + string.Join(" | ", ed.BlockReasons.ToArray()) + "])");
-            yield return DesignShot("m4-overlap-warning");
-            yield return ExitDesign("landed");
-
-            // ---- landed, SPH style ----
-            Step("M4 SPH trip");
-            yield return WarpToDay(FlightGlobals.ActiveVessel);
-            var port = Port();
-            port.designInSPH = true;
-            port.UpdateEvents();
-            Cam(30, 0.25f, 0.9f);
-            yield return FlightShot("m4-sph-flight");
-            yield return EnterDesign("sph");
-            Check(EditorDriver.editorFacility == EditorFacility.SPH, "sph: editor facility " + EditorDriver.editorFacility);
-            yield return DesignShot("m4-sph-design");
-            yield return ExitDesign("sph");
-            port = Port();
-            port.designInSPH = false;
-            port.UpdateEvents();
-
-            // ---- landed at night: work lamp (deliberate night case) ----
-            night:
-            Step("M4 night");
-            yield return WarpToNight();
-            Cam(30, 0.25f, 0.9f);
-            yield return FlightShot("m4-night-flight");
-            yield return EnterDesign("night");
-            ed = ShipyardEditor.Instance;
-            Check(!ed.Scene.WorkLampOn, "night: work lamp off by default");
-            yield return DesignShot("m4-night-design", false);
-            ed.Scene.WorkLampOn = true;
-            yield return DesignShot("m4-night-design-lamp");
-            Check(ed.Scene.WorkLampOn, "night: work lamp toggled on");
-            ed.Scene.WorkLampOn = false;
-            yield return ExitDesign("night");
-
-            // ---- orbiting ----
-            Step("M4 orbital launch");
-            yield return LaunchYard(orbitalYardCraft);
-            var home = FlightGlobals.GetHomeBody();
-            FlightGlobals.fetch.SetShipOrbit(FlightGlobals.Bodies.IndexOf(home), 0, home.Radius + 100000, 0, 0, 0, 0, 0);
-            yield return Wait(12, "orbit settle");
-            v = FlightGlobals.ActiveVessel;
-            L("orbital yard situation " + v.situation + " altitude " + v.altitude.ToString("F0"));
-            yield return WarpToDay(v);
-            FlightCamera.SetModeImmediate(FlightCamera.Modes.LOCKED);
-            Cam(28, 0.2f, 0.7f);
-            yield return FlightShot("m4-orbit-flight");
-            yield return EnterDesign("orbit");
-            snap = ConstructionContext.Current?.Snapshot ?? ShipyardEditor.Instance.Context.Snapshot;
-            if (snap != null) Check(snap.CraftRenderers > 0 && snap.TerrainQuads == 0, "orbit: craft copied, no terrain (" + snap.CraftRenderers + " renderers, " + snap.TerrainQuads + " quads)");
-            yield return DesignShot("m4-orbit-design");
-            yield return ExitDesign("orbit");
-            L("M4 results:\n  " + string.Join("\n  ", m4Results.ToArray()));
-        }
-
-        bool IsNight(Vessel v)
-        {
-            var up = (v.transform.position - v.mainBody.position).normalized;
-            var toSun = (Sun.Instance.sun.position - v.mainBody.position).normalized;
-            return Vector3d.Dot(up, toSun) < -0.35;
-        }
-
-        IEnumerator WarpToNight()
-        {
-            var v = FlightGlobals.ActiveVessel;
-            for (int i = 0; i < 8 && !IsNight(v); i++)
-            {
-                double target = Planetarium.GetUniversalTime() + v.mainBody.rotationPeriod / 8;
-                TimeWarp.fetch.WarpTo(target);
-                float t = Time.realtimeSinceStartup;
-                while (Planetarium.GetUniversalTime() < target - 1 || TimeWarp.CurrentRate > 1f)
-                {
-                    if (Time.realtimeSinceStartup - t > 120) throw new TimeoutException("warp");
-                    yield return new WaitForSeconds(1);
-                    L("  warping to night (rate " + TimeWarp.CurrentRate + ")");
-                }
-                yield return Wait(3, "after warp");
-                v = FlightGlobals.ActiveVessel;
-            }
-            L("night: " + IsNight(v));
-            yield return Wait(15, "settle after warp (physics easing)");
         }
 
         /// <summary>Sun as seen from the vessel: elevation above the local horizon, and the first body blocking the line to the sun (with its margin in degrees).</summary>
@@ -575,11 +244,6 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 bool ok = clear && el >= 30;   // orbit: well inside the sunlit half, so it stays lit for the whole pair
                 if (ok)
                 {
-                    // Clouds count too: the port must not be in a cloud's shadow (EVE), measured with the snapshot's probe.
-                    float cloudVis = float.NaN; string how = "";
-                    yield return SceneSnapshot.MeasureSunVisibility(Port(), (x, d) => { cloudVis = x; how = d; });
-                    info += ", cloud/shadow sun visibility at the port " + cloudVis.ToString("F2") + " (" + how + ")";
-                    if (!(cloudVis >= 0.8f)) ok = false;
                 }
                 L("daylight check: " + info + (ok ? " -> ok" : " -> warping"));
                 if (ok) yield break;
@@ -670,9 +334,8 @@ public partial class ShipyardDevDriver : MonoBehaviour
             if (port.AreaShown) failed = true;
         }
 
-        // ---- M3: design view round trips ----
+        // ---- scenery guard: the VAB/SPH building must never load ----
 
-        int roundTrips, roundTripsOk;
         readonly List<string> sceneryLoads = new List<string>();
 
         void OnSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -684,185 +347,6 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 L("CHECK-FAILED: building scenery scene '" + scene.name + "' was loaded");
                 failed = true;
             }
-        }
-
-        IEnumerator M3(string yardCraft)
-        {
-            Step("M3 launch construction craft");
-            yield return LaunchYard(yardCraft);
-            var v = FlightGlobals.ActiveVessel;
-            Step("M3 fill Ore");
-            foreach (var p in v.parts)
-                if (p.Resources.Contains("Ore")) { p.Resources["Ore"].amount = p.Resources["Ore"].maxAmount; L("Ore set to " + p.Resources["Ore"].amount + " in " + p.partInfo.name); }
-            L("construction craft '" + v.vesselName + "' persistentId " + v.persistentId + " situation " + v.situation + " crew "
-                + string.Join(", ", v.GetVesselCrew().ConvertAll(c => c.name + "/" + c.trait).ToArray()));
-            uint vesselId = v.persistentId;
-            var intro = FindObjectOfType<ScenarioNewGameIntro>();
-            if (intro != null) { intro.editorComplete = true; L("new-game intro: editor part marked complete"); }
-
-            for (int trip = 1; trip <= 6; trip++)
-            {
-                bool begin = trip == 6;
-                bool attachTest = trip == 1 || begin;
-                string tag = "trip " + trip + (begin ? " (Begin)" : " (Exit)");
-                Step(tag + ": design craft here");
-                var port = Port();
-                if (port == null) throw new Exception("no build port on the active vessel");
-                yield return Wait(2, "port event refresh");
-                bool evt = port.Events["DesignCraftHere"].active;
-                L(tag + ": Design craft here event active=" + evt + ", pre-check problems: [" + string.Join(" | ", DesignView.PreChecks(port, out _).ToArray()) + "]");
-                if (!evt) { failed = true; throw new Exception("Design craft here is not offered"); }
-                if (trip == 1)
-                {
-                    port.ShowBuildArea();
-                    Cam(22, 0.35f, 0.8f);
-                    yield return Wait(2, "show area");
-                    Shot("m3-0-flight-construction-craft");
-                    yield return Wait(1, "screenshot");
-                    port.HideBuildArea();
-                }
-                DesignView.EnterEditorSceneRoundTrip(port);
-                yield return WaitContext();
-                var ctx = ConstructionContext.Current;
-                if (ctx == null) throw new Exception("no construction context after Design craft here");
-                L(tag + ": context " + ctx.Describe());
-                yield return WaitScene(GameScenes.EDITOR);
-                float t = Time.realtimeSinceStartup;
-                while (ShipyardEditor.Instance == null || !ShipyardEditor.Instance.Ready)
-                {
-                    if (Time.realtimeSinceStartup - t > 90) throw new TimeoutException("design view never became ready");
-                    L("waiting for the design view...");
-                    yield return new WaitForSeconds(1);
-                }
-                // First editor visit of a new game shows the stock VAB intro; close it for the screenshots.
-                foreach (var sc in FindObjectsOfType<ScenarioNewGameIntro>()) { L("removing new-game intro tutorial"); Destroy(sc); }
-                foreach (var d in FindObjectsOfType<PopupDialog>()) { L("closing dialog '" + d.name + "'"); Destroy(d.gameObject); }
-                yield return Wait(3, "editor settle");
-                // The intro tutorial leaves its input locks behind when removed this way; drop everything but the design view's lock.
-                RemoveLeftoverLocks();
-                yield return null;
-                var ed = ShipyardEditor.Instance;
-                var el = EditorLogic.fetch;
-                var root = EditorLogic.RootPart;
-                L(tag + ": editor facility " + EditorDriver.editorFacility + ", root " + root.partInfo.name + " at " + root.transform.position + " rot " + root.transform.rotation.eulerAngles
-                    + ", ship parts " + el.ship.parts.Count + ", canBegin " + ed.CanBegin + ", launch interactable " + el.launchBtn.interactable);
-                CheckNoBuilding(tag);
-                if (root.partInfo.name != ctx.PortPartName) { L(tag + ": CHECK-FAILED root is " + root.partInfo.name + ", expected " + ctx.PortPartName); failed = true; }
-                if (el.launchBtn.interactable) { L(tag + ": CHECK-FAILED Begin enabled with only the root"); failed = true; }
-                if (trip == 1) Shot("m3-1-editor-proxy-root-only");
-
-                // Root lock: the editor refuses to delete the root.
-                if (trip == 1)
-                {
-                    EditorLogic.DeletePart(root);
-                    yield return null;
-                    bool alive = EditorLogic.RootPart == root && root != null && el.ship.parts.Contains(root);
-                    L(tag + ": root survives a delete attempt: " + alive);
-                    if (!alive) { failed = true; throw new Exception("root lock failed"); }
-                }
-
-                if (attachTest)
-                {
-                    Step(tag + ": attach a part inside the area");
-                    var inside = AttachStack(root, "fuelTankSmallFlat", "top");
-                    yield return Wait(1.5f, "area check");
-                    ed.Check();
-                    L(tag + ": inside part at " + inside.transform.position + ": outside=" + ed.OutsideParts.Count + " canBegin " + ed.CanBegin
-                        + " launch interactable " + el.launchBtn.interactable + " reasons [" + string.Join(" | ", ed.BlockReasons.ToArray()) + "]");
-                    if (!ed.CanBegin || !el.launchBtn.interactable) { L(tag + ": CHECK-FAILED Begin should be enabled with only an inside part"); failed = true; }
-                    if (trip == 1) { Shot("m3-2-inside-part-begin-enabled"); yield return Wait(1, "screenshot"); }
-
-                    if (!begin)
-                    {
-                        Step(tag + ": attach a part outside the area");
-                        var outside = AttachStack(inside, "fuelTankSmallFlat", "top");
-                        var side = Vector3.ProjectOnPlane(-el.editorCamera.transform.right, Vector3.up).normalized;
-                        outside.transform.position += side * 7f;
-                        outside.attPos0 = outside.transform.localPosition;   // like the offset gizmo, outside the prism (circumradius 4.5 m)
-                        yield return Wait(1.5f, "area check");
-                        ed.Check();
-                        bool red = ed.OutsideParts.Contains(outside) && !ed.OutsideParts.Contains(inside);
-                        L(tag + ": outside part at " + outside.transform.position + ": outside list [" + string.Join(", ", ed.OutsideParts.ConvertAll(p => p.partInfo.name + "@" + p.transform.position).ToArray())
-                            + "] highlight " + outside.HighlightActive + " canBegin " + ed.CanBegin + " launch interactable " + el.launchBtn.interactable
-                            + " reasons [" + string.Join(" | ", ed.BlockReasons.ToArray()) + "]");
-                        if (!red || ed.CanBegin || el.launchBtn.interactable) { L(tag + ": CHECK-FAILED outside part must be red and block Begin"); failed = true; }
-                        // Pressing the (disabled) Begin must not leave the editor.
-                        ed.BeginConstruction();
-                        yield return Wait(1, "begin refused");
-                        L(tag + ": still in editor after refused Begin: " + (HighLogic.LoadedScene == GameScenes.EDITOR));
-                        yield return Wait(2, "camera move");
-                        L(tag + ": at screenshot: outside part at " + outside.transform.position + " visible renderers " + Array.FindAll(outside.GetComponentsInChildren<Renderer>(), r => r.isVisible).Length + ", camera " + el.editorCamera.transform.position + " fwd " + el.editorCamera.transform.forward
-                            + " rends [" + string.Join("; ", Array.ConvertAll(outside.GetComponentsInChildren<Renderer>(true), r => r.name + " L" + r.gameObject.layer + " en " + r.enabled + " act " + r.gameObject.activeInHierarchy + " c " + r.bounds.center + " vp " + el.editorCamera.WorldToViewportPoint(r.bounds.center))) + "]");
-                        Shot("m3-3-outside-part-red-begin-disabled");
-                        yield return Wait(1, "screenshot");
-                        ed.enabled = false; outside.SetHighlightDefault(); outside.SetHighlight(false, false);
-                        yield return Wait(1, "diag");
-                        Shot("diag-no-highlight");
-                        yield return Wait(1, "screenshot");
-                        ed.enabled = true;
-
-                        Step(tag + ": remove the outside part");
-                        RemovePart(outside);
-                        yield return Wait(1.5f, "area check");
-                        ed.Check();
-                        L(tag + ": after removal: outside=" + ed.OutsideParts.Count + " parts " + el.ship.parts.Count + " canBegin " + ed.CanBegin + " launch interactable " + el.launchBtn.interactable);
-                        if (!ed.CanBegin || !el.launchBtn.interactable) { L(tag + ": CHECK-FAILED Begin should be enabled again"); failed = true; }
-                        Shot("m3-4-outside-removed-begin-enabled");
-                    }
-                    else Shot("m3-5-begin-trip-before-begin");
-                }
-
-                yield return Wait(1.5f, "last screenshot");
-                Step(tag + (begin ? ": press Begin construction" : ": press Exit"));
-                if (begin) el.launchBtn.onClick.Invoke();
-                else el.exitBtn.onClick.Invoke();
-                yield return WaitScene(GameScenes.FLIGHT);
-                yield return WaitVessel();
-                yield return Wait(3, "flight settle");
-                var av = FlightGlobals.ActiveVessel;
-                bool same = av.persistentId == ctx.VesselPersistentId && av.persistentId == vesselId;
-                roundTrips++;
-                if (same) roundTripsOk++;
-                L(tag + ": back in flight: active vessel '" + av.vesselName + "' persistentId " + av.persistentId + " vs context " + ctx.VesselPersistentId
-                    + " -> " + (same ? "SAME" : "DIFFERENT") + "; context now " + (ConstructionContext.Current == null ? "cleared" : "STILL SET")
-                    + "; round trips ok " + roundTripsOk + "/" + roundTrips);
-                if (!same || ConstructionContext.Current != null) failed = true;
-                if (begin)
-                {
-                    var sc = ShipyardScenario.Instance;
-                    var job = sc?.JobForPort(ctx.PortPartPersistentId);
-                    L(tag + ": scenario jobs " + (sc == null ? "no scenario" : sc.Jobs.Count.ToString()) + "; job for port: " + (job == null ? "none" : job.Describe()));
-                    if (job == null || job.State != JobState.Pending || job.VesselPersistentId != vesselId || job.PartCount != 1) { L(tag + ": CHECK-FAILED no matching Pending job"); failed = true; }
-                    yield return Wait(2, "port event refresh");
-                    var port2 = Port();
-                    L(tag + ": Design craft here offered after Begin: " + port2.Events["DesignCraftHere"].active + " (expected False: the port has a job)");
-                    if (port2.Events["DesignCraftHere"].active) failed = true;
-                    Shot("m3-6-flight-after-begin");
-                }
-            }
-            L("M3 result: " + roundTripsOk + "/" + roundTrips + " round trips returned to the same vessel; scenery scene loads: " + sceneryLoads.Count);
-        }
-
-        void CheckNoBuilding(string tag)
-        {
-            var names = new List<string>();
-            for (int i = 0; i < SceneManager.sceneCount; i++) names.Add(SceneManager.GetSceneAt(i).name);
-            var standIn = GameObject.Find(EditorDriver.editorFacility == EditorFacility.SPH ? "SPHscenery" : "VABscenery");
-            int standInRenderers = standIn != null ? standIn.GetComponentsInChildren<Renderer>(true).Length : -1;
-            int standInColliders = standIn != null ? standIn.GetComponentsInChildren<Collider>(true).Length : -1;
-            // Every renderer in the loaded scenes that isn't on a part, our build-area drawing or UI.
-            var foreign = new List<string>();
-            foreach (var r in FindObjectsOfType<Renderer>())
-            {
-                if (r.GetComponentInParent<Part>() != null) continue;
-                if (r.gameObject.layer == 5 || r.GetType().Name == "ParticleSystemRenderer") continue;
-                var top = r.transform.root.name;
-                if (top.StartsWith("KSPShipyard") || top == "_UIMaster") continue;
-                foreign.Add(top + "/" + r.name);
-            }
-            L(tag + ": scenes [" + string.Join(", ", names.ToArray()) + "], stand-in '" + (standIn != null ? standIn.name : "none") + "' renderers " + standInRenderers
-                + " colliders " + standInColliders + ", non-part renderers " + foreign.Count + (foreign.Count > 0 ? ": " + string.Join(", ", foreign.GetRange(0, Math.Min(15, foreign.Count)).ToArray()) : ""));
-            if (names.Contains("VABscenery") || names.Contains("SPHscenery") || standInRenderers != 0) { L(tag + ": CHECK-FAILED building present"); failed = true; }
         }
 
         static readonly BindingFlags Any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
@@ -1125,47 +609,6 @@ public partial class ShipyardDevDriver : MonoBehaviour
             Shot("port-menu-" + tag);
             yield return Wait(1, "screenshot");
             UIPartActionController.Instance.Deselect(true);
-        }
-
-        // ---- helpers ----
-
-        /// <summary>Diagnostic: what darkens the flight view with visual mods? Shots with shadow-related mod components off.</summary>
-        IEnumerator ShadowDiag(string name)
-        {
-            var sun = Sun.Instance.sunLight;
-            L("shadow diag: sun light " + sun.name + " colour " + sun.color + " intensity " + sun.intensity + " shadows " + sun.shadows + " strength " + sun.shadowStrength
-                + " cookie " + (sun.cookie != null ? sun.cookie.name : "none") + " mask 0x" + sun.cullingMask.ToString("X") + " renderMode " + sun.renderMode
-                + "; other lights: " + string.Join(", ", Array.ConvertAll(FindObjectsOfType<Light>(), l => l.name + "/" + l.type + "/" + l.intensity.ToString("F2") + "/" + (l.enabled ? "on" : "off"))));
-            var cam = FlightCamera.fetch.mainCamera;
-            var off = new List<Behaviour>();
-            foreach (var b in cam.GetComponents<Behaviour>())
-                if (b != null && b.enabled && b.GetType().Name.IndexOf("Shadow", StringComparison.OrdinalIgnoreCase) >= 0) { b.enabled = false; off.Add(b); }
-            L("shadow diag: disabled " + string.Join(", ", off.ConvertAll(b => b.GetType().FullName).ToArray()));
-            HideUI(true);
-            yield return Wait(1, "settle");
-            Shot(name + "-noshadowcomp");
-            yield return Wait(1, "shot");
-            foreach (var b in off) b.enabled = true;
-            var prevShadows = sun.shadows;
-            sun.shadows = LightShadows.None;
-            yield return Wait(1, "settle");
-            Shot(name + "-nosunshadows");
-            yield return Wait(1, "shot");
-            sun.shadows = prevShadows;
-            HideUI(false);
-            yield return Wait(1, "settle");
-        }
-
-        /// <summary>The snapshot takes a few frames (the sky is rendered by the frame loop) before the context is set.</summary>
-        IEnumerator WaitContext()
-        {
-            float t = Time.realtimeSinceStartup;
-            while (ConstructionContext.Current == null)
-            {
-                if (Time.realtimeSinceStartup - t > 60) throw new TimeoutException("no construction context after 60 s");
-                yield return null;
-            }
-            L("snapshot capture took " + (Time.realtimeSinceStartup - t).ToString("F1") + " s");
         }
 
         IEnumerator WaitScene(GameScenes s)

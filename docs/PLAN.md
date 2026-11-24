@@ -125,7 +125,7 @@ KSPShipyard/
 | `ModuleBuildMarker` | PartModule (`markerType = Orbital` or `Ground`) | Provides the marker point (the `markerPoint` transform, falling back to the part position). Ground markers are also cargo parts (`ModuleCargoPart`), so kerbals can carry them on EVA and place them on the terrain. |
 | `BuildVolume` | Geometry library | `OrbitalHull` (3D quickhull) and `GroundPrism` (2D monotone-chain hull, base height and top height). Provides `Contains(point, tolerance)`, a mesh for drawing, and degeneracy checks. |
 | `ConstructionContext` | Data for one design session (in flight) | Construction vessel and build port, mode, the build volume, available resources and engineers. |
-| `ShipyardEditor` | Flight-scene design view (route per §3) | Freezes the game, provides the editing tools and placeholder parts on the build port, runs the area check, shows the cost panel, and handles Begin and Exit in place. |
+| `EditorHost` + `DesignSession` | Flight-scene design view (route per §3) | Freezes the game, provides the editing tools and placeholder parts on the build port, runs the area check, shows the cost panel, and handles Begin and Exit in place. |
 | `ShipyardFlight` | `KSPAddon(Flight)` | Draws the build area in flight, charges resources at Begin, shows the job window, and spawns completed craft. |
 | `ShipyardScenario` | `ScenarioModule` (Flight, Editor, Tracking Station, Space Center) | Persistent jobs: design `ConfigNode`, resource ledger, work required and done, rate, state, last UT. |
 | `JobRules` | Geometry library (pure, unit-tested) | Material, work and rate formulas, driven by `KSPShipyard.cfg`. |

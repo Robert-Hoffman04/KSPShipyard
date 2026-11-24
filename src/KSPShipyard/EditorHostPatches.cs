@@ -184,14 +184,21 @@ namespace KSPShipyard
 
         // ---- duplicate singletons from the editor scene: flight already has them ----
 
+        /// <summary>
+        /// The editor's own StageManager (its staging list) runs while hosted: flight's stays alive but is set aside (its UI is
+        /// hidden with the rest of flight's) and is the instance again on close (PLAN §3: the editor's staging editor).
+        /// </summary>
         [HarmonyPatch(typeof(KSP.UI.Screens.StageManager), "Awake")]
-        private static class DupStageManager
+        private static class EditorStageManager
         {
-            private static bool Prefix(KSP.UI.Screens.StageManager __instance)
+            [HarmonyPriority(Priority.First)]
+            private static void Prefix(KSP.UI.Screens.StageManager __instance)
             {
-                if (!Hosting || KSP.UI.Screens.StageManager.Instance == null || KSP.UI.Screens.StageManager.Instance == __instance) return true;
-                Suppress(__instance, "StageManager");
-                return false;
+                var cur = KSP.UI.Screens.StageManager.Instance;
+                if (!Hosting || cur == null || cur == __instance || EditorHost.FlightStageManager != null) return;
+                EditorHost.FlightStageManager = cur;
+                AccessTools.Property(typeof(KSP.UI.Screens.StageManager), "Instance").SetValue(null, null, null);
+                Log("editor StageManager takes over while hosted (flight's set aside)");
             }
         }
 
@@ -242,7 +249,197 @@ namespace KSPShipyard
                 }
             }
 
+            private static bool Prefix(KSP.UI.Screens.StageManager __instance) => !Hosting || __instance != EditorHost.FlightStageManager;
+        }
+
+        /// <summary>EditorDriver.Awake loads the VAB/SPH building additively: never while hosted.</summary>
+        [HarmonyPatch(typeof(SceneManager), nameof(SceneManager.LoadScene), new[] { typeof(string), typeof(LoadSceneMode) })]
+        private static class SkipScenery
+        {
+            private static bool Prefix(string sceneName, LoadSceneMode mode)
+            {
+                if (!Hosting || mode != LoadSceneMode.Additive || (sceneName != "VABscenery" && sceneName != "SPHscenery")) return true;
+                Log($"SKIPPED scenery scene '{sceneName}' (no building in flight)");
+                return false;
+            }
+        }
+
+        // ---- the design root is the build port (PLAN §8): it can't be picked up, deleted or re-rooted ----
+
+        private static bool IsRoot(Part p) => Hosting && p != null && p == EditorLogic.RootPart;
+
+        /// <summary>Picking never returns the root, nor anything that isn't a design part.</summary>
+        [HarmonyPatch(typeof(EditorLogic), "pickPart")]
+        private static class LockRootPick
+        {
+            private static void Postfix(ref Part __result)
+            {
+                if (!Hosting || __result == null) return;
+                var el = EditorLogic.fetch;
+                if (__result == EditorLogic.RootPart || el == null || el.ship == null || !el.ship.parts.Contains(__result)) __result = null;
+            }
+        }
+
+        [HarmonyPatch(typeof(EditorLogic), "deletePart")]
+        private static class LockRootDelete
+        {
+            private static bool Prefix(Part part) => !IsRoot(part);
+        }
+
+        [HarmonyPatch(typeof(EditorLogic), "deletePartAndSymmetryParts")]
+        private static class LockRootDeleteSym
+        {
+            private static bool Prefix(Part part) => !IsRoot(part);
+        }
+
+        [HarmonyPatch(typeof(EditorReRootUtil), nameof(EditorReRootUtil.MakeRoot))]
+        private static class LockReRoot
+        {
+            private static bool Prefix(ref bool __result)
+            {
+                if (!Hosting) return true;
+                ScreenMessages.PostScreenMessage("The build port stays the root of the design.", 4f, ScreenMessageStyle.UPPER_CENTER);
+                __result = false;
+                return false;
+            }
+        }
+
+        [HarmonyPatch(typeof(EditorLogic), "NewShip")]
+        private static class BlockNew
+        {
             private static bool Prefix() => !Hosting;
+        }
+
+        /// <summary>Load would replace the port root; merging (onto the port) stays allowed (loading craft is M4c).</summary>
+        [HarmonyPatch(typeof(EditorLogic), "ShipToLoadSelected", new[] { typeof(string), typeof(KSP.UI.Screens.CraftBrowserDialog.LoadType) })]
+        private static class BlockLoadPath
+        {
+            private static bool Prefix(KSP.UI.Screens.CraftBrowserDialog.LoadType loadType) => AllowLoad(loadType);
+        }
+
+        [HarmonyPatch(typeof(EditorLogic), "ShipToLoadSelected", new[] { typeof(ConfigNode), typeof(KSP.UI.Screens.CraftBrowserDialog.LoadType) })]
+        private static class BlockLoadNode
+        {
+            private static bool Prefix(KSP.UI.Screens.CraftBrowserDialog.LoadType loadType) => AllowLoad(loadType);
+        }
+
+        private static bool AllowLoad(KSP.UI.Screens.CraftBrowserDialog.LoadType loadType)
+        {
+            if (!Hosting || loadType != KSP.UI.Screens.CraftBrowserDialog.LoadType.Normal) return true;
+            InputLockManager.RemoveControlLock("EditorLogic_dialog_softLock");
+            EditorLogic.fetch.Unlock("EditorLogic_loadDialog");
+            ScreenMessages.PostScreenMessage("Load would replace the build port; use Merge.", 5f, ScreenMessageStyle.UPPER_CENTER);
+            return false;
+        }
+
+        /// <summary>VAB/SPH style is per port (PLAN §6): switching keeps the design and reopens in the other style.</summary>
+        [HarmonyPatch(typeof(EditorLogic), nameof(EditorLogic.SwitchEditor))]
+        private static class SwitchStyle
+        {
+            private static bool Prefix()
+            {
+                if (!Hosting) return true;
+                DesignSession.Instance?.SwitchStyle();
+                return false;
+            }
+        }
+
+        // ---- editor-scene context (HighLogic scene flags) for the build tool's own code while hosted ----
+
+        /// <summary>
+        /// Editor parts (no vessel), the part action windows and the editor's staging list run in the editor's scene context
+        /// while hosted: KSP's code there branches on HighLogic.LoadedSceneIsEditor (part module start state, editor-mode
+        /// part menu entries, staging). Flight's code and every visual mod keep seeing the flight scene.
+        /// </summary>
+        internal static class EditorScope
+        {
+            private static int depth;
+            private static GameScenes scene;
+            private static bool isEditor, isFlight;
+
+            public static bool Active => depth > 0;
+
+            public static void Enter()
+            {
+                if (depth++ > 0) return;
+                scene = HighLogic.LoadedScene; isEditor = HighLogic.LoadedSceneIsEditor; isFlight = HighLogic.LoadedSceneIsFlight;
+                HighLogic.LoadedScene = GameScenes.EDITOR;
+                HighLogic.LoadedSceneIsEditor = true;
+                HighLogic.LoadedSceneIsFlight = false;
+            }
+
+            public static void Exit()
+            {
+                if (depth == 0 || --depth > 0) return;
+                HighLogic.LoadedScene = scene;
+                HighLogic.LoadedSceneIsEditor = isEditor;
+                HighLogic.LoadedSceneIsFlight = isFlight;
+            }
+
+            // Prefix/finalizer pairs; __state says whether this call entered the scope.
+            internal static void PartPrefix(Part __instance, out bool __state)
+            {
+                __state = Hosting && __instance != null && __instance.vessel == null;
+                if (__state) Enter();
+            }
+
+            internal static void AlwaysPrefix(out bool __state)
+            {
+                __state = Hosting;
+                if (__state) Enter();
+            }
+
+            internal static void StagePrefix(object __instance, out bool __state)
+            {
+                __state = Hosting && EditorHost.FlightStageManager != null && !ReferenceEquals(__instance, EditorHost.FlightStageManager);
+                if (__state) Enter();
+            }
+
+            internal static void Finalizer(bool __state) { if (__state) Exit(); }
+
+            internal static void PartStartMoveNextPrefix(object __instance, out bool __state)
+            {
+                var p = partStartThis != null ? partStartThis.GetValue(__instance) as Part : null;
+                __state = Hosting && p != null && p.vessel == null;
+                if (__state) Enter();
+            }
+
+            private static FieldInfo partStartThis;
+
+            internal static void Patch(Harmony harmony)
+            {
+                var fin = new HarmonyMethod(typeof(EditorScope), nameof(Finalizer));
+                var names = new List<string>();
+                void PatchAll(System.Type t, string prefix, System.Func<MethodInfo, bool> filter)
+                {
+                    int n = 0;
+                    foreach (var m in AccessTools.GetDeclaredMethods(t))
+                    {
+                        if (m.IsAbstract || m.ContainsGenericParameters || m.GetMethodBody() == null || !filter(m)) continue;
+                        if (m.IsStatic && prefix != nameof(AlwaysPrefix)) continue;
+                        try { harmony.Patch(m, prefix: new HarmonyMethod(typeof(EditorScope), prefix), finalizer: fin); n++; }
+                        catch (System.Exception e) { Debug.LogWarning($"[{ShipyardVersion.Name}] editor scope: {t.Name}.{m.Name} not patched: {e.Message}"); }
+                    }
+                    names.Add(t.Name + " (" + n + ")");
+                }
+                // Part: its lifecycle (module start state, per-frame module updates) for design parts.
+                var partNames = new HashSet<string> { "ModulesOnStart", "ModulesOnStartFinished", "Update", "FixedUpdate", "LateUpdate" };
+                PatchAll(typeof(Part), nameof(PartPrefix), m => partNames.Contains(m.Name));
+                var start = AccessTools.Method(typeof(Part), "Start");
+                var moveNext = start != null ? AccessTools.EnumeratorMoveNext(start) : null;
+                if (moveNext != null)
+                {
+                    partStartThis = AccessTools.GetDeclaredFields(moveNext.DeclaringType).FirstOrDefault(f => f.FieldType == typeof(Part));
+                    harmony.Patch(moveNext, prefix: new HarmonyMethod(typeof(EditorScope), nameof(PartStartMoveNextPrefix)), finalizer: fin);
+                    names.Add("Part.Start");
+                }
+                // Part action windows: everything they do while hosted is for design parts (flight is locked).
+                PatchAll(typeof(UIPartActionController), nameof(AlwaysPrefix), m => true);
+                PatchAll(typeof(UIPartActionWindow), nameof(AlwaysPrefix), m => true);
+                // The editor's StageManager (instance methods on it; flight's stays in flight context).
+                PatchAll(typeof(KSP.UI.Screens.StageManager), nameof(StagePrefix), m => !m.IsStatic);
+                Debug.Log($"[{ShipyardVersion.Name}] editor scope patched: {string.Join(", ", names.ToArray())}");
+            }
         }
 
         /// <summary>Nothing but closing may unpause while hosted (the pause menu, a mod, ...).</summary>

@@ -32,7 +32,7 @@ namespace KSPShipyard
         [KSPEvent(guiActive = true, guiActiveUncommand = true, guiName = "#KSPShipyard_DesignCraftHere", active = false)]
         public void DesignCraftHere()
         {
-            DesignView.Enter(this);
+            DesignSession.Enter(this);
         }
 
         [KSPEvent(guiActive = true, guiActiveUncommand = true, guiActiveEditor = true, guiName = "#KSPShipyard_DesignStyleVAB")]

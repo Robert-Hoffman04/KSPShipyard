@@ -41,11 +41,6 @@ namespace KSPShipyard
             Read(n, "workHoursPerTonne", ref s.WorkHoursPerTonne);
             Read(n, "workHoursPerPart", ref s.WorkHoursPerPart);
             Read(n, "engineerRate", ref s.EngineerRate);
-            double cube = s.SnapshotCubemapSize;
-            Read(n, "snapshotCubemapSize", ref cube);
-            s.SnapshotCubemapSize = (int)cube;
-            Read(n, "snapshotTerrainRadius", ref s.SnapshotTerrainRadius);
-            Read(n, "snapshotVesselRadius", ref s.SnapshotVesselRadius);
 
             var mats = n.GetNodes("MATERIAL");
             if (mats.Length > 0)

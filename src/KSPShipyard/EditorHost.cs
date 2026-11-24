@@ -50,12 +50,20 @@ namespace KSPShipyard
 
         private static FlightState saved;
         private static Runner runner;
+        private static ConfigNode startDesign;
+        private static System.Action afterClose;
+
+        /// <summary>Set by the reopen after loading a save (it paused the game itself): closing then unpauses.</summary>
+        internal static bool PausedForReopen;
+        /// <summary>Flight's StageManager while the editor's own one is the instance (PLAN §3: the editor's staging list).</summary>
+        public static KSP.UI.Screens.StageManager FlightStageManager { get; internal set; }
 
         private static void Log(string s) => Debug.Log($"[{ShipyardVersion.Name}] hosted editor: {s}");
 
-        public static bool Open(ModuleShipyardPort port)
+        public static bool Open(ModuleShipyardPort port, ConfigNode design = null)
         {
             if (Hosting) { Log("already open"); return false; }
+            startDesign = design;
             var go = new GameObject("KSPShipyard hosted editor");
             runner = go.AddComponent<Runner>();
             Port = port;
@@ -64,10 +72,11 @@ namespace KSPShipyard
             return true;
         }
 
-        public static void Close(string why)
+        public static void Close(string why, System.Action then = null)
         {
             if (!Hosting || runner == null) return;
             if (runner.closing) return;
+            afterClose = then;
             runner.closing = true;
             runner.StartCoroutine(runner.CloseRoutine(why));
         }
@@ -103,8 +112,12 @@ namespace KSPShipyard
             public Scene activeScene;
             public HashSet<int> flightRoots;
             public HashSet<string> canvases;
-            public List<Canvas> hiddenCanvases = new List<Canvas>();
-            public List<Behaviour> hiddenRaycasters = new List<Behaviour>();
+            public HashSet<int> flightUi = new HashSet<int>();
+            public List<GameObject> flightUiObjects = new List<GameObject>();
+            public List<GameObject> hiddenUi = new List<GameObject>();
+            public List<Canvas> flightRootCanvases = new List<Canvas>();
+            public List<Canvas> hiddenRootCanvases = new List<Canvas>();
+            public List<Collider> disabledColliders = new List<Collider>();
             public HashSet<uint> vesselIds, partIds;
             public Game game;
         }
@@ -162,7 +175,63 @@ namespace KSPShipyard
             }
             foreach (var g in s.activeScene.GetRootGameObjects()) s.flightRoots.Add(g.GetInstanceID());
             foreach (var w in Canvases()) s.canvases.Add(w.name);
+            foreach (var t in UiParents())
+                foreach (Transform c in t) { s.flightUi.Add(c.gameObject.GetInstanceID()); s.flightUiObjects.Add(c.gameObject); }
+            foreach (var c in UnityEngine.Object.FindObjectsOfType<Canvas>())
+                if (c.isRootCanvas && !IsUiMasterCanvas(c)) s.flightRootCanvases.Add(c);
             return s;
+        }
+
+        // ---------------------------------------------------------------- flight UI (hidden while hosted)
+
+        /// <summary>The UI layers flight HUD and the editor UI are both parented under (navball, altimeter, staging, app launcher, PAWs...).</summary>
+        public static IEnumerable<Transform> UiParents()
+        {
+            var ui = KSP.UI.UIMasterController.Instance;
+            if (ui == null) yield break;
+            foreach (var c in new[] { ui.mainCanvas, ui.appCanvas, ui.actionCanvas })
+                if (c != null) yield return c.transform;
+        }
+
+        public static bool IsUiMasterCanvas(Canvas c)
+        {
+            var ui = KSP.UI.UIMasterController.Instance;
+            return ui != null && c.transform.IsChildOf(ui.transform);
+        }
+
+        /// <summary>
+        /// Every UI object that existed before the editor scene loaded belongs to flight: each one is deactivated (and kept
+        /// deactivated) while hosted, as is every other root canvas flight or a mod had. Only what the editor scene creates
+        /// shows, plus the transient layers (screen messages, dialogs, tooltips). Restored exactly on close.
+        /// </summary>
+        private static void HideFlightUi(FlightState s, bool log)
+        {
+            int before = s.hiddenUi.Count + s.hiddenRootCanvases.Count;
+            foreach (var g in s.flightUiObjects)
+                if (g != null && g.activeSelf) { g.SetActive(false); s.hiddenUi.Add(g); }
+            foreach (var c in s.flightRootCanvases)
+                if (c != null && c.enabled) { c.enabled = false; s.hiddenRootCanvases.Add(c); }
+            int now = s.hiddenUi.Count + s.hiddenRootCanvases.Count;
+            if (log || now != before)
+                Log($"flight UI hidden: {s.hiddenUi.Count} object(s) [{string.Join(", ", s.hiddenUi.ConvertAll(g => g != null ? g.name : "-").ToArray())}], "
+                    + $"{s.hiddenRootCanvases.Count} root canvas(es) [{string.Join(", ", s.hiddenRootCanvases.ConvertAll(c => c != null ? c.name : "-").ToArray())}]");
+        }
+
+        /// <summary>UI objects belonging to flight that are visible right now (empty while hosted, unless something leaks).</summary>
+        public static List<string> VisibleFlightUi()
+        {
+            var l = new List<string>();
+            if (saved == null) return l;
+            foreach (var g in saved.flightUiObjects) if (g != null && g.activeInHierarchy) l.Add(g.name);
+            foreach (var c in saved.flightRootCanvases) if (c != null && c.enabled && c.gameObject.activeInHierarchy) l.Add("canvas " + c.name);
+            return l;
+        }
+
+        /// <summary>The proxy root's own meshes are hidden: the real build port renders in the same place.</summary>
+        internal static void HideProxyMeshes(Part root)
+        {
+            foreach (var r in root.GetComponentsInChildren<Renderer>(true))
+                if (r.enabled && r.GetComponentInParent<Part>() == root) r.enabled = false;
         }
 
         // ---------------------------------------------------------------- runner
@@ -188,6 +257,8 @@ namespace KSPShipyard
                 // Freeze: the game is paused for the whole time (PLAN §3). The pause lock blocks every control, editor ones
                 // included, so it's swapped for one that locks only flight controls; FlightDriver.Pause and timeScale 0 stay.
                 if (!FlightDriver.Pause) { FlightDriver.SetPause(true, false); saved.weePaused = true; }
+                else if (PausedForReopen) saved.weePaused = true;
+                PausedForReopen = false;
                 saved.hadGamePauseLock = InputLockManager.lockStack.TryGetValue("gamePause", out saved.gamePauseMask);
                 InputLockManager.RemoveControlLock("gamePause");
                 InputLockManager.SetControlLock(FlightLock, LockId);
@@ -199,20 +270,23 @@ namespace KSPShipyard
                 Port.GetFrame(out var fp, out var fr);
                 Frame.SetPositionAndRotation(fp, fr);
 
-                // EditorDriver's statics: a clean start (no craft from the cache or a file), in this port's facility.
-                EditorDriver.StartupBehaviour = EditorDriver.StartupBehaviours.START_CLEAN;
-                EditorDriver.filePathToLoad = "";
+                // EditorDriver's statics: the editor starts from a craft file, KSP's own load path. It holds the design root (a copy
+                // of the port part) and, when reopening, the design; the root is then placed exactly on the real port.
+                EditorDriver.StartupBehaviour = EditorDriver.StartupBehaviours.LOAD_FROM_FILE;
+                EditorDriver.filePathToLoad = DesignSession.WriteStartCraft(Port, startDesign);
                 EditorDriver.editorFacility = Facility;
+                Log("editor starts from " + EditorDriver.filePathToLoad + (startDesign != null ? " (design with " + startDesign.GetNodes("PART").Length + " part(s))" : " (port root only)"));
 
-                // Flight UI canvases are hidden (not destroyed) so the editor UI isn't drawn over the navball and staging.
-                foreach (var w in Canvases())
-                    if (w.canvas != null && w.canvas.enabled)
-                    {
-                        w.canvas.enabled = false;
-                        saved.hiddenCanvases.Add(w.canvas);
-                        foreach (var r in w.canvas.GetComponentsInChildren<UnityEngine.UI.GraphicRaycaster>())
-                            if (r.enabled) { r.enabled = false; saved.hiddenRaycasters.Add(r); }
-                    }
+                if (UIPartActionController.Instance != null) UIPartActionController.Instance.Deselect(true);
+                HideFlightUi(saved, true);
+
+                // The real vessels' colliders are off while hosted (nothing moves, physics is frozen): the editor's picking and
+                // surface attachment only find design parts, never the real port under the proxy root or the construction craft.
+                foreach (var v in FlightGlobals.VesselsLoaded)
+                    foreach (var p in v.parts)
+                        foreach (var c in p.GetComponentsInChildren<Collider>(true))
+                            if (c.enabled) { c.enabled = false; saved.disabledColliders.Add(c); }
+                Log($"{saved.disabledColliders.Count} vessel collider(s) disabled while hosted");
 
                 var op = SceneManager.LoadSceneAsync((int)GameScenes.EDITOR, LoadSceneMode.Additive);
                 float t0 = Time.realtimeSinceStartup;
@@ -228,11 +302,18 @@ namespace KSPShipyard
                 yield return null;
                 yield return null;
                 SetUpCamera();
-                ReplaceButtons();
+                PlaceRoot();
                 // VABCamera/SPHCamera.Start yields one frame before placing the camera.
                 yield return null;
                 yield return null;
-                Ready = EditorLogic.fetch != null;
+                Ready = EditorLogic.fetch != null && EditorLogic.RootPart != null;
+                if (Ready)
+                {
+                    PlaceRoot();
+                    var session = new GameObject("KSPShipyard design session");
+                    session.transform.SetParent(transform, false);
+                    session.AddComponent<DesignSession>().Init(Port);
+                }
                 Log($"ready {Ready}: EditorLogic {(EditorLogic.fetch != null)} fsm {(EditorLogic.fetch != null ? EditorLogic.fetch.EditorConstructionMode.ToString() : "-")} "
                     + $"part list {(KSP.UI.Screens.EditorPartList.Instance != null)}; LoadedScene {HighLogic.LoadedScene} timeScale {Time.timeScale} pause {FlightDriver.Pause}; "
                     + $"suppressed: {string.Join(", ", Suppressed.ToArray())}");
@@ -270,21 +351,22 @@ namespace KSPShipyard
                     if (l.enabled) { l.enabled = false; Suppressed.Add("light " + l.name); }
             }
 
-            /// <summary>Launch and the facility switch aren't M4a's: Exit closes the hosted editor in place.</summary>
-            private void ReplaceButtons()
+            /// <summary>The design root (proxy) exactly on the real build port part; the design follows it (editor parts are parented).</summary>
+            private void PlaceRoot()
             {
-                var el = EditorLogic.fetch;
-                if (el == null) return;
-                el.exitBtn.onClick.RemoveAllListeners();
-                el.exitBtn.onClick.AddListener(() => Close("Exit"));
-                el.launchBtn.onClick.RemoveAllListeners();
-                el.launchBtn.onClick.AddListener(() => ScreenMessages.PostScreenMessage("Begin construction comes with the next milestone (M4b).", 4f, ScreenMessageStyle.UPPER_CENTER));
-                el.switchEditorBtn.onClick.RemoveAllListeners();
+                var root = EditorLogic.RootPart;
+                if (root == null || Port == null) return;
+                var t = Port.part.transform;
+                root.transform.SetPositionAndRotation(t.position, t.rotation);
+                HideProxyMeshes(root);
+                EditorLogic.fetch.SetBackup();
+                Log($"design root {root.partInfo.name} placed on the real port at {t.position} rot {t.rotation.eulerAngles}; ship parts {EditorLogic.fetch.ship.parts.Count}");
             }
 
             private void Update()
             {
                 if (!Hosting) return;
+                if (!Restoring && saved != null) HideFlightUi(saved, false);
                 // Freeze guard: nothing may unfreeze the game while the editor is hosted.
                 if (!Restoring && (Time.timeScale != 0f || !FlightDriver.Pause))
                 {
@@ -323,9 +405,9 @@ namespace KSPShipyard
                 foreach (var w in Canvases())
                     if (!saved.canvases.Contains(w.name)) { ui.RemoveCanvas(w.name); removed.Add(w.name); }
                 report.Append("removed UI canvases [").Append(string.Join(", ", removed.ToArray())).Append("]; ");
-                foreach (var c in saved.hiddenCanvases) if (c != null) c.enabled = true;
-                foreach (var r in saved.hiddenRaycasters) if (r != null) r.enabled = true;
-                report.Append("re-shown ").Append(saved.hiddenCanvases.Count).Append(" flight canvas(es); ");
+                // The design session (area drawing, highlights, context) goes before the scene.
+                var ds = GetComponentInChildren<DesignSession>();
+                if (ds != null) DestroyImmediate(ds.gameObject);
 
                 if (Scene.IsValid() && Scene.isLoaded)
                 {
@@ -355,12 +437,31 @@ namespace KSPShipyard
                 Port = null;
                 Log("closed; restored: " + report);
                 if (Problems.Count > 0) Log(Problems.Count + " problem line(s) while hosted: " + string.Join(" | ", Problems.ToArray()));
+                var then = afterClose;
+                afterClose = null;
                 Destroy(gameObject);
+                if (then != null)
+                {
+                    try { then(); }
+                    catch (Exception e) { Debug.LogError($"[{ShipyardVersion.Name}] hosted editor: after-close action failed: {e}"); }
+                }
             }
 
             private void Restore(StringBuilder report)
             {
                 var s = saved;
+                foreach (var g in s.hiddenUi) if (g != null) g.SetActive(true);
+                foreach (var c in s.hiddenRootCanvases) if (c != null) c.enabled = true;
+                report.Append("re-shown ").Append(s.hiddenUi.Count).Append(" flight UI object(s) and ").Append(s.hiddenRootCanvases.Count).Append(" root canvas(es); ");
+                int cols = 0;
+                foreach (var c in s.disabledColliders) if (c != null) { c.enabled = true; cols++; }
+                report.Append("re-enabled ").Append(cols).Append(" vessel collider(s); ");
+                if (FlightStageManager != null)
+                {
+                    AccessTools.Property(typeof(KSP.UI.Screens.StageManager), "Instance").SetValue(null, FlightStageManager, null);
+                    report.Append("flight StageManager is the instance again; ");
+                    FlightStageManager = null;
+                }
                 if (Frame != null) { Destroy(Frame.gameObject); Frame = null; }
 
                 var fc = FlightCamera.fetch;
@@ -432,7 +533,8 @@ namespace KSPShipyard
 
             private void OnDestroy()
             {
-                if (Hosting)
+                // Only the current runner: after a close-then-reopen (style switch) the old runner is destroyed while the new one hosts.
+                if (Hosting && runner == this)
                 {
                     // Flight torn down while hosted (scene change): drop everything; the next scene starts clean anyway.
                     Application.logMessageReceived -= OnLog;
@@ -444,6 +546,7 @@ namespace KSPShipyard
                         EditorDriver.filePathToLoad = saved.editorFile;
                     }
                     InputLockManager.RemoveControlLock(LockId);
+                    FlightStageManager = null;
                 }
                 if (runner == this) runner = null;
             }
@@ -504,7 +607,9 @@ namespace KSPShipyard
             center.transform.SetParent(go.transform, false);
             var b = go.AddComponent<EditorBounds>();
             b.sceneryCenter = center.transform;
-            b.constructionBounds = new Bounds(Vector3.zero, new Vector3(100, 100, 100));
+            // EditorLogic tests dragged parts against constructionBounds in world space: centred on the port. The camera fields
+            // are used by VABCamera/SPHCamera in editor space (around the frame origin, see EditorHostPatches.CameraFrame).
+            b.constructionBounds = new Bounds(Frame != null ? Frame.position : Vector3.zero, new Vector3(400, 400, 400));
             b.cameraOffsetBounds = new Bounds(Vector3.zero, new Vector3(60, 60, 60));
             b.cameraMaxDistance = 60f;
             b.cameraMinDistance = 2f;

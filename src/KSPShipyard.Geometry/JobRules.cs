@@ -22,9 +22,6 @@ namespace KSPShipyard.Geometry
         public double WorkHoursPerTonne = 5;
         public double WorkHoursPerPart = 0.5;
         public double EngineerRate = 1;
-        public int SnapshotCubemapSize = 1024;
-        public double SnapshotTerrainRadius = 1500;
-        public double SnapshotVesselRadius = 500;
         public List<MaterialSpec> Materials = new List<MaterialSpec>
         {
             new MaterialSpec { Resource = "Ore", TonnesPerTonne = 1 },
