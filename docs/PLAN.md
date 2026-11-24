@@ -21,16 +21,17 @@ Player flow:
 1. A construction craft is in place with markers, an empty build port, resources and
    engineers.
 2. Right-click the build port → **Design craft here**.
-3. The game loads the KSPShipyard design view.
-   - It uses the VAB/SPH editor tools, but **the VAB/SPH building is never loaded**.
-   - The scene is a static recreation of where the construction craft really is: its
-     surroundings, the sky, sunlight, nearby terrain and vessels, and the construction craft
-     itself.
-   - The build port is the locked root part. The build area is drawn, and parts outside it are
-     highlighted red.
-4. Click **Begin construction** (replaces Launch). The game returns to flight on the
-   construction craft. All resources the job needs are taken from the construction craft and
-   the job starts.
+3. The design view opens **in place, in the flight scene**. There is no scene change.
+   - The live world stays on screen exactly as it is in flight: the real planet, terrain, KSC,
+     sky, sun, the construction craft and other vessels. Every visual mod (Scatterer, EVE,
+     Parallax and so on) keeps rendering as normal. Nothing is captured, copied or faked.
+   - The game is frozen while designing: no physics, no time passing.
+   - VAB/SPH-style editing tools appear on top: the part list, attaching and snapping, symmetry,
+     gizmos, and right-click tweakables.
+   - The new parts are placeholders with no physics, attached to the build port, which is the
+     locked root. The build area is drawn, and parts outside it are highlighted red.
+4. Click **Begin construction**. The design view closes, the game unfreezes, all resources the
+   job needs are taken from the construction craft, and the job starts.
 5. Game time passes, including while the player is elsewhere. When the work is done and the
    construction craft is loaded, the assembled craft appears attached to the build port.
 6. Right-click the build port → **Decouple node** to release the assembled craft. Before that,
@@ -53,15 +54,26 @@ No EL code is copied.
 
 ## 3. Editing approach
 
-Designing uses KSP's own editor (`EditorLogic`): the part list, symmetry, gizmos,
-subassemblies, undo, the staging and action group editors, and every mod's editor tweakables
-(TweakScale, B9PartSwitch, texture switchers).
+**Designing happens in the flight scene, in place, on the live world.** The player never leaves
+flight. There is no editor scene, no VAB/SPH building, and no captured or copied backdrop.
 
-Visually the editor is replaced: no VAB/SPH building, crew or props. The scene shows a static
-snapshot of the construction craft's real location (§6). The only visible differences from
-flight are the editor UI and the fact that nothing moves.
+- **Game frozen:** while the design view is open, physics and time are frozen. Freezing and
+  unfreezing must be safe, including the frozen state surviving a save and load.
+- **Editing tools:** VAB/SPH-equivalent tools run in flight, on top of the world:
+  - the part list and search;
+  - attaching, with stack and surface snapping;
+  - symmetry;
+  - rotate and offset gizmos;
+  - undo;
+  - right-click tweakables, including mod tweakables (TweakScale, B9PartSwitch, texture switchers).
+- **Placeholder parts:** the new parts have no physics and are attached to the build port.
+  They become real parts only when construction completes (§10).
+- **Implementation route:** decided by an in-game spike, documented in `docs/live-world-spike.md`.
+  It compares loading KSP's own editor UI into flight against building on the flight-scene EVA
+  construction machinery with the editor part list. This section is updated with the chosen route.
 
-An in-flight editor and loading the editor on top of the flight scene are **out of scope**.
+Not used: the editor scene, the VAB/SPH building, and any captured or copied rendering of the
+surroundings.
 
 ## 4. Repository layout
 
@@ -93,87 +105,26 @@ KSPShipyard/
 | `ModuleShipyardPort` | PartModule, added by MM to every part with `ModuleDockingNode` | Right-click actions: *Design craft here*, *Show build area*, *Job status*, *Cancel construction*. Checks that the port is free. Disables docking on the port while a job is active. |
 | `ModuleBuildMarker` | PartModule (`markerType = Orbital` or `Ground`) | Provides the marker point (the `markerPoint` transform, falling back to the part position). Ground markers are also cargo parts (`ModuleCargoPart`), so kerbals can carry them on EVA and place them on the terrain. |
 | `BuildVolume` | Geometry library | `OrbitalHull` (3D quickhull) and `GroundPrism` (2D monotone-chain hull, base height and top height). Provides `Contains(point, tolerance)`, a mesh for drawing, and degeneracy checks. |
-| `ConstructionContext` | Data carried across the scene switch (static, mirrored in the scenario) | Construction vessel `persistentId`, build port part `persistentId` and node ID, mode, marker points, gravity up, sun direction, available resources and engineers, and the scene snapshot (§6). |
-| `ShipyardEditor` | `KSPAddon(EditorAny)`, active only while a context exists | Skips the building, builds the static scene, loads the proxy root, locks the root, replaces the buttons, runs the area check, and shows the cost panel. |
-| `ShipyardFlight` | `KSPAddon(Flight)` | Draws the build area in flight, takes the snapshot, charges resources on return, shows the job window, and spawns completed craft. |
+| `ConstructionContext` | Data for one design session (in flight) | Construction vessel and build port, mode, the build volume, available resources and engineers. |
+| `ShipyardEditor` | Flight-scene design view (route per §3) | Freezes the game, provides the editing tools and placeholder parts on the build port, runs the area check, shows the cost panel, and handles Begin and Exit in place. |
+| `ShipyardFlight` | `KSPAddon(Flight)` | Draws the build area in flight, charges resources at Begin, shows the job window, and spawns completed craft. |
 | `ShipyardScenario` | `ScenarioModule` (Flight, Editor, Tracking Station, Space Center) | Persistent jobs: design `ConfigNode`, resource ledger, work required and done, rate, state, last UT. |
 | `JobRules` | Geometry library (pure, unit-tested) | Material, work and rate formulas, driven by `KSPShipyard.cfg`. |
 
-## 6. Design view: the static scene
+## 6. Design view: in place on the live world
 
-### 6.1 No building
-
-- `EditorDriver.Awake` normally loads the building with
-  `SceneManager.LoadScene("VABscenery"|"SPHscenery", LoadSceneMode.Additive)`. While a
-  `ConstructionContext` is active, a Harmony prefix on that call skips it.
-- `EditorDriver.Start` waits for objects from that scene:
-  - `GameObject.Find("VABCrew"/"SPHCrew")`;
-  - the scenery root `"VABscenery"/"SPHscenery"`;
-  - an `UpgradeableInteriorScene` in the root's children;
-  - and then `EditorBounds.CenterSceneryOrigin(root)`.
-
-  KSPShipyard creates an empty stand-in hierarchy with those names and an
-  `UpgradeableInteriorScene` that reports a non-2 facility level, so the props branch is
-  skipped. No building geometry, lights, colliders or props are ever loaded.
-- **Fallback** if the stand-in proves brittle: let the scenery scene load, and destroy all its
-  renderers, lights and colliders in the `sceneLoaded` callback, before the first rendered frame.
-- `RenderSettings.customReflection` (normally the VAB/SPH reflection cubemap) is replaced with
-  the captured environment cubemap.
-- The VAB/SPH choice only sets the camera style and default symmetry (VAB: radial, orbiting
-  camera; SPH: mirror). The visuals are identical either way.
-
-### 6.2 Snapshot taken in flight (at *Design craft here*)
-
-All poses are stored in the **build port frame**: origin at the port's attach node, +Y along
-the node's outward direction.
-
-1. **Environment cubemap** (sky, distant planet, horizon, atmosphere).
-   - Rendered from the build port's position by running the real flight camera stack into six
-     square faces (one render texture per face, drawn by Unity's own frame loop over a few frames
-     while the game is paused; every camera property touched is restored), in order:
-     1. galaxy camera;
-     2. scaled-space camera;
-     3. local camera with vessels hidden.
-   - Each camera after the first clears depth only, so the layers stack.
-   - Resolution `snapshotCubemapSize` (default 1024 per face).
-   - Scatterer, EVE/volumetric clouds and Parallax hook specific cameras. Whatever they contribute
-     to this capture is kept. If one of them breaks the capture, that mod's layer is skipped and
-     the stock render is used.
-2. **Construction craft:** a static copy of every renderer.
-   - `MeshFilter.sharedMesh` is copied as-is. Skinned meshes are baked with `BakeMesh`.
-   - Materials are copied with their textures.
-   - Each copy is placed by its pose in the port frame.
-   - No PartModules, colliders or physics.
-3. **Other vessels** within `snapshotVesselRadius` (default 500 m), copied the same way. Ground
-   markers placed on the terrain are included and highlighted.
-4. **Terrain** within `snapshotTerrainRadius` (default 1500 m), surface quads only (PQS, plus
-   ocean when splashed):
-   - Copy each active quad's mesh and material.
-   - If the copied material doesn't render correctly outside flight (Parallax terrain shaders
-     rely on per-frame globals), the copy uses the body's stock PQS surface material instead.
-   - Scatter objects (grass, rocks) are not copied; the cubemap shows them at a distance.
-5. **Lighting:**
-   - sun direction, colour and intensity (`Sun.Instance.sunLight`);
-   - ambient light;
-   - planet-shine direction, if present.
-6. All copies live under one `DontDestroyOnLoad` root, which is destroyed when the design view
-   closes. Copied textures stay referenced until then, and KSPOnDemandTextures must treat them
-   as in use (verified in M4).
-
-### 6.3 Arranging the scene in the editor
-
-- **Ground mode:** the snapshot is rotated so gravity up is the editor's +Y. Terrain is level,
-  and the build port and construction craft are as tilted as they are in reality.
-- **Orbital mode:** the snapshot is rotated so the build port's outward direction is +Y (VAB
-  style) or +Z (SPH style).
-- **Root part:** the proxy root part is placed exactly on the snapshot's build port, at the
-  same rotation, and locked.
-- **Sunlight:** a directional light reproduces the sun.
-- **Work lamp:** a toggleable lamp attached to the camera, so designs can be made on the night
-  side. It's off by default, so the scene matches reality.
-- **Camera limits:** `EditorBounds` (`constructionBounds`, `cameraOffsetBounds`,
-  `cameraMaxDistance`, `rootPartSpawnPoint`) are set from the build area, capped at the
-  snapshot radius. This keeps the camera and dragged parts within the recreated area.
+- **What renders:** the flight scene keeps rendering normally while the design view is open, with
+  the real cameras, lighting and visual mods. KSPShipyard changes nothing about how the world is
+  drawn.
+- **Camera:** an editor-style camera orbits the build port, with VAB-style (radial symmetry
+  default) or SPH-style (mirror default) controls chosen per port.
+  - On closing the design view, the flight camera returns exactly to its previous state.
+- **Work lamp:** an optional camera lamp for designing on the night side. It's off by default.
+- **Build area:** drawn in the world around the build port, the same as *Show build area* (§7.1).
+- **Placeholder parts:** shown at their real positions on the build port. They don't collide
+  with or affect the construction craft or the world.
+- **Closing:** Exit and Begin both close the design view in place, restoring input, the camera
+  and the frozen state. Nothing persists except a Pending job, and only after Begin.
 
 ## 7. Build areas
 
@@ -204,22 +155,19 @@ the node's outward direction.
   - parts that fail are highlighted red and *Begin construction* is disabled, with the reason
     shown;
   - the hull is drawn as a translucent mesh.
-- **Overlap warning:** any overlap between the assembled craft and the snapshot of the
-  construction craft is shown as a warning. It does not block construction.
+- **Overlap warning:** any overlap between the placeholder parts and the construction craft
+  (or other vessels) is shown as a warning. It does not block construction.
 
 ## 8. Editor behaviour
 
-- **Root part:** the proxy root is a single copy of the build port's part (same part name and
-  variant, hence the same node size and type). Harmony prefixes stop it being picked up,
+- **Root part:** the real build port is the root of the design. It can't be picked up,
   deleted or re-rooted.
-- **New and Load** are disabled. Merging craft and subassemblies stays enabled.
-- **Crew tab:** emptied and locked. Crew board after completion by transfer from the
+- **Loading designs:** loading saved craft and subassemblies onto the build port is allowed.
+- **Crew:** placeholder parts carry no crew. Crew board after completion by transfer from the
   construction craft.
-- **Launch button:** its listener is replaced with **Begin construction**, and the launch-site
-  selector is hidden.
-- **Exit button:** returns to flight on the construction craft without creating a job.
+- **Begin construction** and **Exit** buttons replace Launch and Exit.
 - **Cost panel:**
-  - every resource required, against what the construction craft has (from the context);
+  - every resource required, against what the construction craft has;
   - work in engineer-hours;
   - estimated time with the engineers aboard;
   - dry mass and part count.
@@ -227,13 +175,12 @@ the node's outward direction.
   Begin is disabled while any requirement is unmet.
 - **Facility limits:** VAB/SPH upgrade-level limits on parts and mass don't apply. The build
   area and the resources are the limit.
-- **Begin construction:**
-  1. `ship.SaveShip()` → design node.
-  2. Job stored in `ShipyardScenario` as **Pending**.
-  3. Save `persistent`.
-  4. `FlightDriver.StartAndFocusVessel("persistent", index of the construction vessel)`.
-- **Backup save:** before entering the design view, the game is saved to `persistent` (which
-  `EditorDriver.Start` reloads) and to a backup save named `shipyard-before-design`.
+- **Begin construction:** the placeholder parts are saved as the design (a craft
+  `ConfigNode` rooted on the build port), the job is stored in `ShipyardScenario`, the
+  resources are charged (§9.2), the placeholders are removed, and the game unfreezes.
+- **Exit:** the placeholders are removed and the game unfreezes. No job is created.
+- **Backup save:** before opening the design view, the game is saved to a backup named
+  `shipyard-before-design`.
 
 ## 9. Resources and jobs
 
@@ -341,8 +288,7 @@ a separate vessel held by a temporary fixed joint, released with a *Release* act
 
 `groundBuildHeight`, `groundTolerance`, `orbitalTolerance`, `groundMarkerRange`,
 `workBaseHours`, `workHoursPerTonne`, `workHoursPerPart`, `engineerRate`,
-`snapshotCubemapSize`, `snapshotTerrainRadius`, `snapshotVesselRadius`, and `MATERIAL` nodes
-(§9.1).
+and `MATERIAL` nodes (§9.1).
 
 ## 12. Compatibility and risks
 
@@ -350,12 +296,11 @@ a separate vessel held by a temporary fixed joint, released with a *Release* act
 |---|---|
 | Spawn physics with large craft | Assemble while on rails. M6 test with 5- and 200-part craft, in orbit and landed. |
 | Editor-only mod state (TweakScale, B9PartSwitch, TU recolour) | Stored in the craft node and restored by `LoadShip`. Tested in with-mod. |
-| Visual mods in the snapshot (Scatterer, EVE/volumetric clouds, Parallax, Deferred) | A per-mod fallback to the stock render (§6.2). Tested in with-mod, which has all of them. |
-| KSPOnDemandTextures unloading snapshot textures | Snapshot materials stay referenced, and ODPT counts them as in use. Verified in M4. |
-| Stand-in for the editor's scenery | Fallback to load-then-destroy (§6.1). |
+| Mod tweakables on placeholder parts in flight (TweakScale, B9PartSwitch, texture switchers) | Assessed in the spike (§3). Tested in game with those mods. |
+| Freezing the game | Freeze and unfreeze must be lossless, including across save and load. |
 | Launch-button mods (Kerbal Construction Time) | Not installed. Detected and warned about. Listeners are replaced only while a context is active. |
 | KSPCF transpiling `ShipConstruct.SaveShip` / `ConfigNode` | Only public APIs are used. Tested with KSPCF. |
-| Memory | Flight is unloaded while the design view is open. The snapshot adds about 30–60 MB. The 7000 MB watchdog stays as it is. |
+| Memory | The design view adds only placeholder parts and UI to the running flight scene. The 7000 MB watchdog stays as it is. |
 
 ## 13. Milestones
 
@@ -369,8 +314,8 @@ Each milestone ends with an in-game check on a launcher instance:
 | **M0** | Scaffold: projects, build props, deploy script, plugin logging its version. | `dotnet build` passes. KSP.log shows `[KSPShipyard] loaded`. |
 | **M1** | Geometry library: quickhull, 2D hull, prism, containment, degeneracy, `JobRules`. | xunit tests pass, including degenerate and near-coplanar sets. |
 | **M2** | Marker parts (ground markers placeable via EVA), `ModuleShipyardPort`, *Show build area* in flight. | Screenshots of a correct orbital hull and a ground prism using both on-craft and terrain markers. |
-| **M3** | Design view round trip without the building: stand-in scenery, proxy root, root lock, Begin/Exit, area check, red parts, cost panel. | 5 of 5 round trips return to the same vessel. No building geometry is ever loaded (checked in the log). Out-of-area parts block Begin. |
-| **M4** | Static scene: cubemap, construction craft and vessel copies, terrain, sunlight, work lamp, ground/orbital orientation. | Side-by-side screenshots of flight and design view of the same craft, landed and orbiting, look the same. |
+| **M3** | *(superseded by M4)* Design view in the editor scene. Its area check, red parts and cost panel carry over to M4. | Done, then replaced. |
+| **M4** | Design view in place in the flight scene (§3, §6): game frozen, editing tools, placeholder parts on the build port, root lock, area check, red parts, cost panel, Begin/Exit in place. The editor-scene and snapshot code are removed. | Screenshots show the live world with all visual mods unchanged around the design. Mod tweakables work on placeholders. 5 of 5 Exit and Begin cycles leave flight exactly as before (camera, physics, time). |
 | **M5** | Jobs: Pending → charged → Running, contained-resource cost, Ore material, engineer rate, background progress, job window, Cancel with full refund. | A job completes correctly across time warp, vessel switching and save/load. Cancel refunds exactly the ledger. With storage too full, the dialog lists the right excess, and both choices behave as specified. |
 | **M6** | Spawn test (§10), with a choice between attach and fallback. Can be pulled forward right after M1. | A 200-part craft spawns attached, in orbit and landed, without explosions. Decouple node releases it. |
 | **M7** | Full completion path: Ready-on-load, ground terrain check, ports disabled during the job. | End-to-end career test in with-mod. |
