@@ -68,7 +68,8 @@ An in-flight editor and loading the editor on top of the flight scene are **out 
 ```
 KSPShipyard/
   Directory.Build.props            KSP paths (same scheme as KSPOnDemandTextures)
-  src/KSPShipyard.Geometry/        netstandard2.0, no Unity: hulls, containment, job formulas
+  src/KSPShipyard.Geometry/        net472 + net8.0 (KSP's Mono has no netstandard facade), no Unity:
+                                   hulls, containment, job formulas
   src/KSPShipyard/                 net472 plugin (Assembly-CSharp, UnityEngine, Harmony)
   tests/KSPShipyard.Geometry.Tests/  net8 xunit, `dotnet test`
   GameData/KSPShipyard/
@@ -78,8 +79,9 @@ KSPShipyard/
     KSPShipyard.cfg                KSPSHIPYARD_SETTINGS
     Plugins/KSPShipyard.dll          the plugin
     Plugins/KSPShipyard.Geometry.dll geometry library (separate so it can be unit-tested without KSP)
-  tools/deploy.sh                  build, then install into the launcher's mod store;
-                                   refuses to run while KSP is running
+  tools/deploy.sh                  build, then copy into deploy/GameData/KSPShipyard, which the
+                                   `shipyard-dev` launcher instance maps; refuses while KSP runs
+  tools/launch-test.sh             launch shipyard-dev under the 7000 MB watchdog, check the log
   devdriver/                       test-only addon driving scripted in-game runs
 ```
 
@@ -356,7 +358,8 @@ a separate vessel held by a temporary fixed joint, released with a *Release* act
 ## 13. Milestones
 
 Each milestone ends with an in-game check on a launcher instance:
-- deploy with `tools/deploy.sh` (never overwrites DLLs while KSP is running);
+- deploy with `tools/deploy.sh` (never overwrites DLLs while KSP is running) and launch with
+  `tools/launch-test.sh`;
 - screenshots of the KSP window only.
 
 | # | Deliverable | Done when |
