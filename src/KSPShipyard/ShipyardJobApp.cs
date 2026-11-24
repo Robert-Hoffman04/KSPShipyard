@@ -11,12 +11,12 @@ using UnityEngine.UI;
 namespace KSPShipyard
 {
     /// <summary>
-    /// The construction job window (PLAN §9.2) as a flight launcher app, built from the same stock app frame and
-    /// cascading list as Engineer's Report: status, work, engineers, parts, charged resources, and Cancel / Close rows.
-    /// Created when the port's "Construction status" event opens it and removed when it is closed, so its button is only
-    /// in the launcher while the window is in use. Follows the launcher's exclusive app toggles like the stock apps.
+    /// The construction job window (PLAN §9.2), built from the same stock app frame and cascading list as Engineer's
+    /// Report: status, work, engineers, parts, charged resources, and Cancel / Close rows. Opened from the port's
+    /// "Construction status" event and shown where stock app panels open, with no launcher button (the Shipyard button
+    /// exists only in the design view).
     /// </summary>
-    public class ShipyardJobApp : UIApp
+    public class ShipyardJobApp : MonoBehaviour
     {
         public static ShipyardJobApp Instance { get; private set; }
         public ShipyardJob Job { get; private set; }
@@ -29,27 +29,29 @@ namespace KSPShipyard
 
         public string Text { get; private set; } = "";
         public bool PanelShown => appFrame != null && appFrame.gameObject.activeInHierarchy;
+        public GenericAppFrame Frame => appFrame;
         public Button CancelButton { get; private set; }
         public Button CloseButton { get; private set; }
 
         private static void Log(string s) => Debug.Log($"[{ShipyardVersion.Name}] job app: {s}");
 
-        /// <summary>Opens the window for a job (replacing any open one).</summary>
+        /// <summary>Opens the window for a job (replacing any open one, and the build-area panel).</summary>
         public static void Open(ShipyardJob job)
         {
             if (Instance != null)
             {
-                if (Instance.Job == job && !Instance.closing) { if (!Instance.IsShowing) StockAppUI.Click(Instance.appLauncherButton); return; }
+                if (Instance.Job == job && !Instance.closing) return;
                 Instance.Close();
             }
-            var go = new GameObject("KSPShipyard job app");
+            ShipyardAreaApp.Instance?.Close();
+            var go = new GameObject("KSPShipyard job window");
             var app = go.AddComponent<ShipyardJobApp>();
             app.Job = job;
-            app.appLauncherIcon = ShipyardApp.MakeIcon();
-            app.ForceAddToAppLauncher();
+            app.Build();
+            if (app.appFrame == null) { Debug.LogWarning($"[{ShipyardVersion.Name}] job app: the stock app panel is not available"); app.Close(); }
         }
 
-        /// <summary>Closes the window and removes its launcher button.</summary>
+        /// <summary>Closes the window.</summary>
         public void Close()
         {
             if (closing) return;
@@ -58,37 +60,13 @@ namespace KSPShipyard
             Destroy(gameObject);
         }
 
-        public override void Awake()
-        {
-            Instance = this;
-            base.Awake();
-        }
-
-        protected override ApplicationLauncher.AppScenes GetAppScenes() => ApplicationLauncher.AppScenes.FLIGHT | ApplicationLauncher.AppScenes.MAPVIEW;
-        protected override Vector3 GetAppScreenPos(Vector3 defaultAnchorPos) => defaultAnchorPos;
-        protected override bool OnAppAboutToStart() => !closing;
-
-        protected override void OnAppInitialized()
-        {
-            Build();
-            if (appFrame == null) { Note("the stock app panel is not available"); Close(); return; }
-            StockAppUI.Click(appLauncherButton);   // open it the way a click does (closes other stock app panels)
-        }
-
-        private static void Note(string s) => Debug.LogWarning($"[{ShipyardVersion.Name}] job app: {s}");
+        private void Awake() { Instance = this; }
 
         private void Build()
         {
             if (appFrame != null) return;
-            if (!StockAppUI.TryGet(out var framePrefab, out var listPrefab)) return;
-            appFrame = Instantiate(framePrefab).GetComponent<GenericAppFrame>();
-            appFrame.Setup(appLauncherButton, "KSPShipyardJob", "Shipyard", ShipyardApp.Width, ShipyardApp.Height);
-            appFrame.AddGlobalInputDelegate(MouseInput_PointerEnter, MouseInput_PointerExit);
-            ApplicationLauncher.Instance.AddOnRepositionCallback(appFrame.Reposition);
-            list = Instantiate(listPrefab).GetComponent<GenericCascadingList>();
-            list.Setup(appFrame.scrollList);
-            list.transform.SetParent(ApplicationLauncher.Instance.appSpace, false);
-
+            if (!StockAppUI.CreatePanel("KSPShipyardJob", "Shipyard", ShipyardApp.Width, ShipyardApp.Height, out appFrame, out list)) return;
+            StockAppUI.HoverLock(appFrame);
             var header = list.CreateHeader(StockAppUI.Header("Construction: " + Job.ShipName), out var button, scaleBg: true);
             var bodies = new List<UIListItem>();
             foreach (var key in new[] { "status", "work", "engineers", "parts", "charged", "cancel", "close" })
@@ -104,35 +82,17 @@ namespace KSPShipyard
                 }
             }
             list.ruiList.AddCascadingItem(header, list.CreateFooter(), bodies, button);
-            appFrame.gameObject.SetActive(IsShowing);
-            Refresh();
-            Log("window for '" + Job.ShipName + "' built from the stock app frame");
-        }
-
-        protected override void DisplayApp()
-        {
-            Build();
-            if (appFrame == null) return;
             appFrame.gameObject.SetActive(true);
             Refresh();
-            appFrame.Reposition();
+            Log("window for '" + Job.ShipName + "' built from the stock app frame (" + StockAppUI.Source + "), no launcher button");
         }
 
-        protected override void HideApp()
-        {
-            if (appFrame != null) appFrame.gameObject.SetActive(false);
-        }
-
-        protected override void OnAppDestroy()
+        private void OnDestroy()
         {
             if (Instance == this) Instance = null;
-            if (appFrame != null)
-            {
-                if (ApplicationLauncher.Instance != null) ApplicationLauncher.Instance.RemoveOnRepositionCallback(appFrame.Reposition);
-                Destroy(appFrame.gameObject);
-            }
+            StockAppUI.HoverUnlock();
+            if (appFrame != null) Destroy(appFrame.gameObject);
             if (list != null) Destroy(list.gameObject);
-            if (appLauncherIcon != null) Destroy(appLauncherIcon);
         }
 
         private void Update()

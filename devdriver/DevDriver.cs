@@ -140,6 +140,12 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 while (m5.MoveNext()) yield return m5.Current;
             }
             else L("M5 skipped (shipyard-dev-skip-m5)");
+            if (!Flag("shipyard-dev-skip-m6"))
+            {
+                var m6 = M6(yardCraft, orbitalYardCraft);
+                while (m6.MoveNext()) yield return m6.Current;
+            }
+            else L("M6 skipped (shipyard-dev-skip-m6)");
         }
 
         static bool Flag(string name) => File.Exists(Path.Combine(KSPUtil.ApplicationRootPath, name));
@@ -353,11 +359,13 @@ public partial class ShipyardDevDriver : MonoBehaviour
         // ---- scenery guard: the VAB/SPH building must never load ----
 
         readonly List<string> sceneryLoads = new List<string>();
+        /// <summary>M6 opens the real (stock) VAB/SPH on purpose; the guard is for the hosted design view.</summary>
+        bool stockEditorVisit;
 
         void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             L("scene loaded: '" + scene.name + "' mode " + mode);
-            if (scene.name == "VABscenery" || scene.name == "SPHscenery")
+            if ((scene.name == "VABscenery" || scene.name == "SPHscenery") && !stockEditorVisit)
             {
                 sceneryLoads.Add(scene.name);
                 L("CHECK-FAILED: building scenery scene '" + scene.name + "' was loaded");

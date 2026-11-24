@@ -74,6 +74,7 @@ namespace KSPShipyard
             lastGeometryKey = null;
             nextRefresh = 0;
             Refresh();
+            ShipyardAreaApp.Open();
         }
 
         public void Hide()
@@ -82,6 +83,7 @@ namespace KSPShipyard
             ShownPort = null;
             Report = null;
             ClearVisuals();
+            ShipyardAreaApp.Instance?.Close();
             if (old != null)
             {
                 old.UpdateEvents();
@@ -181,48 +183,9 @@ namespace KSPShipyard
             lastGeometryKey = null;
         }
 
-        // ---- problem list ----
+        // ---- problem list: the stock-style area panel (ShipyardAreaApp) ----
 
-        private GUIStyle boxStyle, labelStyle, problemStyle, noteStyle;
-
-        private void OnGUI()
-        {
-            if (EditorHost.Hosting) return;
-            var r = Report;
-            if (ShownPort == null || r == null) return;
-            if (boxStyle == null)
-            {
-                boxStyle = new GUIStyle(GUI.skin.box) { padding = new RectOffset(10, 10, 8, 8) };
-                labelStyle = new GUIStyle(GUI.skin.label) { fontSize = 14, wordWrap = true };
-                labelStyle.normal.textColor = Color.white;
-                problemStyle = new GUIStyle(labelStyle);
-                problemStyle.normal.textColor = new Color(1f, 0.45f, 0.35f);
-                noteStyle = new GUIStyle(labelStyle);
-                noteStyle.normal.textColor = new Color(0.8f, 0.8f, 0.8f);
-            }
-            GUILayout.BeginArea(new Rect(20, 90, 460, 400));
-            GUILayout.BeginVertical(boxStyle);
-            string title = r.Mode == BuildMode.Orbital ? "Orbital build area" : r.Mode == BuildMode.Ground ? "Ground build area" : "Build area";
-            GUILayout.Label($"<b>{title}</b>  ({ShownPort.part.partInfo.title})", labelStyle);
-            if (r.Mode == BuildMode.Ground)
-                GUILayout.Label($"Markers: {r.Markers.Count} ({r.CraftMarkers} on craft, {r.PlacedMarkers} placed)", labelStyle);
-            else if (r.Mode == BuildMode.Orbital)
-                GUILayout.Label($"Markers: {r.Markers.Count} on craft", labelStyle);
-            if (r.Ok)
-            {
-                if (r.Result.Volume is OrbitalHull oh)
-                    GUILayout.Label($"Hull: {oh.Hull.FaceCount} faces", labelStyle);
-                else if (r.Result.Volume is GroundPrism gp)
-                    GUILayout.Label($"Area: {Area(gp.Polygon):F0} m², up to {gp.TopHeight - gp.LowestMarkerHeight:F0} m (drawn to {GroundDisplayHeight:F0} m)", labelStyle);
-            }
-            foreach (var p in r.Problems) GUILayout.Label("• " + p, problemStyle);
-            foreach (var n in r.Notes) GUILayout.Label(n, noteStyle);
-            if (r.Ok && r.Problems.Count == 0) GUILayout.Label("No problems.", labelStyle);
-            GUILayout.EndVertical();
-            GUILayout.EndArea();
-        }
-
-        private static double Area(IReadOnlyList<Vec2> poly)
+        internal static double Area(IReadOnlyList<Vec2> poly)
         {
             double a = 0;
             for (int i = 0; i < poly.Count; i++)

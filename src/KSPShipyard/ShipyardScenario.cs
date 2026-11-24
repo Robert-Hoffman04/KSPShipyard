@@ -248,6 +248,8 @@ namespace KSPShipyard
             if (screen) ScreenMessages.PostScreenMessage(s, secs, ScreenMessageStyle.UPPER_CENTER);
         }
 
+        internal static void Notify(string s) => Note(s, true, 8f);
+
         private void Update()
         {
             if (Jobs.Count == 0 || EditorHost.Hosting) return;
@@ -341,14 +343,18 @@ namespace KSPShipyard
             }
         }
 
-        /// <summary>PLAN §9.3: Ready. With the craft loaded, time warp stops; the craft spawning on the port is §10 (M6/M7).</summary>
+        /// <summary>PLAN §9.3: Ready. With the craft loaded, time warp stops and the craft is placed on the port (§10).</summary>
         private void Complete(ShipyardJob job, Vessel v)
         {
             job.State = JobState.Ready;
             job.WorkDone = job.WorkRequired;
             if (v != null && v.loaded && TimeWarp.CurrentRateIndex > 0) TimeWarp.SetRate(0, true);
             Note($"Construction of '{job.ShipName}' complete.", true, 8f);
-            Debug.Log($"[{ShipyardVersion.Name}] job complete (Ready; spawning on the port is not implemented yet): {job.Describe()}");
+            Debug.Log($"[{ShipyardVersion.Name}] job complete (Ready): {job.Describe()}");
+            // PLAN §10: completed with the construction craft loaded, the craft appears attached to the port (M6).
+            // Ready jobs found on loading and the ground terrain hold are the full completion path (M7).
+            if (ShipyardSpawner.CanSpawn(job, out _, out string why)) StartCoroutine(ShipyardSpawner.Spawn(job));
+            else Debug.Log($"[{ShipyardVersion.Name}] job {job.Id}: craft not placed now ({why})");
         }
 
         // ---------------- cancel (PLAN §9.2)

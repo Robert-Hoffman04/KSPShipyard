@@ -77,7 +77,7 @@ public partial class ShipyardDevDriver
                 Check(dv.IsShowing && !er.IsShowing, M + " app: stock reference: opening Delta-V closes Engineer's Report");
                 ClickLauncher(app.appLauncherButton);
                 yield return Wait(1.5f, "shipyard app");
-                Check(app.IsShowing && app.PanelShown && !dv.IsShowing, M + " app: opening Shipyard closes Delta-V");
+                Check(app.IsShowing && app.PanelShown && !dv.IsShowing, M + " app: opening Shipyard closes Delta-V (shipyard " + app.IsShowing + "/" + app.PanelShown + ", delta-V " + dv.IsShowing + ")");
             }
             else
             {
@@ -267,19 +267,18 @@ public partial class ShipyardDevDriver
             ja?.Refresh();
             L(M + " job window text:\n" + ja?.Text);
             var jf = FindObjectsOfType<KSP.UI.GenericAppFrame>().FirstOrDefault(f => f.name.Contains("KSPShipyardJob"));
-            Check(ja != null && ja.Job == jb && ja.IsShowing && ja.PanelShown && jf != null && ja.appLauncherButton != null
+            Check(ja != null && ja.Job == jb && ja.PanelShown && jf != null && jf.transform.IsChildOf(ApplicationLauncher.Instance.appSpace.root) && NoShipyardButton()
                 && ja.Text.Contains("Status: = " + ShipyardScenario.StatusText(jb).Substring(0, 4)) && ja.Text.Contains("engineer-h") && ja.Text.Contains("Cancel construction"),
-                M + " job window: opens from the port as a stock launcher app panel with status, work, engineers, charges and Cancel");
+                M + " job window: opens from the port as a stock app panel (no launcher button) with status, work, engineers, charges and Cancel");
             Check(!FindObjectsOfType<MonoBehaviour>().Any(b => (b is ShipyardScenario || b is ShipyardJobApp || b is ModuleShipyardPort)
                 && b.GetType().GetMethod("OnGUI", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public) != null),
                 M + " job window: no IMGUI window");
             Shot("m5-3-job-window");
             yield return Wait(1.5f, "screenshot");
-            var jbtn = ja?.appLauncherButton;
             ja?.CloseButton?.onClick.Invoke();
             yield return Wait(1, "closed");
-            Check(ShipyardJobApp.Instance == null && sc.WindowJob == null && jbtn == null && !FindObjectsOfType<KSP.UI.GenericAppFrame>().Any(f => f.name.Contains("KSPShipyardJob")),
-                M + " job window: Close removes the panel and its launcher button");
+            Check(ShipyardJobApp.Instance == null && sc.WindowJob == null && NoShipyardButton() && !FindObjectsOfType<KSP.UI.GenericAppFrame>().Any(f => f.name.Contains("KSPShipyardJob")),
+                M + " job window: Close removes the panel; still no Shipyard launcher button");
 
             // ---------------- save and load
             Step(M + " save/load");

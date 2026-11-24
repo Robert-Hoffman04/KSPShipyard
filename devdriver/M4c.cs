@@ -430,6 +430,7 @@ public partial class ShipyardDevDriver
             var job = DesignSession.LastBegun;
             var design = job?.Design;
             var nodes = design?.GetNodes("PART") ?? new ConfigNode[0];
+            M4cDesign = design?.CreateCopy();
             ConfigNode Mod(string part, string module) => nodes.Where(n => n.GetValue("part").StartsWith(part + "_")).SelectMany(n => n.GetNodes("MODULE")).FirstOrDefault(m => m.GetValue("name") == module);
             ConfigNode PartNode(string part) => nodes.FirstOrDefault(n => n.GetValue("part").StartsWith(part + "_"));
             Check(job != null && nodes.Length == partsDesign, M + " begin: job stored with the " + partsDesign + "-part design (" + nodes.Length + ")");

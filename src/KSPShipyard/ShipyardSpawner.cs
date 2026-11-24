@@ -1,0 +1,249 @@
+using KSPShipyard.Geometry;
+using HarmonyLib;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Reflection;
+using UnityEngine;
+
+namespace KSPShipyard
+{
+    /// <summary>
+    /// PLAN §10: the finished craft becomes part of the construction vessel, attached to the build port in the stock
+    /// PreAttached state, released with the port's stock decouple. The design's proxy root (the copy of the port) is dropped,
+    /// the rest is loaded as a ShipConstruct, posed through the real port's transform, made a vessel by
+    /// ShipConstruction.AssembleForLaunch (internal overload, the construction vessel's orbit or landed state) and coupled to
+    /// the port node to node, all while the construction vessel is on rails; then it unpacks.
+    /// </summary>
+    public static class ShipyardSpawner
+    {
+        public sealed class Result
+        {
+            public bool Ok;
+            public string Message = "";
+            public Vessel Vessel;
+            public Part Root;
+            public List<Part> Parts = new List<Part>();
+            public uint VesselPersistentIdBefore;
+            /// <summary>Largest speed change of the construction vessel, m/s, over the watch after unpacking.</summary>
+            public float MaxSpeedChange;
+            /// <summary>Largest movement (m) of a new part relative to the build port over the watch.</summary>
+            public float MaxPartDrift;
+            /// <summary>Largest attach-joint force seen (kN) over the watch.</summary>
+            public float MaxJointForce;
+            public int PartsLost;
+            public float WatchSeconds;
+        }
+
+        public static bool Busy { get; private set; }
+        public static Result Last { get; private set; }
+        /// <summary>Seconds the joint stress and drift are watched after unpacking (PLAN §10 step 9).</summary>
+        public const float WatchSeconds = 6f;
+
+        private static readonly MethodInfo assemble = AccessTools.GetDeclaredMethods(typeof(ShipConstruction))
+            .FirstOrDefault(m => m.Name == "AssembleForLaunch" && m.GetParameters().Length == 13);
+
+        private static void Log(string s) => Debug.Log($"[{ShipyardVersion.Name}] spawn: {s}");
+
+        /// <summary>Can this Ready job spawn now (flight, loaded, port free, not in the design view)?</summary>
+        public static bool CanSpawn(ShipyardJob job, out Part portPart, out string why)
+        {
+            portPart = null; why = null;
+            if (Busy) { why = "another craft is being placed"; return false; }
+            if (job == null || job.State != JobState.Ready) { why = "construction is not complete"; return false; }
+            if (job.Design == null || job.Design.GetNodes("PART").Length < 2) { why = "the job has no design to place"; return false; }
+            if (!HighLogic.LoadedSceneIsFlight || EditorHost.Hosting) { why = "not in flight"; return false; }
+            if (!ShipyardScenario.Locate(job, out var v, out portPart, out _) || portPart == null || v == null || !v.loaded) { why = "the construction craft is not loaded"; return false; }
+            var port = portPart.FindModuleImplementing<ModuleShipyardPort>();
+            var dn = port?.DockingNode;
+            if (dn == null || dn.referenceNode == null) { why = "the build port has no docking node"; return false; }
+            if (dn.referenceNode.attachedPart != null || dn.otherNode != null) { why = "something is attached to the build port"; return false; }
+            if (assemble == null) { why = "ShipConstruction.AssembleForLaunch (internal overload) not found"; return false; }
+            return true;
+        }
+
+        /// <summary>The design node without its proxy root: the part on the port's node becomes the root (PLAN §10 steps 2-3).</summary>
+        internal static ConfigNode StripProxy(ShipyardJob job, out string rootId, out string rootNodeId, out string why)
+        {
+            rootId = null; rootNodeId = null; why = null;
+            var parts = job.Design.GetNodes("PART");
+            var proxy = parts[0];
+            string proxyId = proxy.GetValue("part");
+            // "node, part_id" or the 1.12 form "node, part_id_x|y|z_dx|dy|dz_..." (the node's position and direction follow the id).
+            string RefId(string v)
+            {
+                int c = v.IndexOf(',');
+                var r = (c < 0 ? v : v.Substring(c + 1)).Trim();
+                int bar = r.IndexOf('|');
+                if (bar >= 0) { r = r.Substring(0, bar); int u = r.LastIndexOf('_'); if (u > 0) r = r.Substring(0, u); }
+                return r;
+            }
+            string NodeOf(string v) { int c = v.IndexOf(','); return c < 0 ? "" : v.Substring(0, c).Trim(); }
+            foreach (var a in proxy.GetValues("attN"))
+                if (NodeOf(a) == job.PortNodeId && RefId(a) != "Null" && RefId(a) != "") { rootId = RefId(a); break; }
+            var children = proxy.GetValues("link").ToList();
+            string rid = rootId;
+            if (rootId == null) { why = "no part is attached to the port's '" + job.PortNodeId + "' node in the design"; return null; }
+            var outNode = new ConfigNode();
+            foreach (ConfigNode.Value v in job.Design.values) outNode.AddValue(v.name, v.value);
+            ConfigNode rootPart = null;
+            var rest = new List<ConfigNode>();
+            foreach (var pn in parts.Skip(1))
+            {
+                var c = pn.CreateCopy();
+                string id = c.GetValue("part");
+                var attN = c.GetValues("attN");
+                c.RemoveValues("attN");
+                foreach (var a in attN)
+                {
+                    if (RefId(a) != proxyId) { c.AddValue("attN", a); continue; }
+                    if (id == rootId) rootNodeId = NodeOf(a);   // the port side: no entry (the node is joined to the real port after Couple)
+                    else if (children.Contains(id)) c.AddValue("attN", NodeOf(a) + ", " + rootId);
+                }
+                string srf = c.GetValue("srfN");
+                if (srf != null && RefId(srf) == proxyId) { if (id == rootId) c.RemoveValue("srfN"); else c.SetValue("srfN", NodeOf(srf) + ", " + rootId); }
+                if (id == rootId) rootPart = c; else rest.Add(c);
+            }
+            if (rootPart == null) { why = "the part on the port (" + rootId + ") is missing from the design"; return null; }
+            // Other parts on the proxy (rare: e.g. surface-attached to the port) hang off the new root instead.
+            foreach (var extra in children.Where(x => x != rid)) { rootPart.AddValue("link", extra); Log("part " + extra + " was on the port itself; reattached to " + rootId); }
+            outNode.AddNode(rootPart);
+            foreach (var c in rest) outNode.AddNode(c);
+            foreach (var n in job.Design.nodes.Cast<ConfigNode>().Where(n => n.name != "PART")) outNode.AddNode(n.CreateCopy());
+            if (rootNodeId == null) rootNodeId = "bottom";
+            return outNode;
+        }
+
+        /// <summary>Spawns a Ready job's craft on its port (a coroutine on the scenario). The job is removed when it worked.</summary>
+        public static IEnumerator Spawn(ShipyardJob job)
+        {
+            var res = new Result();
+            Last = res;
+            if (!CanSpawn(job, out var portPart, out string why)) { res.Message = why; Log("not spawned: " + why); yield break; }
+            Busy = true;
+            var e = SpawnInner(job, portPart, res);
+            while (true)
+            {
+                bool more;
+                try { more = e.MoveNext(); }
+                catch (System.Exception ex) { Debug.LogError($"[{ShipyardVersion.Name}] spawn failed: {ex}"); res.Message = "error: " + ex.Message; more = false; }
+                if (!more) break;
+                yield return e.Current;
+            }
+            Busy = false;
+            if (!res.Ok && string.IsNullOrEmpty(res.Message)) res.Message = "failed";
+            Log((res.Ok ? "done: " : "FAILED: ") + res.Message);
+        }
+
+        private static IEnumerator SpawnInner(ShipyardJob job, Part portPart, Result res)
+        {
+            var vessel = portPart.vessel;
+            res.VesselPersistentIdBefore = vessel.persistentId;
+            var port = portPart.FindModuleImplementing<ModuleShipyardPort>();
+            var dn = port.DockingNode;
+            var refNode = dn.referenceNode;
+            if (TimeWarp.CurrentRateIndex > 0) TimeWarp.SetRate(0, true);
+            while (TimeWarp.CurrentRate > 1.01f) yield return null;
+
+            var node = StripProxy(job, out string rootId, out string rootNodeId, out string why);
+            if (node == null) { res.Message = why; ShipyardScenario.Notify("<color=orange>Can't place '" + job.ShipName + "': " + why + ".</color>"); yield break; }
+            Log($"'{job.ShipName}': {node.GetNodes("PART").Length} part(s), root {rootId} on its '{rootNodeId}' node to port node '{refNode.id}'; construction vessel '{vessel.vesselName}' {vessel.situation}");
+
+            // 1. On rails, held there until the craft is coupled.
+            bool holding = true;
+            IEnumerator Hold() { while (holding) { OrbitPhysicsManager.HoldVesselUnpack(2); yield return null; } }
+            ShipyardScenario.Instance.StartCoroutine(Hold());
+            try
+            {
+                vessel.GoOnRails();
+                yield return null;
+                yield return new WaitForFixedUpdate();
+                bool wasLanded = vessel.LandedOrSplashed;
+
+                // 3. Load the design.
+                var ship = new ShipConstruct();
+                if (!ship.LoadShip(node)) { res.Message = "the design could not be loaded (missing parts?)"; ShipyardScenario.Notify("<color=orange>Can't place '" + job.ShipName + "': " + res.Message + "</color>"); yield break; }
+                ship.shipName = job.ShipName;
+                var root = ship.parts.FirstOrDefault(p => p.craftID.ToString() == rootId.Substring(rootId.LastIndexOf('_') + 1)) ?? ship.parts[0];
+                // Poses relative to the port (the proxy sat exactly on the port with an identity pose).
+                var local = ship.parts.Select(p => new KeyValuePair<Part, Pose>(p, new Pose(p.transform.position, p.transform.rotation)))
+                    .OrderBy(kv => Depth(kv.Key)).ToList();
+                void Place()
+                {
+                    var t = portPart.transform;
+                    foreach (var kv in local) kv.Key.transform.SetPositionAndRotation(t.TransformPoint(kv.Value.position), t.rotation * kv.Value.rotation);
+                }
+                Place();
+
+                // 5. A vessel, with the construction vessel's orbit or landed state.
+                var orbit = new Orbit(vessel.orbit);
+                var crew = VesselCrewManifest.FromConfigNode(node);
+                var nv = (Vessel)assemble.Invoke(null, new object[] { ship, "", "", portPart.flagURL ?? HighLogic.CurrentGame.flagURL, HighLogic.CurrentGame, crew,
+                    true, false, wasLanded, false, orbit, !wasLanded, vessel.Splashed });
+                res.Parts.AddRange(ship.parts);
+                Log($"assembled '{nv.vesselName}' ({nv.parts.Count} parts, packed {nv.packed}); waiting for the parts to start");
+                float t0 = Time.realtimeSinceStartup;
+                while (ship.parts.Any(p => p != null && !p.started) && Time.realtimeSinceStartup - t0 < 20) { Place(); yield return null; }
+                if (ship.parts.Any(p => p == null || !p.started)) { res.Message = "the new parts did not start"; yield break; }
+                Place();
+
+                // 6. Node to node: the root's node and the port's node point at each other, then Couple.
+                root.attachMode = AttachModes.STACK;
+                var childNode = root.FindAttachNode(rootNodeId);
+                if (childNode != null) childNode.attachedPart = portPart;
+                refNode.attachedPart = root;
+                foreach (var p in ship.parts) if (!p.packed) p.Pack();
+                root.Couple(portPart);
+                Log($"coupled to '{vessel.vesselName}': now {vessel.parts.Count} parts, root {vessel.rootPart.partInfo.name}");
+
+                // 7. The stock PreAttached state, on the port and (if the root is a docking port too) on the other side.
+                var otherDn = root.FindModulesImplementing<ModuleDockingNode>().FirstOrDefault(m => m.referenceNode == childNode && childNode != null);
+                if (otherDn != null) { otherDn.otherNode = dn; dn.otherNode = otherDn; if (otherDn.fsm != null && otherDn.st_preattached != null) { otherDn.fsm.StartFSM(otherDn.st_preattached); otherDn.state = otherDn.st_preattached.name; } }
+                dn.fsm.StartFSM(dn.st_preattached);
+                dn.state = dn.st_preattached.name;   // the persisted state, so a save keeps it PreAttached
+                Log($"port state {dn.state} / fsm {dn.fsm.currentStateName}" + (otherDn != null ? $"; the craft's port {otherDn.fsm.currentStateName}" : ""));
+
+                ShipyardScenario.Instance.Jobs.Remove(job);
+                res.Vessel = vessel;
+                res.Root = root;
+            }
+            finally { holding = false; }
+
+            // 9. Unpack and watch.
+            yield return null;
+            if (vessel.packed) vessel.GoOffRails();
+            float w0 = Time.realtimeSinceStartup;
+            while (vessel.packed && Time.realtimeSinceStartup - w0 < 10) yield return null;
+            yield return new WaitForFixedUpdate();
+            var rel = res.Parts.Where(p => p != null).ToDictionary(p => p, p => portPart.transform.InverseTransformPoint(p.transform.position));
+            Vector3 v0 = (Vector3)vessel.srf_velocity;
+            // In orbit the velocity vector turns with gravity; a kick shows as a change of specific orbital energy.
+            double Energy() => vessel.obt_velocity.sqrMagnitude / 2 - vessel.mainBody.gravParameter / (vessel.CoMD - vessel.mainBody.position).magnitude;
+            double e0 = Energy();
+            float t1 = Time.realtimeSinceStartup;
+            while (Time.realtimeSinceStartup - t1 < WatchSeconds)
+            {
+                yield return new WaitForFixedUpdate();
+                if (vessel == null || portPart == null) break;
+                var dv = vessel.LandedOrSplashed ? ((Vector3)vessel.srf_velocity - v0).magnitude : (float)(System.Math.Abs(Energy() - e0) / System.Math.Max(1, vessel.obt_speed));
+                res.MaxSpeedChange = Mathf.Max(res.MaxSpeedChange, dv);
+                foreach (var kv in rel)
+                {
+                    if (kv.Key == null) continue;
+                    res.MaxPartDrift = Mathf.Max(res.MaxPartDrift, (portPart.transform.InverseTransformPoint(kv.Key.transform.position) - kv.Value).magnitude);
+                    var j = kv.Key.attachJoint?.Joint;
+                    if (j != null) res.MaxJointForce = Mathf.Max(res.MaxJointForce, j.currentForce.magnitude);
+                }
+            }
+            res.WatchSeconds = Time.realtimeSinceStartup - t1;
+            res.PartsLost = res.Parts.Count(p => p == null || p.vessel != vessel);
+            res.Ok = res.PartsLost == 0;
+            res.Message = string.Format(CultureInfo.InvariantCulture, "{0} part(s) on '{1}' ({2}); over {3:F1} s: speed change {4:F4} m/s, part drift {5:F4} m, max joint force {6:F1}, parts lost {7}",
+                res.Parts.Count, vessel.vesselName, vessel.situation, res.WatchSeconds, res.MaxSpeedChange, res.MaxPartDrift, res.MaxJointForce, res.PartsLost);
+            ShipyardScenario.Notify("'" + job.ShipName + "' is ready on the build port. Use the port's decouple to release it.");
+        }
+
+        private static int Depth(Part p) { int d = 0; while (p.parent != null) { p = p.parent; d++; } return d; }
+    }
+}
