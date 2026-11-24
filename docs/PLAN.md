@@ -76,7 +76,8 @@ KSPShipyard/
     Patches/                       MM: ModuleShipyardPort on every ModuleDockingNode part
     Localization/en-us.cfg
     KSPShipyard.cfg                KSPSHIPYARD_SETTINGS
-    Plugins/KSPShipyard.dll
+    Plugins/KSPShipyard.dll          the plugin
+    Plugins/KSPShipyard.Geometry.dll geometry library (separate so it can be unit-tested without KSP)
   tools/deploy.sh                  build, then install into the launcher's mod store;
                                    refuses to run while KSP is running
   devdriver/                       test-only addon driving scripted in-game runs
