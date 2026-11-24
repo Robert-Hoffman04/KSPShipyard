@@ -211,6 +211,7 @@ namespace KSPShipyard
             areaVisual = BuildAreaVisual.Create("KSPShipyard design build area", Context.Mode, Context.Points, Volume,
                 BuildAreaVisual.GroundDisplayHeight, 0.07f);
             PlaceArea();
+            SetAreaVisible(ShipyardScenario.Instance == null || ShipyardScenario.Instance.ShowAreaInEditor);
             GameEvents.onHideUI.Add(OnHideUI);
             GameEvents.onShowUI.Add(OnShowUI);
             Log("session on " + Context.Describe() + "; build volume " + (Volume != null ? "ok" : vr.Message) + "; " + worldBoxes.Count + " world part boxes");
@@ -517,63 +518,6 @@ namespace KSPShipyard
             Log("Begin construction: job stored as Pending; closing, then charging the construction craft");
             // The construction vessel is loaded right here, so the Pending job is charged as soon as flight is back (PLAN §9.2).
             EditorHost.Close("Begin construction", () => scenario.Charge(job));
-        }
-
-        // ---------------------------------------------------------------- cost panel (PLAN §8)
-
-        private GUIStyle boxStyle, labelStyle, badStyle, goodStyle, headStyle, warnStyle;
-
-        private static string Hours(double h) => double.IsInfinity(h) ? "never (no engineers)" : KSPUtil.PrintTimeCompact(h * 3600, false);
-
-        private void OnGUI()
-        {
-            if (!EditorHost.Ready || Cost == null || leaving || uiHidden) return;
-            if (boxStyle == null)
-            {
-                boxStyle = new GUIStyle(GUI.skin.box) { padding = new RectOffset(10, 10, 8, 8) };
-                labelStyle = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = true, richText = true };
-                labelStyle.normal.textColor = Color.white;
-                headStyle = new GUIStyle(labelStyle) { fontSize = 15 };
-                badStyle = new GUIStyle(labelStyle); badStyle.normal.textColor = new Color(1f, 0.45f, 0.35f);
-                goodStyle = new GUIStyle(labelStyle); goodStyle.normal.textColor = new Color(0.55f, 1f, 0.55f);
-                warnStyle = new GUIStyle(labelStyle); warnStyle.normal.textColor = OverlapColor;
-            }
-            float w = 330;
-            // Left of the editor's staging column.
-            GUILayout.BeginArea(new Rect(Screen.width - w - 260, 70, w, Screen.height - 160));
-            GUILayout.BeginVertical(boxStyle);
-            GUILayout.Label("<b>Shipyard design</b>", headStyle);
-            GUILayout.Label($"On <b>{Context.VesselName}</b>, {(Context.Mode == BuildMode.Ground ? "ground" : "orbital")} build area", labelStyle);
-            GUILayout.Label($"Parts: {Cost.PartCount}    Dry mass: {Cost.DryMass:F3} t", labelStyle);
-            GUILayout.Label($"Work: {Cost.WorkHours:F1} engineer-hours", labelStyle);
-            GUILayout.Label($"Engineers aboard: {Context.Engineers}" + (Context.Engineers > 0 ? $" ({Cost.Rate:F1} work-h per hour)" : ""), Context.Engineers > 0 ? labelStyle : badStyle);
-            GUILayout.Label($"Estimated time: {(Cost.PartCount == 0 ? "-" : Hours(Cost.EstimatedHours))}", labelStyle);
-            GUILayout.Space(4);
-            GUILayout.Label("<b>Resources</b>  (required / available)", labelStyle);
-            if (Cost.Total.Count == 0) GUILayout.Label("  none", labelStyle);
-            foreach (var kv in Cost.Total.OrderBy(k => k.Key))
-            {
-                Context.Available.TryGetValue(kv.Key, out double have);
-                bool ok = kv.Value <= have + JobRules.AmountEpsilon;
-                string why = Cost.Materials.ContainsKey(kv.Key) ? (Cost.Contained.ContainsKey(kv.Key) ? " (material + contained)" : " (material)") : " (contained)";
-                GUILayout.Label($"  {kv.Key}: {kv.Value:F1} / {have:F1}{why}", ok ? labelStyle : badStyle);
-            }
-            GUILayout.Space(4);
-            if (Volume == null) GUILayout.Label("Build area: not valid", badStyle);
-            else if (OutsideParts.Count == 0) GUILayout.Label("Build area: all parts inside", goodStyle);
-            else GUILayout.Label($"Build area: {OutsideParts.Count} part(s) outside (red)", badStyle);
-            if (OverlapParts.Count > 0)
-                GUILayout.Label($"Warning: {OverlapParts.Count} part(s) overlap the construction craft or another vessel (yellow). This does not block construction.", warnStyle);
-            GUILayout.Space(4);
-            if (CanBegin) GUILayout.Label("Ready: the Launch button <b>begins construction</b> (all resources are taken now).", goodStyle);
-            else
-            {
-                GUILayout.Label("<b>Begin construction is disabled:</b>", badStyle);
-                foreach (var r in BlockReasons) GUILayout.Label("• " + r, badStyle);
-            }
-            GUILayout.Label("Exit closes the design view without a job.", labelStyle);
-            GUILayout.EndVertical();
-            GUILayout.EndArea();
         }
     }
 }

@@ -134,6 +134,12 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 while (m4c.MoveNext()) yield return m4c.Current;
             }
             else L("M4c skipped (shipyard-dev-skip-m4c)");
+            if (!Flag("shipyard-dev-skip-m5"))
+            {
+                var m5 = M5(yardCraft);
+                while (m5.MoveNext()) yield return m5.Current;
+            }
+            else L("M5 skipped (shipyard-dev-skip-m5)");
         }
 
         static bool Flag(string name) => File.Exists(Path.Combine(KSPUtil.ApplicationRootPath, name));

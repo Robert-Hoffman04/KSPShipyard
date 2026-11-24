@@ -361,6 +361,7 @@ namespace KSPShipyard
                     session.transform.SetParent(transform, false);
                     session.AddComponent<DesignSession>().Init(Port);
                     HostedLauncher.SpawnEditorApps(Scene, saved.activeScene);
+                    ShipyardApp.Create(Scene);   // the design panel, a launcher app like Engineer's Report
                     HostedLauncher.EnterEditor(saved.activeScene);
                 }
                 Log($"ready {Ready}: EditorLogic {(EditorLogic.fetch != null)} fsm {(EditorLogic.fetch != null ? EditorLogic.fetch.EditorConstructionMode.ToString() : "-")} "

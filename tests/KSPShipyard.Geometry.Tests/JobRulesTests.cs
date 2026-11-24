@@ -95,5 +95,37 @@ namespace KSPShipyard.Geometry.Tests
             Assert.Equal(10, plan.Refundable["Oxidizer"]);
             Assert.False(plan.Lost.ContainsKey("Oxidizer"));
         }
+
+        [Fact]
+        public void FillPutsWhatFitsInOrder()
+        {
+            var add = JobRules.Fill(new[] { 10.0, 0, 50 }, 40, out double left);
+            Assert.Equal(new[] { 10.0, 0, 30 }, add);
+            Assert.Equal(0, left);
+            add = JobRules.Fill(new[] { 10.0, 5 }, 40, out left);
+            Assert.Equal(new[] { 10.0, 5 }, add);
+            Assert.Equal(25, left, 9);
+        }
+
+        [Fact]
+        public void StepAdvancesByRateAndCaps()
+        {
+            double done = 0;
+            Assert.False(JobRules.Step(ref done, 10, 2, 0, 3600));   // 2 work-hours per hour for one hour
+            Assert.Equal(2, done, 9);
+            Assert.False(JobRules.Step(ref done, 10, 0, 3600, 7200)); // no engineers: paused
+            Assert.Equal(2, done, 9);
+            Assert.False(JobRules.Step(ref done, 10, 2, 7200, 3600)); // older UT: nothing
+            Assert.Equal(2, done, 9);
+            Assert.True(JobRules.Step(ref done, 10, 3, 0, 36000));
+            Assert.Equal(10, done, 9);
+            Assert.Equal(1, JobRules.Fraction(done, 10));
+        }
+
+        [Fact]
+        public void RateCountsEngineerLevels()
+        {
+            Assert.Equal(1 + 3, JobRules.Rate(new ShipyardSettings(), new[] { 0, 2 }), 9);
+        }
     }
 }

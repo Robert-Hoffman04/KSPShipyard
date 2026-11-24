@@ -18,6 +18,57 @@ namespace KSPShipyard
 
         public bool DesignInSPH => designInSPH;
 
+        /// <summary>The construction job on this port, shown in the part menu (PLAN §9).</summary>
+        [KSPField(guiActive = false, guiName = "#KSPShipyard_Construction")]
+        public string jobStatus = "";
+
+        public ShipyardJob Job => ShipyardScenario.Instance?.JobForPort(part.persistentId);
+
+        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiName = "#KSPShipyard_CancelConstruction", active = false)]
+        public void CancelConstruction()
+        {
+            var j = Job;
+            if (j != null) ShipyardScenario.Instance.RequestCancel(j);
+            UpdateEvents();
+        }
+
+        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiName = "#KSPShipyard_ConstructionWindow", active = false)]
+        public void ShowConstructionWindow()
+        {
+            var j = Job;
+            if (j != null && ShipyardScenario.Instance != null) ShipyardScenario.Instance.WindowJob = j;
+        }
+
+        private System.Collections.Generic.HashSet<string> savedNodeTypes;
+
+        /// <summary>PLAN §9.3: the build port can't dock during a job. Its node types are swapped for one no port has.</summary>
+        private void BlockDocking(bool block)
+        {
+            var d = DockingNode;
+            if (d == null || d.nodeTypes == null) return;
+            if (block && savedNodeTypes == null)
+            {
+                savedNodeTypes = new System.Collections.Generic.HashSet<string>(d.nodeTypes);
+                d.nodeTypes.Clear();
+                d.nodeTypes.Add("KSPShipyardBusy");
+                Debug.Log($"[KSPShipyard] port {part.persistentId}: docking blocked during construction");
+            }
+            else if (block && !(d.nodeTypes.Count == 1 && d.nodeTypes.Contains("KSPShipyardBusy")))
+            {
+                d.nodeTypes.Clear();
+                d.nodeTypes.Add("KSPShipyardBusy");
+            }
+            else if (!block && savedNodeTypes != null)
+            {
+                d.nodeTypes.Clear();
+                foreach (var t in savedNodeTypes) d.nodeTypes.Add(t);
+                savedNodeTypes = null;
+                Debug.Log($"[KSPShipyard] port {part.persistentId}: docking allowed again");
+            }
+        }
+
+        public bool DockingBlocked => savedNodeTypes != null;
+
         private float nextDesignCheck;
         private bool designAvailable;
 
@@ -45,12 +96,17 @@ namespace KSPShipyard
         // "Design craft here" is shown only when the port is free and its build area is valid (checked once a second).
         public void Update()
         {
-            if (!HighLogic.LoadedSceneIsFlight || vessel == null || vessel != FlightGlobals.ActiveVessel) return;
+            if (!HighLogic.LoadedSceneIsFlight || vessel == null) return;
             if (Time.unscaledTime < nextDesignCheck) return;
             nextDesignCheck = Time.unscaledTime + 1f;
-            bool ok = IsPortFree(out _) && ShipyardScenario.Instance?.JobForPort(part.persistentId) == null
-                && BuildAreaCollector.Collect(this, ShipyardConfig.Settings).Ok;
-            if (ok != designAvailable)
+            var job = Job;
+            BlockDocking(job != null);
+            string st = job != null ? ShipyardScenario.StatusText(job) : "";
+            bool jobChanged = st != jobStatus || (job != null) != Fields[nameof(jobStatus)].guiActive;
+            jobStatus = st;
+            if (vessel != FlightGlobals.ActiveVessel) { if (jobChanged) UpdateEvents(); return; }
+            bool ok = job == null && IsPortFree(out _) && BuildAreaCollector.Collect(this, ShipyardConfig.Settings).Ok;
+            if (ok != designAvailable || jobChanged)
             {
                 designAvailable = ok;
                 UpdateEvents();
@@ -79,6 +135,10 @@ namespace KSPShipyard
             Events[nameof(ShowBuildArea)].active = HighLogic.LoadedSceneIsFlight && !shown;
             Events[nameof(HideBuildArea)].active = HighLogic.LoadedSceneIsFlight && shown;
             Events[nameof(DesignCraftHere)].active = HighLogic.LoadedSceneIsFlight && designAvailable;
+            var job = HighLogic.LoadedSceneIsFlight ? Job : null;
+            Fields[nameof(jobStatus)].guiActive = job != null;
+            Events[nameof(CancelConstruction)].active = job != null && job.State != JobState.Ready;
+            Events[nameof(ShowConstructionWindow)].active = job != null;
             Events[nameof(ToggleDesignStyle)].guiName = Localizer.Format(designInSPH ? "#KSPShipyard_DesignStyleSPH" : "#KSPShipyard_DesignStyleVAB");
         }
 
@@ -127,6 +187,7 @@ namespace KSPShipyard
 
         private void OnDestroy()
         {
+            BlockDocking(false);
             if (AreaShown) ShipyardFlight.Instance.Hide();
         }
     }

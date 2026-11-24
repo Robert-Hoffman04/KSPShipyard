@@ -1,0 +1,219 @@
+using HarmonyLib;
+using KSP.UI;
+using KSP.UI.Screens;
+using KSPShipyard.Geometry;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace KSPShipyard
+{
+    /// <summary>
+    /// The design view's information panel as a launcher app (bottom right), built from the same prefabs as stock
+    /// Engineer's Report (its GenericAppFrame and GenericCascadingList): design stats, work and time, resources,
+    /// build-area status, the reasons Begin is disabled, and the build-area outline toggle. Lives in the editor scene,
+    /// so it goes with it when the design view closes.
+    /// </summary>
+    public class ShipyardApp : UIApp
+    {
+        public static ShipyardApp Instance { get; private set; }
+
+        private GenericAppFrame appFrame;
+        private GenericCascadingList list;
+        private UICascadingList.CascadingListItem item;
+        private readonly Dictionary<string, TextMeshProUGUI[]> rows = new Dictionary<string, TextMeshProUGUI[]>();
+        private TextMeshProUGUI statusText;
+        private float nextRefresh;
+
+        /// <summary>The panel's text (key: value lines), for checks.</summary>
+        public string Text { get; private set; } = "";
+        public bool PanelShown => appFrame != null && appFrame.gameObject.activeInHierarchy;
+        public Button OutlineToggle { get; private set; }
+
+        private static void Log(string s) => Debug.Log($"[{ShipyardVersion.Name}] shipyard app: {s}");
+
+        public static ShipyardApp Create(UnityEngine.SceneManagement.Scene scene)
+        {
+            var go = new GameObject("KSPShipyard app");
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(go, scene);
+            var app = go.AddComponent<ShipyardApp>();
+            app.appLauncherIcon = MakeIcon();
+            return app;
+        }
+
+        public override void Awake()
+        {
+            Instance = this;
+            base.Awake();
+        }
+
+        protected override ApplicationLauncher.AppScenes GetAppScenes() => ApplicationLauncher.AppScenes.VAB | ApplicationLauncher.AppScenes.SPH;
+        protected override Vector3 GetAppScreenPos(Vector3 defaultAnchorPos) => defaultAnchorPos;
+        protected override bool OnAppAboutToStart() => true;
+
+        protected override void OnAppInitialized() => Build();
+
+        /// <summary>Builds the panel from Engineer's Report's prefabs (the editor scene's instance; it may start after us).</summary>
+        private void Build()
+        {
+            if (appFrame != null) return;
+            var er = Resources.FindObjectsOfTypeAll<EngineersReport>().FirstOrDefault(e => e != null && e.gameObject.scene == gameObject.scene)
+                ?? EngineersReport.Instance;
+            var framePrefab = er != null ? AccessTools.Field(typeof(EngineersReport), "appFramePrefab").GetValue(er) as GameObject : null;
+            var listPrefab = er != null ? AccessTools.Field(typeof(EngineersReport), "cascadingListPrefab").GetValue(er) as GameObject : null;
+            if (framePrefab == null || listPrefab == null) { Debug.LogWarning($"[{ShipyardVersion.Name}] shipyard app: Engineer's Report prefabs not found yet"); return; }
+            appFrame = Instantiate(framePrefab).GetComponent<GenericAppFrame>();
+            appFrame.Setup(appLauncherButton, "KSPShipyard", "Shipyard");
+            appFrame.AddGlobalInputDelegate(MouseInput_PointerEnter, MouseInput_PointerExit);
+            ApplicationLauncher.Instance.AddOnRepositionCallback(appFrame.Reposition);
+            list = Instantiate(listPrefab).GetComponent<GenericCascadingList>();
+            list.Setup(appFrame.scrollList);
+            list.transform.SetParent(ApplicationLauncher.Instance.appSpace, false);
+
+            var header = list.CreateHeader("Construction", out var button, scaleBg: true);
+            var bodies = new List<UIListItem>();
+            foreach (var key in new[] { "craft", "parts", "mass", "work", "engineers", "time", "resources", "area", "outline" })
+            {
+                var li = list.CreateBodyKeyValueAutofit("", "");
+                rows[key] = new[] { li.GetTextElement("keyRich"), li.GetTextElement("valueRich") };
+                bodies.Add(li);
+                if (key == "outline")
+                {
+                    // The toggle is a stock list row that switches on click, like the editor apps' rows.
+                    OutlineToggle = li.gameObject.GetComponent<Button>() ?? li.gameObject.AddComponent<Button>();
+                    OutlineToggle.onClick.AddListener(ToggleOutline);
+                }
+            }
+            var st = list.CreateBody("");
+            statusText = st.GetComponentInChildren<TextMeshProUGUI>();
+            bodies.Add(st);
+            item = list.ruiList.AddCascadingItem(header, list.CreateFooter(), bodies, button);
+            appFrame.gameObject.SetActive(IsShowing);
+            Refresh();
+            Log("panel built from Engineer's Report's app frame");
+        }
+
+        protected override void DisplayApp()
+        {
+            Build();
+            if (appFrame == null) return;
+            appFrame.gameObject.SetActive(true);
+            Refresh();
+            appFrame.Reposition();
+        }
+
+        protected override void HideApp()
+        {
+            if (appFrame != null) appFrame.gameObject.SetActive(false);
+        }
+
+        protected override void OnAppDestroy()
+        {
+            if (Instance == this) Instance = null;
+            if (appFrame != null)
+            {
+                if (ApplicationLauncher.Instance != null) ApplicationLauncher.Instance.RemoveOnRepositionCallback(appFrame.Reposition);
+                Destroy(appFrame.gameObject);
+            }
+            if (list != null) Destroy(list.gameObject);
+            if (appLauncherIcon != null) Destroy(appLauncherIcon);
+        }
+
+        public void ToggleOutline()
+        {
+            var sc = ShipyardScenario.Instance;
+            bool on = !(sc != null ? sc.ShowAreaInEditor : true);
+            if (sc != null) sc.ShowAreaInEditor = on;
+            DesignSession.Instance?.SetAreaVisible(on);
+            Log("build-area outline " + (on ? "shown" : "hidden"));
+            Refresh();
+        }
+
+        private void Update()
+        {
+            if (appFrame == null || !appFrame.gameObject.activeInHierarchy || Time.unscaledTime < nextRefresh) return;
+            nextRefresh = Time.unscaledTime + 0.25f;
+            Refresh();
+        }
+
+        private static string Grey(string s) => "<color=" + XKCDColors.HexFormat.KSPNeutralUIGrey + ">" + s + "</color>";
+        private const string Bad = "#FF7359", Good = "#8CFF8C", Warn = "#FFD91A";
+        private static string C(string col, string s) => "<color=" + col + ">" + s + "</color>";
+        private static string N(double v, string f = "F1") => v.ToString(f, CultureInfo.InvariantCulture);
+
+        private void Set(string key, string k, string v)
+        {
+            if (!rows.TryGetValue(key, out var t)) return;
+            if (t[0] != null) t[0].text = k;
+            if (t[1] != null) t[1].text = v;
+        }
+
+        public void Refresh()
+        {
+            var s = DesignSession.Instance;
+            if (s == null || s.Cost == null || s.Context == null || rows.Count == 0) return;
+            var c = s.Cost; var ctx = s.Context;
+            Set("craft", "Construction craft:", ctx.VesselName + "\n" + Grey(ctx.Mode == BuildMode.Ground ? "ground build area" : "orbital build area"));
+            Set("parts", "Parts:", c.PartCount.ToString());
+            Set("mass", "Dry mass:", N(c.DryMass, "F3") + " t");
+            Set("work", "Work:", N(c.WorkHours) + " engineer-h");
+            Set("engineers", "Engineers aboard:", ctx.Engineers > 0 ? ctx.Engineers + " (" + N(c.Rate) + " work-h/h)" : C(Bad, "none"));
+            Set("time", "Estimated time:", c.PartCount == 0 ? "-" : double.IsInfinity(c.EstimatedHours) ? C(Bad, "never (no engineers)") : KSPUtil.PrintTimeCompact(c.EstimatedHours * 3600, false));
+            var keys = new StringBuilder("Resources:\n" + Grey("required / available"));
+            var vals = new StringBuilder("\n");
+            if (c.Total.Count == 0) { keys.Append("\n  none"); vals.Append("\n"); }
+            foreach (var kv in c.Total.OrderBy(k => k.Key))
+            {
+                ctx.Available.TryGetValue(kv.Key, out double have);
+                bool ok = kv.Value <= have + JobRules.AmountEpsilon;
+                string why = c.Materials.ContainsKey(kv.Key) ? (c.Contained.ContainsKey(kv.Key) ? "material + contained" : "material") : "contained";
+                keys.Append("\n  " + kv.Key + " " + Grey("(" + why + ")"));
+                string v = N(kv.Value) + " / " + N(have);
+                vals.Append("\n" + (ok ? v : C(Bad, v)));
+            }
+            Set("resources", keys.ToString(), vals.ToString());
+            string area = s.Volume == null ? C(Bad, "not valid")
+                : s.OutsideParts.Count == 0 ? C(Good, "all parts inside") : C(Bad, s.OutsideParts.Count + " part(s) outside (red)");
+            if (s.OverlapParts.Count > 0) area += "\n" + C(Warn, s.OverlapParts.Count + " overlapping (yellow)");
+            Set("area", "Build area:", area);
+            bool shown = ShipyardScenario.Instance == null || ShipyardScenario.Instance.ShowAreaInEditor;
+            Set("outline", "Show build area:", shown ? C(Good, "On") + Grey("  (click)") : Grey("Off  (click)"));
+            string status = s.CanBegin
+                ? C(Good, "Ready: Launch begins construction; all resources are taken now.")
+                : C(Bad, "Begin construction is disabled:\n" + string.Join("\n", s.BlockReasons.Select(r => "• " + r).ToArray()));
+            if (s.OverlapParts.Count > 0) status += "\n" + C(Warn, "Overlapping parts don't block construction.");
+            status += "\n" + Grey("Exit closes the design view without a job.");
+            if (statusText != null) statusText.text = status;
+            var sb = new StringBuilder();
+            foreach (var kv in rows) sb.Append(kv.Value[0]?.text).Append(" = ").Append(kv.Value[1]?.text).Append('\n');
+            sb.Append(status);
+            Text = sb.ToString();
+        }
+
+        /// <summary>A 38 px launcher icon drawn in code: a port ring with a craft outline above it.</summary>
+        private static Texture2D MakeIcon()
+        {
+            const int n = 38;
+            var t = new Texture2D(n, n, TextureFormat.ARGB32, false) { name = "KSPShipyard app icon" };
+            var px = new Color32[n * n];
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                {
+                    float dx = x - 18.5f, dy = y - 9f;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy * 4f);
+                    bool ring = r > 9f && r < 13f && y < 14;
+                    bool body = Mathf.Abs(dx) < 4f && y > 13 && y < 31;
+                    bool nose = y >= 31 && y < 36 && Mathf.Abs(dx) < 4f - (y - 31);
+                    bool fins = y > 13 && y < 20 && Mathf.Abs(dx) < 8f - (y - 13) && Mathf.Abs(dx) >= 4f;
+                    px[y * n + x] = ring || body || nose || fins ? new Color32(255, 255, 255, 255) : new Color32(0, 0, 0, 0);
+                }
+            t.SetPixels32(px);
+            t.Apply();
+            return t;
+        }
+    }
+}

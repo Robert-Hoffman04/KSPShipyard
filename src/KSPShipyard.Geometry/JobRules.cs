@@ -148,5 +148,38 @@ namespace KSPShipyard.Geometry
             }
             return plan;
         }
+    
+        /// <summary>
+        /// Puts <paramref name="amount"/> into containers with the given free space, in order (Cancel refund into the
+        /// construction craft's parts). Returns the amount added to each; <paramref name="leftover"/> is what did not fit.
+        /// </summary>
+        public static double[] Fill(IList<double> free, double amount, out double leftover)
+        {
+            var add = new double[free.Count];
+            double left = Math.Max(0, amount);
+            for (int i = 0; i < free.Count && left > 0; i++)
+            {
+                double f = Math.Max(0, free[i]);
+                double put = Math.Min(f, left);
+                add[i] = put;
+                left -= put;
+            }
+            leftover = left <= AmountEpsilon ? 0 : left;
+            return add;
+        }
+
+        /// <summary>Job progress fraction in [0, 1] (a zero-work job counts as complete).</summary>
+        public static double Fraction(double done, double required) =>
+            required > 0 ? Math.Max(0, Math.Min(1, done / required)) : 1;
+
+        /// <summary>
+        /// One progress step (PLAN §9.3): done += rate·(UT − lastUT), capped at required. Time never runs backwards
+        /// (a smaller UT, e.g. an older save, applies nothing). Returns true when the job is complete afterwards.
+        /// </summary>
+        public static bool Step(ref double done, double required, double rate, double lastUT, double ut)
+        {
+            done = Advance(done, required, rate, ut - lastUT);
+            return done >= required - AmountEpsilon;
+        }
     }
 }

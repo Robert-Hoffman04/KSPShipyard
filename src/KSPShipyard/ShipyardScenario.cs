@@ -28,6 +28,13 @@ namespace KSPShipyard
         public int PartCount;
         public double CreatedUT;
         public double LastUT;
+        /// <summary>Work-hours per hour at the last progress step (not saved; recomputed from the crew).</summary>
+        public double Rate;
+        public int Engineers;
+        /// <summary>Consecutive progress steps that could not find the build port anywhere.</summary>
+        internal int Missing;
+
+        public double Fraction => JobRules.Fraction(WorkDone, WorkRequired);
 
         private static string F(double d) => d.ToString("R", CultureInfo.InvariantCulture);
         private static double D(string s, double def = 0) =>
@@ -167,9 +174,14 @@ namespace KSPShipyard
             public ConfigNode Design;
         }
 
+        /// <summary>Show the build-area outline in the design view (the Shipyard app's toggle); remembered in the save.</summary>
+        public bool ShowAreaInEditor = true;
+
         public override void OnLoad(ConfigNode node)
         {
             Jobs.Clear();
+            ShowAreaInEditor = !bool.TryParse(node.GetValue("showAreaInEditor"), out bool sa) || sa;
+            nextStep = 0;
             var open = node.GetNode("OPEN_DESIGN");
             PendingReopen = null;
             if (open != null)
@@ -192,6 +204,7 @@ namespace KSPShipyard
 
         public override void OnSave(ConfigNode node)
         {
+            node.AddValue("showAreaInEditor", ShowAreaInEditor);
             foreach (var j in Jobs) j.Save(node.AddNode("JOB"));
             var ctx = ConstructionContext.Current;
             if (ctx != null) ctx.Save(node.AddNode(ConstructionContext.NodeName));
@@ -217,6 +230,256 @@ namespace KSPShipyard
                 open.AddValue("sph", o.Sph);
                 if (o.Design != null) o.Design.CopyTo(open.AddNode("DESIGN"));
             }
+        }
+
+        // ---------------------------------------------------------------- M5: progress, completion, cancel (PLAN §9.2, §9.3)
+
+        private float nextStep;
+        private const float StepSeconds = 1f;
+        private float flightReadySince = -1;
+
+        /// <summary>Messages and log lines for the dev driver (the last few).</summary>
+        public static readonly List<string> Events = new List<string>();
+        private static void Note(string s, bool screen = true, float secs = 6f)
+        {
+            Debug.Log($"[{ShipyardVersion.Name}] job: {s}");
+            Events.Add(s);
+            if (Events.Count > 50) Events.RemoveAt(0);
+            if (screen) ScreenMessages.PostScreenMessage(s, secs, ScreenMessageStyle.UPPER_CENTER);
+        }
+
+        private void Update()
+        {
+            if (Jobs.Count == 0 || EditorHost.Hosting) return;
+            if (Time.unscaledTime < nextStep) return;
+            nextStep = Time.unscaledTime + StepSeconds;
+            StepAll();
+        }
+
+        /// <summary>Where the job's build port is now: the vessel holding it (loaded or not), and its part if loaded.</summary>
+        public static bool Locate(ShipyardJob job, out Vessel vessel, out Part part, out ProtoVessel proto)
+        {
+            vessel = null; part = null; proto = null;
+            if (HighLogic.LoadedSceneIsFlight)
+            {
+                foreach (var v in FlightGlobals.Vessels)
+                {
+                    if (v == null) continue;
+                    if (v.loaded)
+                    {
+                        foreach (var p in v.parts)
+                            if (p != null && p.persistentId == job.PortPartPersistentId) { vessel = v; part = p; proto = v.protoVessel; return true; }
+                    }
+                    else if (v.protoVessel != null)
+                        foreach (var pp in v.protoVessel.protoPartSnapshots)
+                            if (pp.persistentId == job.PortPartPersistentId) { vessel = v; proto = v.protoVessel; return true; }
+                }
+                return false;
+            }
+            var fs = HighLogic.CurrentGame?.flightState;
+            if (fs == null) return false;
+            foreach (var pv in fs.protoVessels)
+                foreach (var pp in pv.protoPartSnapshots)
+                    if (pp.persistentId == job.PortPartPersistentId) { proto = pv; vessel = pv.vesselRef; return true; }
+            return false;
+        }
+
+        /// <summary>Engineer levels aboard (PLAN §9.3): the loaded vessel's crew, or the ProtoVessel's while unloaded.</summary>
+        public static List<int> EngineerLevels(Vessel v, ProtoVessel pv)
+        {
+            var levels = new List<int>();
+            var crew = v != null && v.loaded ? v.GetVesselCrew() : pv?.GetVesselCrew();
+            if (crew != null) foreach (var c in crew) if (c != null && ConstructionContext.IsEngineer(c)) levels.Add(c.experienceLevel);
+            return levels;
+        }
+
+        /// <summary>Is this scene's vessel list trustworthy (so a missing port means the vessel is really gone)?</summary>
+        private bool WorldReady()
+        {
+            if (HighLogic.LoadedSceneIsFlight)
+            {
+                if (!FlightGlobals.ready || FlightGlobals.ActiveVessel == null) { flightReadySince = -1; return false; }
+                if (flightReadySince < 0) flightReadySince = Time.unscaledTime;
+                return Time.unscaledTime - flightReadySince > 3f;
+            }
+            return HighLogic.LoadedScene == GameScenes.SPACECENTER || HighLogic.LoadedScene == GameScenes.TRACKSTATION;
+        }
+
+        /// <summary>One progress step for every job: charge Pending ones that are loaded, advance Running ones, drop lost ones.</summary>
+        public void StepAll()
+        {
+            if (!WorldReady()) return;
+            double ut = Planetarium.GetUniversalTime();
+            foreach (var job in Jobs.ToList())
+            {
+                if (!Locate(job, out var v, out var part, out var pv))
+                {
+                    if (++job.Missing < 2) continue;
+                    Jobs.Remove(job);
+                    Note($"<color=orange>Construction of '{job.ShipName}' lost: its construction craft or build port no longer exists.</color>", true, 8f);
+                    Debug.LogWarning($"[{ShipyardVersion.Name}] job lost (port {job.PortPartPersistentId} not found): {job.Describe()}");
+                    continue;
+                }
+                job.Missing = 0;
+                if (v != null && v.persistentId != job.VesselPersistentId)
+                {
+                    Debug.Log($"[{ShipyardVersion.Name}] job {job.Id}: build port now on vessel {v.persistentId} ('{v.vesselName}')");
+                    job.VesselPersistentId = v.persistentId;
+                }
+                if (job.State == JobState.Pending)
+                {
+                    if (part != null && !Charge(job)) continue;
+                    continue;
+                }
+                if (job.State != JobState.Running) { job.LastUT = ut; continue; }
+                var levels = EngineerLevels(v, pv);
+                job.Engineers = levels.Count;
+                job.Rate = JobRules.Rate(ShipyardConfig.Settings, levels);
+                bool complete = JobRules.Step(ref job.WorkDone, job.WorkRequired, job.Rate, job.LastUT, ut);
+                if (ut > job.LastUT) job.LastUT = ut;
+                if (complete) Complete(job, v);
+            }
+        }
+
+        /// <summary>PLAN §9.3: Ready. With the craft loaded, time warp stops; the craft spawning on the port is §10 (M6/M7).</summary>
+        private void Complete(ShipyardJob job, Vessel v)
+        {
+            job.State = JobState.Ready;
+            job.WorkDone = job.WorkRequired;
+            if (v != null && v.loaded && TimeWarp.CurrentRateIndex > 0) TimeWarp.SetRate(0, true);
+            Note($"Construction of '{job.ShipName}' complete.", true, 8f);
+            Debug.Log($"[{ShipyardVersion.Name}] job complete (Ready; spawning on the port is not implemented yet): {job.Describe()}");
+        }
+
+        // ---------------- cancel (PLAN §9.2)
+
+        /// <summary>Free capacity per resource on the loaded vessel, and the parts that hold it.</summary>
+        private static Dictionary<string, double> FreeCapacity(Vessel v)
+        {
+            var free = new Dictionary<string, double>();
+            foreach (var p in v.parts) foreach (var r in p.Resources)
+            {
+                free.TryGetValue(r.resourceName, out double f);
+                free[r.resourceName] = f + System.Math.Max(0, r.maxAmount - r.amount);
+            }
+            return free;
+        }
+
+        public static string FormatAmounts(IEnumerable<KeyValuePair<string, double>> amounts)
+        {
+            string U(double d) => d.ToString("#,0.#", CultureInfo.InvariantCulture).Replace(",", " ");
+            return string.Join(" · ", amounts.Select(kv =>
+            {
+                double dens = PartResourceLibrary.Instance?.GetDefinition(kv.Key)?.density ?? 0;
+                return kv.Key + " " + U(kv.Value) + " units" + (dens > 0 ? " (" + (kv.Value * dens).ToString("0.##", CultureInfo.InvariantCulture) + " t)" : "");
+            }).ToArray());
+        }
+
+        public bool CanCancel(ShipyardJob job, out string why)
+        {
+            why = null;
+            if (job.State == JobState.Ready) { why = "construction is complete"; return false; }
+            if (!Locate(job, out var v, out var part, out _) || part == null || v == null || !v.loaded) { why = "the construction craft is not loaded"; return false; }
+            return true;
+        }
+
+        /// <summary>The open "Not enough storage" dialog, if any (for checks).</summary>
+        public static PopupDialog RefundDialog { get; private set; }
+        public static RefundPlan LastRefundPlan { get; private set; }
+
+        /// <summary>
+        /// Cancel construction: refund 100% of the ledger into the construction craft. If it can't all fit, ask first
+        /// ("Keep building" / "Cancel and lose the excess"); otherwise cancel straight away.
+        /// </summary>
+        public void RequestCancel(ShipyardJob job)
+        {
+            if (!CanCancel(job, out string why)) { Note("Can't cancel construction: " + why + "."); return; }
+            Locate(job, out var v, out _, out _);
+            var plan = JobRules.RefundSplit(job.Ledger, FreeCapacity(v));
+            LastRefundPlan = plan;
+            if (!plan.NeedsConfirmation) { DoCancel(job); return; }
+            if (RefundDialog != null) RefundDialog.Dismiss();
+            string lost = FormatAmounts(plan.Lost.OrderBy(k => k.Key));
+            Debug.Log($"[{ShipyardVersion.Name}] job: cancel needs confirmation; would lose {lost}");
+            RefundDialog = PopupDialog.SpawnPopupDialog(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new MultiOptionDialog("KSPShipyardRefund",
+                    "This craft can't hold everything being returned. The following will be lost:\n" + lost,
+                    "Not enough storage for the full refund", HighLogic.UISkin,
+                    new DialogGUIButton("Keep building", () => { RefundDialog = null; Note("Construction continues; nothing was refunded.", false); }, true),
+                    new DialogGUIButton("Cancel and lose the excess", () => { RefundDialog = null; DoCancel(job); }, true)),
+                false, HighLogic.UISkin);
+        }
+
+        /// <summary>Refund everything that fits now, log what is lost, and remove the job.</summary>
+        public void DoCancel(ShipyardJob job)
+        {
+            if (!Jobs.Contains(job)) return;
+            if (!CanCancel(job, out string why)) { Note("Can't cancel construction: " + why + "."); return; }
+            Locate(job, out var v, out _, out _);
+            var refunded = new Dictionary<string, double>();
+            var lost = new Dictionary<string, double>();
+            foreach (var kv in job.Ledger)
+            {
+                var holders = v.parts.Select(p => p.Resources.Get(kv.Key)).Where(r => r != null).ToList();
+                var add = JobRules.Fill(holders.Select(r => System.Math.Max(0, r.maxAmount - r.amount)).ToList(), kv.Value, out double left);
+                for (int i = 0; i < holders.Count; i++) holders[i].amount = System.Math.Min(holders[i].maxAmount, holders[i].amount + add[i]);
+                refunded[kv.Key] = kv.Value - left;
+                if (left > 0) lost[kv.Key] = left;
+            }
+            Jobs.Remove(job);
+            Note("Construction cancelled: " + (refunded.Count > 0 ? FormatAmounts(refunded.OrderBy(k => k.Key)) + " returned." : "nothing was charged."));
+            if (lost.Count > 0) Note("Lost (no storage): " + FormatAmounts(lost.OrderBy(k => k.Key)), false);
+            Debug.Log($"[{ShipyardVersion.Name}] job cancelled: refunded [{string.Join(", ", refunded.Select(k => k.Key + " " + k.Value.ToString("R", CultureInfo.InvariantCulture)).ToArray())}] lost [{string.Join(", ", lost.Select(k => k.Key + " " + k.Value.ToString("R", CultureInfo.InvariantCulture)).ToArray())}]: {job.Describe()}");
+        }
+
+        // ---------------- job window (PLAN §9.2: Cancel from the job window)
+
+        public ShipyardJob WindowJob { get; set; }
+        private Rect windowRect = new Rect(0, 0, 320, 10);
+        private bool uiHidden;
+        private void OnHideUI() => uiHidden = true;
+        private void OnShowUI() => uiHidden = false;
+        private void Start() { GameEvents.onHideUI.Add(OnHideUI); GameEvents.onShowUI.Add(OnShowUI); }
+        private void OnDisable() { GameEvents.onHideUI.Remove(OnHideUI); GameEvents.onShowUI.Remove(OnShowUI); if (RefundDialog != null) { RefundDialog.Dismiss(); RefundDialog = null; } }
+
+        public static string StatusText(ShipyardJob job)
+        {
+            switch (job.State)
+            {
+                case JobState.Pending: return "Pending (charged when the craft is loaded)";
+                case JobState.Ready: return "Complete";
+                default:
+                    string pct = (job.Fraction * 100).ToString("F1", CultureInfo.InvariantCulture) + "%";
+                    if (job.Rate <= 0) return pct + ", paused: no engineers aboard";
+                    return pct + ", " + KSPUtil.PrintTimeCompact(JobRules.EstimatedHours(job.WorkRequired, job.WorkDone, job.Rate) * 3600, false) + " left";
+            }
+        }
+
+        private void OnGUI()
+        {
+            if (WindowJob == null || uiHidden || !HighLogic.LoadedSceneIsFlight || EditorHost.Hosting) return;
+            if (!Jobs.Contains(WindowJob)) { WindowJob = null; return; }
+            if (windowRect.x == 0) windowRect.x = Screen.width - windowRect.width - 280;
+            if (windowRect.y == 0) windowRect.y = 120;
+            windowRect = GUILayout.Window(GetInstanceID(), windowRect, DrawWindow, "Construction: " + WindowJob.ShipName, HighLogic.Skin.window);
+        }
+
+        private void DrawWindow(int id)
+        {
+            var j = WindowJob;
+            var lab = HighLogic.Skin.label;
+            GUILayout.Label("Status: " + StatusText(j), lab);
+            GUILayout.Label($"Work: {j.WorkDone:F1} / {j.WorkRequired:F1} engineer-h", lab);
+            GUILayout.Label($"Engineers aboard: {j.Engineers} ({j.Rate:F1} work-h/h)", lab);
+            GUILayout.Label($"Parts: {j.PartCount}, dry mass {j.DryMass:F3} t", lab);
+            GUILayout.Label("Charged: " + (j.Ledger.Count > 0 ? FormatAmounts(j.Ledger.OrderBy(k => k.Key)) : "nothing yet"), lab);
+            GUILayout.BeginHorizontal();
+            GUI.enabled = CanCancel(j, out _);
+            if (GUILayout.Button("Cancel construction", HighLogic.Skin.button)) RequestCancel(j);
+            GUI.enabled = true;
+            if (GUILayout.Button("Close", HighLogic.Skin.button)) WindowJob = null;
+            GUILayout.EndHorizontal();
+            GUI.DragWindow();
         }
     }
 }

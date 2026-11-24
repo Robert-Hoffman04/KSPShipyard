@@ -409,6 +409,7 @@ public partial class ShipyardDevDriver
             Shot("m4c-9-subassembly-placed");
             yield return Wait(1.5f, "screenshot");
 
+            yield return ShipyardAppCheck(M);
             Step(M + " delta-V");
             yield return DeltaVCheck(M);
 
@@ -424,6 +425,7 @@ public partial class ShipyardDevDriver
             yield return WaitClosed("begin");
             yield return Wait(1, "charge");
             yield return LauncherRestoredCheck(M);
+            ShipyardAppGoneCheck(M);
             Application.logMessageReceived -= HostLogHook;
             var job = DesignSession.LastBegun;
             var design = job?.Design;
