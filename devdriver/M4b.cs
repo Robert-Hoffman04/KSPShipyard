@@ -43,6 +43,27 @@ public partial class ShipyardDevDriver
         }
 
         /// <summary>Lists every visible UI object under the UI layers while the editor is open; fails on any that flight had.</summary>
+        /// <summary>The editor's side panels finish their slides as in stock: parts list in, the cargo panel out (closed).</summary>
+        IEnumerator PanelCheck(string tag)
+        {
+            var ep = KSP.UI.Screens.EditorPanels.Instance;
+            bool Done(KSP.UI.UIPanelTransition t, string st)
+            {
+                var want = t.states.FirstOrDefault(x => x.name == st);
+                return t.State == st && !t.Transitioning && want != null && (((RectTransform)t.transform).anchoredPosition - want.position).magnitude < 0.5f;
+            }
+            float t0 = Time.realtimeSinceStartup;
+            while (ep != null && !(Done(ep.cargo, "Out") && Done(ep.partsEditor, "In")) && Time.realtimeSinceStartup - t0 < 6)
+                yield return null;
+            var c = ep?.cargo;
+            var r = c != null ? (RectTransform)c.transform : null;
+            var corners = new Vector3[4];
+            r?.GetWorldCorners(corners);
+            L("  " + tag + " panels: cargo state " + c?.State + " transitioning " + c?.Transitioning + " pos " + r?.anchoredPosition + " width " + r?.rect.width
+                + " left edge " + corners[0].x.ToString("F0") + "; parts state " + ep?.partsEditor.State + " pos " + ((RectTransform)ep?.partsEditor.transform)?.anchoredPosition);
+            Check(ep != null && Done(ep.cargo, "Out") && Done(ep.partsEditor, "In"), tag + ": the cargo side panel is closed and the parts list fully in (stock layout)");
+        }
+
         void UiCheck(string tag)
         {
             var active = new List<string>();
@@ -190,143 +211,170 @@ public partial class ShipyardDevDriver
             Check(hidden, tag + ": the design root's own meshes are hidden (the real port renders there)");
         }
 
-        IEnumerator M4b(string yardCraft)
+        IEnumerator M4b(string yardCraft, bool orbital)
         {
-            Step("M4b construction craft");
-            if (FlightGlobals.ActiveVessel == null || FlightGlobals.ActiveVessel.vesselName != "ShipyardTestYard")
-                yield return LaunchYard(yardCraft);
+            string M = orbital ? "M4b orbit" : "M4b", sp = orbital ? "m4b-orbit-" : "m4b-";
+            Step(M + " construction craft");
+            string yardName = Path.GetFileNameWithoutExtension(yardCraft);
+            if (FlightGlobals.ActiveVessel == null || FlightGlobals.ActiveVessel.vesselName != yardName)
+                yield return LaunchYard(yardCraft, orbital ? "Runway" : "LaunchPad");   // the runway: the ground yard may still stand on the pad
+            if (orbital)
+            {
+                var home = FlightGlobals.GetHomeBody();
+                L("setting orbit: 100 km around " + home.bodyName);
+                FlightGlobals.fetch.SetShipOrbit(FlightGlobals.Bodies.IndexOf(home), 0, home.Radius + 100000, 0, 0, 0, 0, 0);
+                yield return Wait(12, "orbit settle");
+                yield return WarpToDay(FlightGlobals.ActiveVessel);
+                yield return Wait(4, "after warp");
+                var av = FlightGlobals.ActiveVessel;
+                L(M + ": situation " + av.situation + " altitude " + av.altitude.ToString("F0") + " loaded vessels " + FlightGlobals.VesselsLoaded.Count);
+                Check(av.situation == Vessel.Situations.ORBITING, M + ": the construction craft is in orbit (" + av.situation + ")");
+            }
             var port = Port();
             var vessel = port.vessel;
             yield return Wait(2, "port event refresh");
             var resBefore = VesselResources(vessel);
-            L("M4b: construction craft resources " + Fmt(resBefore));
+            L(M + ": construction craft resources " + Fmt(resBefore));
             string globalBefore = FlightGlobalState(), renderBefore = FlightRenderState();
             float tsBefore = Time.timeScale;
             hostLog.Clear();
             Application.logMessageReceived += HostLogHook;
 
             // ---------------- open, root on the real port
-            Step("M4b open");
+            Step(M + " open");
             RecordUi();
             port.DesignCraftHere();
-            yield return WaitReady("M4b open");
+            yield return WaitReady(M + " open");
             var el = EditorLogic.fetch;
-            Check(Time.timeScale == 0f && FlightDriver.Pause, "M4b: frozen while open");
-            RootCheck("M4b", port);
-            Check(el.ship.parts.Count == 1, "M4b: the design starts with the root only (" + el.ship.parts.Count + ")");
-            UiCheck("M4b open");
+            Check(Time.timeScale == 0f && FlightDriver.Pause, M + ": frozen while open");
+            RootCheck(M, port);
+            Check(el.ship.parts.Count == 1, M + ": the design starts with the root only (" + el.ship.parts.Count + ")");
+            UiCheck(M + " open");
+            yield return PanelCheck(M + " open");
             var rootPart = EditorLogic.RootPart;
 
             // ---------------- build: tank on the port, 3 radial decouplers (symmetry), probe core on top
-            Step("M4b build");
+            Step(M + " build");
             var got = new List<Part>();
             string rootNode = port.DockingNode.referenceNode.id;
             yield return PickAndAttach("fuelTank", h => StackOn(h, EditorLogic.RootPart, rootNode), 0, got);
             var tank = got[0];
-            Check(tank.parent == EditorLogic.RootPart && el.ship.parts.Contains(tank), "M4b: FL-T400 attached to the port root by KSP's attach code");
+            Check(tank.parent == EditorLogic.RootPart && el.ship.parts.Contains(tank), M + ": FL-T400 attached to the port root by KSP's attach code");
             yield return PickAndAttach("radialDecoupler", h => SurfaceOn(h, tank, tank.transform.right), 2, got);
             var decouplers = new List<Part>(got);
             Check(decouplers.Count == 3 && decouplers.All(p => p.parent == tank && el.ship.parts.Contains(p)) && decouplers[0].symmetryCounterparts.Count == 2,
-                "M4b: 3 radial decouplers attached with KSP's radial symmetry (" + decouplers.Count + " part(s), counterparts " + decouplers[0].symmetryCounterparts.Count + ")");
+                M + ": 3 radial decouplers attached with KSP's radial symmetry (" + decouplers.Count + " part(s), counterparts " + decouplers[0].symmetryCounterparts.Count + ")");
             yield return PickAndAttach("probeCoreOcto", h => StackOn(h, tank, "top"), 0, got);
             var probe = got[0];
-            Check(probe.parent == tank, "M4b: probe core stacked on the tank");
-            Check(el.ship.parts.Count == 6, "M4b: design has 6 parts with the root (" + el.ship.parts.Count + ")");
+            Check(probe.parent == tank, M + ": probe core stacked on the tank");
+            Check(el.ship.parts.Count == 6, M + ": design has 6 parts with the root (" + el.ship.parts.Count + ")");
             // Positions in the live world, relative to the real port.
             port.GetFrame(out var fp, out var fr);
             foreach (var p in el.ship.parts)
                 L("  design part " + p.partInfo.name + " at port-frame " + (Quaternion.Inverse(fr) * (p.transform.position - fp)).ToString("F3") + " visible renderers " + p.GetComponentsInChildren<Renderer>().Count(r => r.enabled));
             var tankLocal = Quaternion.Inverse(fr) * (tank.transform.position - fp);
-            Check(Mathf.Abs(tankLocal.x) < 0.05f && Mathf.Abs(tankLocal.z) < 0.05f && tankLocal.y > 0.3f && tankLocal.y < 3f, "M4b: the tank sits on the real port, along its outward axis (" + tankLocal.ToString("F3") + ")");
-            Check(tank.GetComponentsInChildren<Renderer>().Any(r => r.enabled) && tank.gameObject.activeInHierarchy, "M4b: design parts are visible in the world");
+            Check(Mathf.Abs(tankLocal.x) < 0.05f && Mathf.Abs(tankLocal.z) < 0.05f && tankLocal.y > 0.3f && tankLocal.y < 3f, M + ": the tank sits on the real port, along its outward axis (" + tankLocal.ToString("F3") + ")");
+            Check(tank.GetComponentsInChildren<Renderer>().Any(r => r.enabled) && tank.gameObject.activeInHierarchy, M + ": design parts are visible in the world");
             DesignSession.Instance.Check();
             yield return Wait(2, "check");
             var vab = EditorCamera.Instance.GetComponent<VABCamera>();
             if (vab != null && vab.enabled) { vab.camHdg += 0.9f; vab.camPitch = 0.35f; }
             yield return Wait(3, "camera");
-            Shot("m4b-1-design-on-port");
+            Shot(sp + "1-design-on-port");
             yield return Wait(1.5f, "screenshot");
 
             // ---------------- area check: inside, then outside (the offset gizmo's move), then inside again
-            Step("M4b area");
+            Step(M + " area");
             var s = DesignSession.Instance;
-            Check(s.OutsideParts.Count == 0, "M4b: all design parts inside the build area (" + s.OutsideParts.Count + " outside)");
-            Check(s.CanBegin && el.launchBtn.interactable, "M4b: Begin enabled with everything inside (reasons: " + string.Join(" | ", s.BlockReasons.ToArray()) + ")");
+            Check(s.OutsideParts.Count == 0, M + ": all design parts inside the build area (" + s.OutsideParts.Count + " outside)");
+            Check(s.CanBegin && el.launchBtn.interactable, M + ": Begin enabled with everything inside (reasons: " + string.Join(" | ", s.BlockReasons.ToArray()) + ")");
             var probePos = probe.transform.position;
             probe.transform.position = probePos + fr * new Vector3(9f, 0, 0);   // as the offset gizmo moves a part
             GameEvents.onEditorShipModified.Fire(el.ship);
             s.Check();
             yield return Wait(1.5f, "check");
-            Check(s.OutsideParts.Contains(probe), "M4b: a part moved 9 m sideways is outside the build area (" + string.Join(", ", s.OutsideParts.Select(p => p.partInfo.name).ToArray()) + ")");
-            Check(!s.CanBegin && !el.launchBtn.interactable && s.BlockReasons.Any(r => r.Contains("outside")), "M4b: Begin is disabled with the reason shown (" + string.Join(" | ", s.BlockReasons.ToArray()) + ")");
+            Check(s.OutsideParts.Contains(probe), M + ": a part moved 9 m sideways is outside the build area (" + string.Join(", ", s.OutsideParts.Select(p => p.partInfo.name).ToArray()) + ")");
+            Check(!s.CanBegin && !el.launchBtn.interactable && s.BlockReasons.Any(r => r.Contains("outside")), M + ": Begin is disabled with the reason shown (" + string.Join(" | ", s.BlockReasons.ToArray()) + ")");
             int jobsBefore = ShipyardScenario.Instance.Jobs.Count;
             s.BeginConstruction();
             yield return Wait(1, "begin refused");
-            Check(EditorHost.Ready && ShipyardScenario.Instance.Jobs.Count == jobsBefore, "M4b: Begin with a part outside creates no job and keeps the editor open");
-            Shot("m4b-2-area-outside");
+            Check(EditorHost.Ready && ShipyardScenario.Instance.Jobs.Count == jobsBefore, M + ": Begin with a part outside creates no job and keeps the editor open");
+            Shot(sp + "2-area-outside");
             yield return Wait(1.5f, "screenshot");
             probe.transform.position = probePos;
             GameEvents.onEditorShipModified.Fire(el.ship);
             s.Check();
             yield return Wait(1, "check");
-            Check(s.OutsideParts.Count == 0 && s.CanBegin, "M4b: moved back inside, Begin enabled again");
+            Check(s.OutsideParts.Count == 0 && s.CanBegin, M + ": moved back inside, Begin enabled again");
+            Check(s.OverlapParts.Count == 0, M + " overlap: no false overlap warning for parts on the port (" + string.Join(", ", s.OverlapParts.Select(p => p.partInfo.name).ToArray()) + ")");
+            var yardTank = vessel.parts.FirstOrDefault(p => p.partInfo.name.StartsWith("Rockomax32")) ?? vessel.rootPart;
+            probe.transform.position = yardTank.transform.position;   // into the yard's main tank
+            GameEvents.onEditorShipModified.Fire(el.ship);
+            s.Check();
+            yield return Wait(1, "check");
+            Check(s.OverlapParts.Contains(probe) && s.CanBegin == (s.OutsideParts.Count == 0), M + " overlap: a part moved into the yard's " + yardTank.partInfo.name + " is flagged (warning only)");
+            probe.transform.position = probePos;
+            GameEvents.onEditorShipModified.Fire(el.ship);
+            s.Check();
+            yield return Wait(1, "check");
+            Check(s.OverlapParts.Count == 0 && s.CanBegin, M + " overlap: moved back, no overlap warning");
 
             // ---------------- cost (full tank)
-            Step("M4b cost");
+            Step(M + " cost");
             var c = s.Cost;
             double lf = tank.Resources["LiquidFuel"].maxAmount, ox = tank.Resources["Oxidizer"].maxAmount;
             double ore = c.DryMass / PartResourceLibrary.Instance.GetDefinition("Ore").density;
-            L("M4b cost: dry " + c.DryMass.ToString("F4") + " t parts " + c.PartCount + " work " + c.WorkHours.ToString("F2") + " h rate " + c.Rate + " est " + c.EstimatedHours.ToString("F2")
+            L(M + " cost: dry " + c.DryMass.ToString("F4") + " t parts " + c.PartCount + " work " + c.WorkHours.ToString("F2") + " h rate " + c.Rate + " est " + c.EstimatedHours.ToString("F2")
                 + " h; materials " + Fmt(c.Materials) + "; contained " + Fmt(c.Contained) + "; total " + Fmt(c.Total));
-            Check(c.PartCount == 5, "M4b cost: 5 design parts (root excluded) (" + c.PartCount + ")");
+            Check(c.PartCount == 5, M + " cost: 5 design parts (root excluded) (" + c.PartCount + ")");
             Check(c.Total.TryGetValue("LiquidFuel", out var tlf) & c.Total.TryGetValue("Oxidizer", out var tox) && Math.Abs(tlf - lf) < 1e-3 && Math.Abs(tox - ox) < 1e-3,
-                "M4b cost: the full tank costs its full contents (LiquidFuel " + tlf + "/" + lf + ", Oxidizer " + tox + "/" + ox + ")");
-            Check(c.Total.TryGetValue("Ore", out var tore) && Math.Abs(tore - ore) < 1e-3, "M4b cost: Ore = dry mass x tonnesPerTonne 1 / Ore density (" + tore.ToString("F3") + " vs " + ore.ToString("F3") + ")");
-            Check(c.Contained.ContainsKey("ElectricCharge"), "M4b cost: the probe core's ElectricCharge is a contained cost");
+                M + " cost: the full tank costs its full contents (LiquidFuel " + tlf + "/" + lf + ", Oxidizer " + tox + "/" + ox + ")");
+            Check(c.Total.TryGetValue("Ore", out var tore) && Math.Abs(tore - ore) < 1e-3, M + " cost: Ore = dry mass x tonnesPerTonne 1 / Ore density (" + tore.ToString("F3") + " vs " + ore.ToString("F3") + ")");
+            Check(c.Contained.ContainsKey("ElectricCharge"), M + " cost: the probe core's ElectricCharge is a contained cost");
             double expectWork = 10 + 5 * c.DryMass + 0.5 * c.PartCount;
-            Check(Math.Abs(c.WorkHours - expectWork) < 1e-6 && c.Rate > 0 && c.EstimatedHours > 0, "M4b cost: work " + c.WorkHours.ToString("F3") + " engineer-hours (expected " + expectWork.ToString("F3") + "), time " + c.EstimatedHours.ToString("F2") + " h with the engineer aboard");
+            Check(Math.Abs(c.WorkHours - expectWork) < 1e-6 && c.Rate > 0 && c.EstimatedHours > 0, M + " cost: work " + c.WorkHours.ToString("F3") + " engineer-hours (expected " + expectWork.ToString("F3") + "), time " + c.EstimatedHours.ToString("F2") + " h with the engineer aboard");
             // Half-empty tank costs half (the editor's own resource slider sets the amount).
             tank.Resources["LiquidFuel"].amount = lf / 2;
             GameEvents.onEditorShipModified.Fire(el.ship);
             s.Check();
-            Check(Math.Abs(s.Cost.Total["LiquidFuel"] - lf / 2) < 1e-3, "M4b cost: a half-full tank costs half its LiquidFuel (" + s.Cost.Total["LiquidFuel"] + ")");
+            Check(Math.Abs(s.Cost.Total["LiquidFuel"] - lf / 2) < 1e-3, M + " cost: a half-full tank costs half its LiquidFuel (" + s.Cost.Total["LiquidFuel"] + ")");
             tank.Resources["LiquidFuel"].amount = lf;
             GameEvents.onEditorShipModified.Fire(el.ship);
             s.Check();
-            Shot("m4b-3-cost-panel");
+            Shot(sp + "3-cost-panel");
             yield return Wait(1.5f, "screenshot");
 
             // ---------------- the editor's staging list and part menu
-            Step("M4b staging and part menu");
+            Step(M + " staging and part menu");
             var sm = KSP.UI.Screens.StageManager.Instance;
-            Check(sm != null && EditorHost.FlightStageManager != null && sm != EditorHost.FlightStageManager, "M4b staging: the editor's own StageManager is active while hosted (flight's set aside)");
-            Check(sm != null && sm.gameObject.activeInHierarchy && !uiBefore.Any(g => sm.transform.IsChildOf(g.transform)), "M4b staging: the editor staging list is visible and is the editor's UI");
+            Check(sm != null && EditorHost.FlightStageManager != null && sm != EditorHost.FlightStageManager, M + " staging: the editor's own StageManager is active while hosted (flight's set aside)");
+            Check(sm != null && sm.gameObject.activeInHierarchy && !uiBefore.Any(g => sm.transform.IsChildOf(g.transform)), M + " staging: the editor staging list is visible and is the editor's UI");
             int stages = KSP.UI.Screens.StageManager.StageCount;
             var stagedParts = sm.Stages.SelectMany(g => g.Icons).Select(i => i.Part).Where(p => p != null).ToList();
             bool decInStage = decouplers.Any(p => stagedParts.Contains(p));
-            L("M4b staging: staged parts [" + string.Join(", ", stagedParts.Select(p => p.partInfo.name).ToArray()) + "]");
-            L("M4b staging: " + stages + " stage(s); decoupler inverseStage " + string.Join(",", decouplers.Select(p => p.inverseStage.ToString()).ToArray()));
-            Check(stages >= 1 && decInStage, "M4b staging: the radial decouplers appear in the editor's staging list (" + stages + " stage(s))");
+            L(M + " staging: staged parts [" + string.Join(", ", stagedParts.Select(p => p.partInfo.name).ToArray()) + "]");
+            L(M + " staging: " + stages + " stage(s); decoupler inverseStage " + string.Join(",", decouplers.Select(p => p.inverseStage.ToString()).ToArray()));
+            Check(stages >= 1 && decInStage, M + " staging: the radial decouplers appear in the editor's staging list (" + stages + " stage(s))");
             var entries = new List<string>();
             yield return OpenPaw(tank, entries);
             var w = UIPartActionController.Instance.windows.Find(x => x != null && x.part == tank);
             bool editorSliders = w != null && w.GetComponentsInChildren<UIPartActionResourceEditor>(true).Length >= 2;
-            Check(w != null && editorSliders, "M4b part menu: the tank's menu opens in editor mode with resource amount sliders (" + (w != null ? w.GetComponentsInChildren<UIPartActionResourceEditor>(true).Length : 0) + " editor resource item(s))");
-            Check(w != null && w.transform.IsChildOf(KSP.UI.UIMasterController.Instance.actionCanvas.transform) && w.gameObject.activeInHierarchy, "M4b part menu: the window is visible over the editor");
+            Check(w != null && editorSliders, M + " part menu: the tank's menu opens in editor mode with resource amount sliders (" + (w != null ? w.GetComponentsInChildren<UIPartActionResourceEditor>(true).Length : 0) + " editor resource item(s))");
+            Check(w != null && w.transform.IsChildOf(KSP.UI.UIMasterController.Instance.actionCanvas.transform) && w.gameObject.activeInHierarchy, M + " part menu: the window is visible over the editor");
             yield return Wait(1, "menu layout");
-            Shot("m4b-4-staging-and-part-menu");
+            Shot(sp + "4-staging-and-part-menu");
             yield return Wait(1.5f, "screenshot");
             UIPartActionController.Instance.Deselect(true);
-            UiCheck("M4b staging");
+            UiCheck(M + " staging");
 
             // ---------------- the root can't be deleted or picked
-            Step("M4b root lock");
+            Step(M + " root lock");
             AccessTools.Method(typeof(EditorLogic), "deletePart").Invoke(el, new object[] { EditorLogic.RootPart, false, false });
             yield return null;
-            Check(EditorLogic.RootPart != null && el.ship.parts.Contains(EditorLogic.RootPart), "M4b: deleting the root (build port) is refused");
+            Check(EditorLogic.RootPart != null && el.ship.parts.Contains(EditorLogic.RootPart), M + ": deleting the root (build port) is refused");
 
             // ---------------- VAB/SPH switch: per port, keeps the design
-            Step("M4b style switch");
+            Step(M + " style switch");
             var namesBefore = el.ship.parts.Select(p => p.partInfo.name).OrderBy(n => n).ToList();
             var oldSession = DesignSession.Instance;
             el.switchEditorBtn.onClick.Invoke();
@@ -339,21 +387,22 @@ public partial class ShipyardDevDriver
                 yield return null;
             }
             L("style switch reopened after " + (Time.realtimeSinceStartup - ts0).ToString("F1") + " s");
-            Check(!sawUnfrozen, "M4b: the game stayed frozen through the style switch");
+            Check(!sawUnfrozen, M + ": the game stayed frozen through the style switch");
             yield return Wait(3, "editor settle");
             el = EditorLogic.fetch;
             var namesNow = el.ship.parts.Select(p => p.partInfo.name).OrderBy(n => n).ToList();
             Check(EditorHost.Facility == EditorFacility.SPH && port.designInSPH && EditorCamera.Instance.GetComponent<SPHCamera>().enabled,
-                "M4b: the VAB/SPH switch sets the port's style to SPH and reopens with SPH controls");
-            Check(namesNow.SequenceEqual(namesBefore), "M4b: the design is kept across the style switch (" + namesNow.Count + " parts)");
-            Check(Time.timeScale == 0f && FlightDriver.Pause, "M4b: still frozen after the switch");
-            RootCheck("M4b after switch", port);
-            UiCheck("M4b after switch");
-            Shot("m4b-5-sph-style");
+                M + ": the VAB/SPH switch sets the port's style to SPH and reopens with SPH controls");
+            Check(namesNow.SequenceEqual(namesBefore), M + ": the design is kept across the style switch (" + namesNow.Count + " parts)");
+            Check(Time.timeScale == 0f && FlightDriver.Pause, M + ": still frozen after the switch");
+            RootCheck(M + " after switch", port);
+            UiCheck(M + " after switch");
+            yield return PanelCheck(M + " after switch");
+            Shot(sp + "5-sph-style");
             yield return Wait(1.5f, "screenshot");
 
             // ---------------- save while open
-            Step("M4b save while open");
+            Step(M + " save while open");
             const string openSave = "shipyard-m4b-open";
             var game = HighLogic.CurrentGame;
             game.Updated();
@@ -363,36 +412,36 @@ public partial class ShipyardDevDriver
             var open = scen?.GetNode("OPEN_DESIGN");
             var savedNames = open?.GetNode("DESIGN")?.GetNodes("PART").Select(n => { var v = n.GetValue("part"); return v.Substring(0, v.LastIndexOf('_')); }).OrderBy(n => n).ToList() ?? new List<string>();
             Check(open != null && savedNames.SequenceEqual(namesBefore),
-                "M4b save: the save holds the open design (" + savedNames.Count + " parts: " + string.Join(", ", savedNames.ToArray()) + ")");
+                M + " save: the save holds the open design (" + savedNames.Count + " parts: " + string.Join(", ", savedNames.ToArray()) + ")");
 
             // ---------------- Exit: closes in place, no trace
-            Step("M4b exit");
+            Step(M + " exit");
             el.exitBtn.onClick.Invoke();
             yield return WaitClosed("exit");
             Application.logMessageReceived -= HostLogHook;
             string globalAfter = FlightGlobalState();
-            Check(Time.timeScale == tsBefore && !EditorHost.Hosting, "M4b exit: closed in place, time as before (timeScale " + Time.timeScale + ")");
-            Check(globalAfter == globalBefore, "M4b exit: flight globals identical (camera, scenes, locks, ids, staging, UI)");
-            if (globalAfter != globalBefore) L("M4b exit DIFF\n   before: " + globalBefore + "\n   after:  " + globalAfter);
-            Check(FlightRenderState() == renderBefore, "M4b exit: render state identical");
-            Check(ShipyardScenario.Instance.Jobs.Count == jobsBefore && ConstructionContext.Current == null, "M4b exit: no job, no context");
+            Check(Time.timeScale == tsBefore && !EditorHost.Hosting, M + " exit: closed in place, time as before (timeScale " + Time.timeScale + ")");
+            Check(globalAfter == globalBefore, M + " exit: flight globals identical (camera, scenes, locks, ids, staging, UI)");
+            if (globalAfter != globalBefore) L(M + " exit DIFF\n   before: " + globalBefore + "\n   after:  " + globalAfter);
+            Check(FlightRenderState() == renderBefore, M + " exit: render state identical");
+            Check(ShipyardScenario.Instance.Jobs.Count == jobsBefore && ConstructionContext.Current == null, M + " exit: no job, no context");
             var resExit = VesselResources(vessel);
-            Check(resExit.All(kv => Math.Abs(kv.Value - resBefore[kv.Key]) < 1e-6), "M4b exit: nothing taken from the construction craft");
-            Check(FindObjectsOfType<global::Part>().Count(p => p.vessel == null) == 0, "M4b exit: no design parts left in the world");
-            Check(hostLog.Count == 0, "M4b: log clean while designing (" + hostLog.Count + ")");
+            Check(resExit.All(kv => Math.Abs(kv.Value - resBefore[kv.Key]) < 1e-6), M + " exit: nothing taken from the construction craft");
+            Check(FindObjectsOfType<global::Part>().Count(p => p.vessel == null) == 0, M + " exit: no design parts left in the world");
+            Check(hostLog.Count == 0, M + ": log clean while designing (" + hostLog.Count + ")");
             foreach (var l in hostLog) L("  log: " + l);
             yield return Wait(3, "flight after exit");
-            Check(vessel.srfSpeed < 0.1, "M4b exit: flight carries on normally (vessel at rest)");
+            Check(orbital ? vessel.situation == Vessel.Situations.ORBITING : vessel.srfSpeed < 0.1, M + " exit: flight carries on normally (" + (orbital ? "still in orbit" : "vessel at rest") + ")");
             yield return PortMenuCheck(true);   // flight's own part menus work again
             HideUI(true); yield return null; yield return null;
-            Shot("m4b-6-after-exit");
+            Shot(sp + "6-after-exit");
             yield return Wait(1, "screenshot"); HideUI(false);
 
             // ---------------- load the save made while open: re-frozen, design view reopened with the design
-            Step("M4b load the open save");
+            Step(M + " load the open save");
             var g2 = GamePersistence.LoadGame(openSave, HighLogic.SaveFolder, true, false);
             int idx = g2.flightState.protoVessels.FindIndex(pv => pv.persistentId == vessel.persistentId);
-            L("M4b: loading " + openSave + ", vessel index " + idx);
+            L(M + ": loading " + openSave + ", vessel index " + idx);
             FlightDriver.StartAndFocusVessel(g2, idx);
             yield return WaitScene(GameScenes.FLIGHT);
             float t0 = Time.realtimeSinceStartup;
@@ -407,28 +456,29 @@ public partial class ShipyardDevDriver
             Application.logMessageReceived += HostLogHook;
             port = Port(); vessel = port.vessel; el = EditorLogic.fetch;
             var namesLoaded = el.ship.parts.Select(p => p.partInfo.name).OrderBy(n => n).ToList();
-            Check(Time.timeScale == 0f && FlightDriver.Pause, "M4b load: the game is frozen again after loading");
-            Check(namesLoaded.SequenceEqual(namesBefore), "M4b load: the design view reopened with the design (" + namesLoaded.Count + " parts: " + string.Join(", ", namesLoaded.ToArray()) + ")");
-            Check(EditorHost.Facility == EditorFacility.SPH, "M4b load: reopened in the saved style (SPH)");
-            RootCheck("M4b load", port);
+            Check(Time.timeScale == 0f && FlightDriver.Pause, M + " load: the game is frozen again after loading");
+            Check(namesLoaded.SequenceEqual(namesBefore), M + " load: the design view reopened with the design (" + namesLoaded.Count + " parts: " + string.Join(", ", namesLoaded.ToArray()) + ")");
+            Check(EditorHost.Facility == EditorFacility.SPH, M + " load: reopened in the saved style (SPH)");
+            RootCheck(M + " load", port);
             var tank2 = el.ship.parts.First(p => p.partInfo.name == "fuelTank");
             port.GetFrame(out fp, out fr);
             var tankLocal2 = Quaternion.Inverse(fr) * (tank2.transform.position - fp);
-            Check((tankLocal2 - tankLocal).magnitude < 0.01f, "M4b load: design parts at the same place on the port (" + tankLocal2.ToString("F3") + ")");
+            Check((tankLocal2 - tankLocal).magnitude < 0.01f, M + " load: design parts at the same place on the port (" + tankLocal2.ToString("F3") + ")");
             var dec2 = el.ship.parts.First(p => p.partInfo.name == "radialDecoupler");
-            Check(dec2.symmetryCounterparts.Count == 2, "M4b load: symmetry restored");
-            UiCheck("M4b load");
+            Check(dec2.symmetryCounterparts.Count == 2, M + " load: symmetry restored");
+            UiCheck(M + " load");
+            yield return PanelCheck(M + " load");
             yield return Wait(1, "settle");
-            Shot("m4b-7-reopened-after-load");
+            Shot(sp + "7-reopened-after-load");
             yield return Wait(1.5f, "screenshot");
 
             // ---------------- Begin: job stored, all resources taken, closes in place
-            Step("M4b begin");
+            Step(M + " begin");
             resBefore = VesselResources(vessel);
             s = DesignSession.Instance;
             s.Check();
             var cost = new Dictionary<string, double>(s.Cost.Total);
-            Check(s.CanBegin, "M4b begin: allowed (" + string.Join(" | ", s.BlockReasons.ToArray()) + ")");
+            Check(s.CanBegin, M + " begin: allowed (" + string.Join(" | ", s.BlockReasons.ToArray()) + ")");
             jobsBefore = ShipyardScenario.Instance.Jobs.Count;
             el.launchBtn.onClick.Invoke();
             yield return WaitClosed("begin");
@@ -436,26 +486,26 @@ public partial class ShipyardDevDriver
             Application.logMessageReceived -= HostLogHook;
             var job = DesignSession.LastBegun;
             var resAfter = VesselResources(vessel);
-            L("M4b begin: job " + (job != null ? job.Describe() : "none") + "; resources before " + Fmt(resBefore) + "; after " + Fmt(resAfter));
-            Check(job != null && ShipyardScenario.Instance.Jobs.Contains(job) && ShipyardScenario.Instance.Jobs.Count == jobsBefore + 1, "M4b begin: the job is stored in ShipyardScenario");
+            L(M + " begin: job " + (job != null ? job.Describe() : "none") + "; resources before " + Fmt(resBefore) + "; after " + Fmt(resAfter));
+            Check(job != null && ShipyardScenario.Instance.Jobs.Contains(job) && ShipyardScenario.Instance.Jobs.Count == jobsBefore + 1, M + " begin: the job is stored in ShipyardScenario");
             Check(job != null && job.State == JobState.Running && job.PortPartPersistentId == port.part.persistentId && job.Design != null && job.Design.GetNodes("PART").Length == 6,
-                "M4b begin: job charged (Running) on this port with the 6-part design rooted on the port");
+                M + " begin: job charged (Running) on this port with the 6-part design rooted on the port");
             bool taken = cost.All(kv => Math.Abs((resBefore[kv.Key] - resAfter[kv.Key]) - kv.Value) < 1e-3) && job != null && cost.All(kv => Math.Abs(job.Ledger[kv.Key] - kv.Value) < 1e-6);
-            Check(taken, "M4b begin: all resources taken at Begin, and the ledger records exactly that (" + Fmt(cost) + ")");
-            Check(!EditorHost.Hosting && Time.timeScale > 0f && !FlightDriver.Pause, "M4b begin: closed in place and the game runs again (timeScale " + Time.timeScale + ")");
-            Check(FindObjectsOfType<global::Part>().Count(p => p.vessel == null) == 0, "M4b begin: placeholders removed");
+            Check(taken, M + " begin: all resources taken at Begin, and the ledger records exactly that (" + Fmt(cost) + ")");
+            Check(!EditorHost.Hosting && Time.timeScale > 0f && !FlightDriver.Pause, M + " begin: closed in place and the game runs again (timeScale " + Time.timeScale + ")");
+            Check(FindObjectsOfType<global::Part>().Count(p => p.vessel == null) == 0, M + " begin: placeholders removed");
             yield return Wait(2, "port events");
-            Check(!port.Events["DesignCraftHere"].active, "M4b begin: Design craft here is no longer offered on the busy port");
-            Check(hostLog.Count == 0, "M4b: log clean after reopening and Begin (" + hostLog.Count + ")");
+            Check(!port.Events["DesignCraftHere"].active, M + " begin: Design craft here is no longer offered on the busy port");
+            Check(hostLog.Count == 0, M + ": log clean after reopening and Begin (" + hostLog.Count + ")");
             foreach (var l in hostLog) L("  log: " + l);
             GamePersistence.SaveGame("persistent", HighLogic.SaveFolder, SaveMode.OVERWRITE);
             var p2 = ConfigNode.Load(Path.Combine(KSPUtil.ApplicationRootPath, "saves", HighLogic.SaveFolder, "persistent.sfs"));
             var sc2 = p2.GetNode("GAME").GetNodes("SCENARIO").FirstOrDefault(n => n.GetValue("name") == "ShipyardScenario");
-            Check(sc2 != null && sc2.GetNodes("JOB").Length == 1 && sc2.GetNode("JOB").GetNode("LEDGER") != null && sc2.GetNode("OPEN_DESIGN") == null, "M4b begin: the job and its ledger are in the save; no open-design flag");
+            Check(sc2 != null && sc2.GetNodes("JOB").Length == jobsBefore + 1 && sc2.GetNode("JOB").GetNode("LEDGER") != null && sc2.GetNode("OPEN_DESIGN") == null, M + " begin: the job and its ledger are in the save; no open-design flag");
             HideUI(true); yield return null; yield return null;
-            Shot("m4b-8-after-begin");
+            Shot(sp + "8-after-begin");
             yield return Wait(1, "screenshot"); HideUI(false);
-            L("M4b results:\n  " + string.Join("\n  ", m4Results.ToArray()));
+            L(M + " results:\n  " + string.Join("\n  ", m4Results.ToArray()));
         }
     }
 }

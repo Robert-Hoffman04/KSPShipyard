@@ -119,7 +119,15 @@ namespace KSPShipyard
             var getter = AccessTools.PropertyGetter(typeof(Time), nameof(Time.deltaTime));
             var tr = new HarmonyMethod(typeof(EditorHostPatches), nameof(DeltaTimeTranspiler));
             var names = new List<string>();
-            foreach (var t in new[] { typeof(EditorLogic), typeof(VABCamera), typeof(SPHCamera) })
+            // The editor's panel slides (parts list, cargo panel, ...) run as coroutines in UIPanelTransition(RTScaler); with
+            // deltaTime 0 they never finish, which left the cargo panel half-open beside the parts list.
+            var types = new List<Type> { typeof(EditorLogic), typeof(VABCamera), typeof(SPHCamera) };
+            foreach (var t in new[] { typeof(KSP.UI.UIPanelTransition), typeof(KSP.UI.UIPanelTransitionRTScaler) })
+            {
+                types.Add(t);
+                types.AddRange(t.GetNestedTypes(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public));
+            }
+            foreach (var t in types)
                 foreach (var m in AccessTools.GetDeclaredMethods(t))
                 {
                     if (m.IsAbstract || m.ContainsGenericParameters || m.GetMethodBody() == null) continue;

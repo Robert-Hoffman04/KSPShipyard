@@ -100,9 +100,10 @@ public partial class ShipyardDevDriver : MonoBehaviour
             File.WriteAllText(yardCraft, BuildCraft("ShipyardTestYard", GroundMarker, new[] {
                 (0f, -1.5f, 0f), (120f, -1.5f, 0f), (240f, -1.5f, 0f) }, crewAndOre: true));
             string orbitalYardCraft = Path.Combine(shipDir, "ShipyardTestOrbitalYard.craft");
-            // M4 orbital construction craft: the orbital craft plus the pod (engineer) and Ore tank.
+            // M4 orbital construction craft: the orbital craft plus the pod (engineer) and Ore tank; the upper ring is tilted
+            // up further (70 deg, markers ~4.4 m up) so the hull reaches above the port and holds the M4b test design.
             File.WriteAllText(orbitalYardCraft, BuildCraft("ShipyardTestOrbitalYard", OrbitalMarker, new[] {
-                (0f, 1.4f, 40f), (120f, 1.4f, 40f), (240f, 1.4f, 40f), (60f, -1.4f, 0f), (180f, -1.4f, 0f), (300f, -1.4f, 0f) }, crewAndOre: true));
+                (0f, 1.4f, 70f), (120f, 1.4f, 70f), (240f, 1.4f, 70f), (60f, -1.4f, 0f), (180f, -1.4f, 0f), (300f, -1.4f, 0f) }, crewAndOre: true));
             L("wrote " + orbitalCraft + ", " + groundCraft + ", " + yardCraft + " and " + orbitalYardCraft);
 
             SceneManager.sceneLoaded += OnSceneLoaded;
@@ -120,8 +121,11 @@ public partial class ShipyardDevDriver : MonoBehaviour
             else L("M4a skipped (shipyard-dev-skip-m4a)");
             if (!Flag("shipyard-dev-skip-m4b"))
             {
-                var m4b = M4b(yardCraft);
+                var m4b = M4b(yardCraft, false);
                 while (m4b.MoveNext()) yield return m4b.Current;
+                // Orbital: the orbital construction craft (orbital markers) in a 100 km orbit.
+                var m4bo = M4b(orbitalYardCraft, true);
+                while (m4bo.MoveNext()) yield return m4bo.Current;
             }
             else L("M4b skipped (shipyard-dev-skip-m4b)");
         }
@@ -139,7 +143,7 @@ public partial class ShipyardDevDriver : MonoBehaviour
             if (!ok) failed = true;
         }
 
-        IEnumerator LaunchYard(string craft)
+        IEnumerator LaunchYard(string craft, string site = "LaunchPad")
         {
             var manifest = VesselCrewManifest.FromConfigNode(ConfigNode.Load(craft));
             ProtoCrewMember engineer = null;
@@ -154,7 +158,7 @@ public partial class ShipyardDevDriver : MonoBehaviour
             var pcm = manifest.GetCrewableParts()[0];
             foreach (var c in pcm.GetPartCrew()) if (c != null) pcm.RemoveCrew(c.name);
             pcm.AddCrewToSeat(engineer, 0);
-            FlightDriver.StartWithNewLaunch(craft, "Squad/Flags/default", "LaunchPad", manifest);
+            FlightDriver.StartWithNewLaunch(craft, "Squad/Flags/default", site, manifest);
             yield return WaitScene(GameScenes.FLIGHT);
             yield return WaitVessel();
             yield return Wait(8, "settle");
@@ -586,6 +590,9 @@ public partial class ShipyardDevDriver : MonoBehaviour
             var port = Port();
             var tank = FlightGlobals.ActiveVessel.rootPart;
             yield return Wait(1.5f, "port event refresh");
+            var av = FlightGlobals.ActiveVessel;
+            L("  control state: scene " + HighLogic.LoadedScene + " isEditor " + HighLogic.LoadedSceneIsEditor + " controllable " + av.IsControllable + " level " + av.CurrentControlLevel
+                + " crew " + av.GetCrewCount() + " commands [" + string.Join(", ", av.FindPartModulesImplementing<ModuleCommand>().ConvertAll(c => c.part.partInfo.name + " " + c.ModuleState + " crew " + c.part.protoModuleCrew.Count).ToArray()) + "]");
             Cam(12, 0.3f, 0.9f);
             yield return Wait(1.5f, "camera");
             var hitPort = RayPart(port.part);

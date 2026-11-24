@@ -187,7 +187,11 @@ namespace KSPShipyard
             foreach (var v in FlightGlobals.VesselsLoaded)
                 foreach (var p in v.parts)
                     if (p != port.part)
-                        foreach (var b in PartBoxes(p)) { worldBoxes.Add(b); worldBoxNames.Add(v.vesselName + "/" + p.partInfo.name); }
+                        foreach (var b in PartBoxes(p))
+                        {
+                            worldBoxes.Add(b); worldBoxNames.Add(v.vesselName + "/" + p.partInfo.name);
+                            Log($"world box {p.partInfo.name}: half extents {b.A0.magnitude:F2} {b.A1.magnitude:F2} {b.A2.magnitude:F2}");
+                        }
 
             var el = EditorLogic.fetch;
             el.launchBtn.onClick.RemoveAllListeners();
@@ -312,13 +316,27 @@ namespace KSPShipyard
             if (summary != lastLogged) { lastLogged = summary; Log("check: " + summary); }
         }
 
+        /// <summary>A part's physical boxes from its own (non-trigger) colliders, read from their local geometry so disabled
+        /// flight colliders still count. Render-mesh bounds are not used: with them every design part on the port was flagged
+        /// as overlapping the yard's Rockomax32.BW tank under it.</summary>
         public static IEnumerable<Obb> PartBoxes(Part p)
         {
-            foreach (var mf in p.GetComponentsInChildren<MeshFilter>(false))
+            foreach (var c in p.GetComponentsInChildren<Collider>(true))
             {
-                var r = mf.GetComponent<MeshRenderer>();
-                if (mf.sharedMesh == null || r == null || !r.enabled || mf.GetComponentInParent<Part>() != p) continue;
-                yield return Obb.From(mf.transform.localToWorldMatrix, mf.sharedMesh.bounds);
+                if (c == null || c.isTrigger || c.GetComponentInParent<Part>() != p) continue;
+                var m = c.transform.localToWorldMatrix;
+                Bounds b;
+                switch (c)
+                {
+                    case BoxCollider bc: b = new Bounds(bc.center, bc.size); break;
+                    case SphereCollider sc: b = new Bounds(sc.center, Vector3.one * (2f * sc.radius)); break;
+                    case CapsuleCollider cc:
+                        var sz = Vector3.one * (2f * cc.radius); sz[cc.direction] = Mathf.Max(cc.height, 2f * cc.radius);
+                        b = new Bounds(cc.center, sz); break;
+                    case MeshCollider mc when mc.sharedMesh != null: b = mc.sharedMesh.bounds; break;
+                    default: continue;
+                }
+                yield return Obb.From(m, b);
             }
         }
 
