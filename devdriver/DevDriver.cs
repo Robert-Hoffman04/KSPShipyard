@@ -12,7 +12,7 @@ using UnityEngine.SceneManagement;
 // Test-instance only: creates a sandbox save and launches generated test craft. M2 (optional): screenshots the build area
 // (orbital hull in orbit, ground prism on the pad). M3: design view round trips (Exit x5, Begin x1). Not shipped.
 [KSPAddon(KSPAddon.Startup.MainMenu, false)]
-public class ShipyardDevDriver : MonoBehaviour
+public partial class ShipyardDevDriver : MonoBehaviour
 {
     static bool started;
     internal static string ShotDir => Path.Combine(KSPUtil.ApplicationRootPath, "shipyard-shots");
@@ -28,7 +28,7 @@ public class ShipyardDevDriver : MonoBehaviour
         go.AddComponent<Runner>();
     }
 
-    class Runner : MonoBehaviour
+    partial class Runner : MonoBehaviour
     {
         const string Save = "shipyard-dev-test";
         const string OrbitalMarker = "KSPShipyard.OrbitalMarker";
@@ -63,7 +63,7 @@ public class ShipyardDevDriver : MonoBehaviour
             if (ok) L(failed ? "FAIL at step '" + step + "'" : "done");
             for (int i = 0; i < 60; i++)
             {
-                yield return new WaitForSeconds(2);
+                yield return new WaitForSecondsRealtime(2);
                 L("idle heartbeat " + i + new string('.', 200));
             }
         }
@@ -112,18 +112,24 @@ public class ShipyardDevDriver : MonoBehaviour
                 while (m2.MoveNext()) yield return m2.Current;
             }
             else L("M2 build-area screenshots skipped (create shipyard-dev-m2 in the KSP root to run them)");
-            if (!Flag("shipyard-dev-skip-m4"))
+            if (!Flag("shipyard-dev-skip-m4a"))
+            {
+                var m4a = M4a(yardCraft, groundCraft);
+                while (m4a.MoveNext()) yield return m4a.Current;
+            }
+            else L("M4a skipped (shipyard-dev-skip-m4a)");
+            // The editor-scene round trip (old M3/M4 phase 2) is no longer the entry point; those runs stay only behind flags
+            // until M4b removes the code.
+            if (Flag("shipyard-dev-old-m4"))
             {
                 var m4 = M4(yardCraft, orbitalYardCraft, groundCraft);
                 while (m4.MoveNext()) yield return m4.Current;
             }
-            else L("M4 skipped (shipyard-dev-skip-m4)");
-            if (!Flag("shipyard-dev-skip-m3"))
+            if (Flag("shipyard-dev-old-m3"))
             {
                 var m3 = M3(yardCraft);
                 while (m3.MoveNext()) yield return m3.Current;
             }
-            else L("M3 skipped (shipyard-dev-skip-m3)");
         }
 
         static bool Flag(string name) => File.Exists(Path.Combine(KSPUtil.ApplicationRootPath, name));
@@ -237,7 +243,7 @@ public class ShipyardDevDriver : MonoBehaviour
             yield return Wait(1.5f, "port event refresh");
             if (!port.Events["DesignCraftHere"].active) { Check(false, tag + ": Design craft here offered"); throw new Exception("Design craft here is not offered"); }
             LogMemory(tag + " before design");
-            port.DesignCraftHere();
+            DesignView.EnterEditorSceneRoundTrip(port);
             yield return WaitContext();
             var ctx = ConstructionContext.Current;
             if (ctx == null) throw new Exception("no construction context");
@@ -715,7 +721,7 @@ public class ShipyardDevDriver : MonoBehaviour
                     yield return Wait(1, "screenshot");
                     port.HideBuildArea();
                 }
-                port.DesignCraftHere();
+                DesignView.EnterEditorSceneRoundTrip(port);
                 yield return WaitContext();
                 var ctx = ConstructionContext.Current;
                 if (ctx == null) throw new Exception("no construction context after Design craft here");
@@ -911,7 +917,8 @@ public class ShipyardDevDriver : MonoBehaviour
             float end = Time.realtimeSinceStartup + seconds;
             while (Time.realtimeSinceStartup < end)
             {
-                yield return new WaitForSeconds(Math.Min(1f, end - Time.realtimeSinceStartup));
+                // Realtime: the hosted editor keeps the game paused (timeScale 0), which would stall WaitForSeconds.
+                yield return new WaitForSecondsRealtime(Math.Min(1f, end - Time.realtimeSinceStartup));
                 if (Time.realtimeSinceStartup < end) L("  waiting: " + what);
             }
         }

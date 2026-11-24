@@ -36,6 +36,7 @@ namespace KSPShipyard
             }
             if (TimeWarp.CurrentRate > 1f) problems.Add("Stop time warp first.");
             if (Capturing) problems.Add("The surroundings are being captured.");
+            if (EditorHost.Hosting) problems.Add("The design view is already open.");
             return problems;
         }
 
@@ -50,6 +51,17 @@ namespace KSPShipyard
                 Debug.Log($"[{ShipyardVersion.Name}] Design craft here refused: {string.Join(" | ", problems)}");
                 return false;
             }
+            // PLAN §8: a backup save before the design view opens. Then KSP's editor is hosted in place in flight (§3, M4a).
+            GamePersistence.SaveGame(BackupSave, HighLogic.SaveFolder, SaveMode.OVERWRITE);
+            Debug.Log($"[{ShipyardVersion.Name}] saved {BackupSave}; opening the hosted editor");
+            return EditorHost.Open(port);
+        }
+
+        /// <summary>The M3 editor-scene round trip with a scene snapshot. No longer the entry point (M4b removes it).</summary>
+        public static bool EnterEditorSceneRoundTrip(ModuleShipyardPort port)
+        {
+            var problems = PreChecks(port, out var report);
+            if (problems.Count > 0) return false;
             var facility = port.DesignInSPH ? EditorFacility.SPH : EditorFacility.VAB;
             var ctx = ConstructionContext.Capture(port, report, ShipyardConfig.Settings, facility);
             var go = new GameObject("KSPShipyard capture");

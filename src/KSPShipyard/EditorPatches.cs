@@ -18,6 +18,11 @@ namespace KSPShipyard
         {
             private static bool Prefix(string sceneName, LoadSceneMode mode)
             {
+                if (EditorHost.Hosting && mode == LoadSceneMode.Additive && (sceneName == "VABscenery" || sceneName == "SPHscenery"))
+                {
+                    Debug.Log($"[{ShipyardVersion.Name}] hosted editor: SKIPPED scenery scene '{sceneName}' (no building in flight)");
+                    return false;
+                }
                 if (!Active || mode != LoadSceneMode.Additive || (sceneName != "VABscenery" && sceneName != "SPHscenery"))
                     return true;
                 Debug.Log($"[{ShipyardVersion.Name}] design view: SKIPPED scenery scene '{sceneName}' (no building is loaded); creating the stand-in");
@@ -77,6 +82,7 @@ namespace KSPShipyard
         {
             private static bool Prefix()
             {
+                if (EditorHost.Hosting) return false;
                 if (!ActiveInEditor) return true;
                 ScreenMessages.PostScreenMessage("The design view style (VAB/SPH) is set on the build port in flight.", 4f, ScreenMessageStyle.UPPER_CENTER);
                 return false;
