@@ -105,6 +105,7 @@ public class ShipyardDevDriver : MonoBehaviour
             L("wrote " + orbitalCraft + ", " + groundCraft + ", " + yardCraft + " and " + orbitalYardCraft);
 
             SceneManager.sceneLoaded += OnSceneLoaded;
+            if (Flag("shipyard-dev-dump-sky")) KSPShipyard.SkyCapture.DumpDir = Path.Combine(ShotDir, "sky");
             if (Flag("shipyard-dev-m2"))
             {
                 var m2 = M2(orbitalCraft, groundCraft);
@@ -193,7 +194,7 @@ public class ShipyardDevDriver : MonoBehaviour
             camNear = cam.nearClipPlane;
             L(name + ": flight camera in port frame pos " + camLocalPos + " rot " + camLocalRot.eulerAngles + " fov " + camFov
                 + "; sun " + (Sun.Instance != null ? Sun.Instance.sunLight.intensity.ToString("F2") + " dir " + Sun.Instance.sunLight.transform.forward : "none")
-                + "; situation " + port.vessel.situation + " alt " + port.vessel.altitude.ToString("F0"));
+                + "; situation " + port.vessel.situation + " alt " + port.vessel.altitude.ToString("F0") + "; " + SunInfo(port.vessel, out _, out _));
             HideUI(true);
             yield return null; yield return null;
             Shot(name);
@@ -237,6 +238,7 @@ public class ShipyardDevDriver : MonoBehaviour
             if (!port.Events["DesignCraftHere"].active) { Check(false, tag + ": Design craft here offered"); throw new Exception("Design craft here is not offered"); }
             LogMemory(tag + " before design");
             port.DesignCraftHere();
+            yield return WaitContext();
             var ctx = ConstructionContext.Current;
             if (ctx == null) throw new Exception("no construction context");
             var snap = ctx.Snapshot;
@@ -384,8 +386,10 @@ public class ShipyardDevDriver : MonoBehaviour
                 yield return Wait(8, "placed markers");
             }
             Step("M4 landed pair");
+            yield return WarpToDay(FlightGlobals.ActiveVessel);
             Cam(30, 0.25f, 0.9f);
             yield return FlightShot("m4-landed-flight");
+            if (Flag("shipyard-dev-shadow-diag")) yield return ShadowDiag("m4-landed-flight");
             yield return EnterDesign("landed");
             var snap = ConstructionContext.Current.Snapshot;
             if (snap != null)
@@ -398,6 +402,14 @@ public class ShipyardDevDriver : MonoBehaviour
             yield return DesignShot("m4-landed-design");
             yield return MotionShot("m4-landed-design-motion");
 
+            bool quick = Flag("shipyard-dev-quick");
+            if (quick)
+            {
+                yield return ExitDesign("landed");
+                if (Flag("shipyard-dev-landed-only")) { L("landed only: rest of M4 skipped"); yield break; }
+                L("quick: overlap and SPH trips skipped");
+                goto night;
+            }
             // Overlap warning (PLAN §7.2): a part pushed into the construction craft warns but doesn't block.
             Step("M4 overlap");
             var ed = ShipyardEditor.Instance;
@@ -424,6 +436,7 @@ public class ShipyardDevDriver : MonoBehaviour
 
             // ---- landed, SPH style ----
             Step("M4 SPH trip");
+            yield return WarpToDay(FlightGlobals.ActiveVessel);
             var port = Port();
             port.designInSPH = true;
             port.UpdateEvents();
@@ -437,7 +450,8 @@ public class ShipyardDevDriver : MonoBehaviour
             port.designInSPH = false;
             port.UpdateEvents();
 
-            // ---- landed at night: work lamp ----
+            // ---- landed at night: work lamp (deliberate night case) ----
+            night:
             Step("M4 night");
             yield return WarpToNight();
             Cam(30, 0.25f, 0.9f);
@@ -500,28 +514,63 @@ public class ShipyardDevDriver : MonoBehaviour
             yield return Wait(15, "settle after warp (physics easing)");
         }
 
-        /// <summary>In orbit: warp until the craft is in sunlight with the planet below.</summary>
+        /// <summary>Sun as seen from the vessel: elevation above the local horizon, and the first body blocking the line to the sun (with its margin in degrees).</summary>
+        static string SunInfo(Vessel v, out bool visible, out double elevation) => SunInfo(v, out visible, out elevation, out _);
+
+        static string SunInfo(Vessel v, out bool visible, out double elevation, out double clearance)
+        {
+            Vector3d pos = v.GetWorldPos3D();
+            Vector3d sun = Sun.Instance.sun.position;
+            Vector3d toSun = (sun - pos).normalized;
+            Vector3d up = (pos - v.mainBody.position).normalized;
+            elevation = Math.Asin(Math.Max(-1, Math.Min(1, Vector3d.Dot(up, toSun)))) * 180 / Math.PI;
+            string occluder = "none";
+            double minMargin = double.MaxValue;
+            visible = true;
+            foreach (var b in FlightGlobals.Bodies)
+            {
+                if (b == null || b == Sun.Instance.sun) continue;
+                Vector3d toB = b.position - pos;
+                double along = Vector3d.Dot(toB, toSun);
+                if (along <= 0 || along > (sun - pos).magnitude) continue;
+                double dist = toB.magnitude;
+                // Angle between the sun direction and the body centre, minus the body's angular radius.
+                double ang = Math.Acos(Math.Max(-1, Math.Min(1, along / dist))) * 180 / Math.PI;
+                double rad = Math.Asin(Math.Min(1, b.Radius / dist)) * 180 / Math.PI;
+                double margin = ang - rad;
+                if (margin < minMargin) { minMargin = margin; occluder = b.bodyName + " margin " + margin.ToString("F1") + " deg"; }
+                if (margin < 0) visible = false;
+            }
+            clearance = minMargin;
+            return "sun visible: " + (visible ? "yes" : "no") + ", elevation " + elevation.ToString("F1") + " deg, occluder " + (visible ? "none (closest " + occluder + ")" : occluder);
+        }
+
+        /// <summary>Daylight for a comparison pair: the sun clearly visible (not occluded, at least 3 deg clear of any body's limb) and, landed, at least 30 deg high. Warps on rails until it is.</summary>
         IEnumerator WarpToDay(Vessel v)
         {
-            for (int i = 0; i < 12; i++)
+            bool landed = v.LandedOrSplashed;
+            for (int i = 0; i < 40; i++)
             {
-                var up = (v.transform.position - v.mainBody.position).normalized;
-                var toSun = (Sun.Instance.sun.position - v.mainBody.position).normalized;
-                double dot = Vector3d.Dot(up, toSun);
-                L("orbit sun elevation dot " + dot.ToString("F2"));
-                if (dot > 0.5) break;
-                double target = Planetarium.GetUniversalTime() + v.orbit.period / 12;
+                var info = SunInfo(v, out bool vis, out double el, out double clearance);
+                // At least 3 deg clear of every body's limb (not in or near an eclipse).
+                bool clear = vis && clearance >= 3;
+                bool ok = clear && el >= 30;   // orbit: well inside the sunlit half, so it stays lit for the whole pair
+                L("daylight check: " + info + (ok ? " -> ok" : " -> warping"));
+                if (ok) yield break;
+                double step = landed ? v.mainBody.rotationPeriod / 24 : v.orbit.period / 12;
+                double target = Planetarium.GetUniversalTime() + step;
                 TimeWarp.fetch.WarpTo(target);
                 float t = Time.realtimeSinceStartup;
                 while (Planetarium.GetUniversalTime() < target - 1 || TimeWarp.CurrentRate > 1f)
                 {
                     if (Time.realtimeSinceStartup - t > 120) throw new TimeoutException("warp");
                     yield return new WaitForSeconds(1);
-                    L("  warping to day side (rate " + TimeWarp.CurrentRate + ")");
+                    L("  warping to daylight (rate " + TimeWarp.CurrentRate + ")");
                 }
-                yield return Wait(3, "after warp");
+                yield return Wait(landed ? 10 : 3, "after warp");
                 v = FlightGlobals.ActiveVessel;
             }
+            throw new Exception("no clear daylight found");
         }
 
         // ---- M2: build area in flight ----
@@ -647,6 +696,7 @@ public class ShipyardDevDriver : MonoBehaviour
                     port.HideBuildArea();
                 }
                 port.DesignCraftHere();
+                yield return WaitContext();
                 var ctx = ConstructionContext.Current;
                 if (ctx == null) throw new Exception("no construction context after Design craft here");
                 L(tag + ": context " + ctx.Describe());
@@ -965,6 +1015,45 @@ public class ShipyardDevDriver : MonoBehaviour
         }
 
         // ---- helpers ----
+
+        /// <summary>Diagnostic: what darkens the flight view with visual mods? Shots with shadow-related mod components off.</summary>
+        IEnumerator ShadowDiag(string name)
+        {
+            var sun = Sun.Instance.sunLight;
+            L("shadow diag: sun light " + sun.name + " colour " + sun.color + " intensity " + sun.intensity + " shadows " + sun.shadows + " strength " + sun.shadowStrength
+                + " cookie " + (sun.cookie != null ? sun.cookie.name : "none") + " mask 0x" + sun.cullingMask.ToString("X") + " renderMode " + sun.renderMode
+                + "; other lights: " + string.Join(", ", Array.ConvertAll(FindObjectsOfType<Light>(), l => l.name + "/" + l.type + "/" + l.intensity.ToString("F2") + "/" + (l.enabled ? "on" : "off"))));
+            var cam = FlightCamera.fetch.mainCamera;
+            var off = new List<Behaviour>();
+            foreach (var b in cam.GetComponents<Behaviour>())
+                if (b != null && b.enabled && b.GetType().Name.IndexOf("Shadow", StringComparison.OrdinalIgnoreCase) >= 0) { b.enabled = false; off.Add(b); }
+            L("shadow diag: disabled " + string.Join(", ", off.ConvertAll(b => b.GetType().FullName).ToArray()));
+            HideUI(true);
+            yield return Wait(1, "settle");
+            Shot(name + "-noshadowcomp");
+            yield return Wait(1, "shot");
+            foreach (var b in off) b.enabled = true;
+            var prevShadows = sun.shadows;
+            sun.shadows = LightShadows.None;
+            yield return Wait(1, "settle");
+            Shot(name + "-nosunshadows");
+            yield return Wait(1, "shot");
+            sun.shadows = prevShadows;
+            HideUI(false);
+            yield return Wait(1, "settle");
+        }
+
+        /// <summary>The snapshot takes a few frames (the sky is rendered by the frame loop) before the context is set.</summary>
+        IEnumerator WaitContext()
+        {
+            float t = Time.realtimeSinceStartup;
+            while (ConstructionContext.Current == null)
+            {
+                if (Time.realtimeSinceStartup - t > 60) throw new TimeoutException("no construction context after 60 s");
+                yield return null;
+            }
+            L("snapshot capture took " + (Time.realtimeSinceStartup - t).ToString("F1") + " s");
+        }
 
         IEnumerator WaitScene(GameScenes s)
         {

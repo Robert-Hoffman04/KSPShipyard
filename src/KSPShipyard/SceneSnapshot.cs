@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -74,6 +75,12 @@ namespace KSPShipyard
         public Quaternion SunRotation = Quaternion.identity;
         public Color SunColor = Color.white;
         public float SunIntensity = 1f;
+        /// <summary>Fraction of the direct sunlight reaching the port in flight (clouds' shadows), measured by a probe; 1 if not measured.</summary>
+        public float SunVisibility = 1f;
+        /// <summary>Flight probe brightness from ambient light only, and the unshadowed sun's addition (NaN if unknown); the design view is calibrated to them.</summary>
+        public float ProbeAmbient = float.NaN, ProbeSunDirect = float.NaN;
+        public Vector3 ProbeUpLocal = Vector3.up;
+        public UnityEngine.Rendering.SphericalHarmonicsL2 AmbientProbe;
         public LightShadows SunShadows = LightShadows.Soft;
         public float SunShadowStrength = 1f, SunShadowBias = 0.05f, SunShadowNormalBias = 0.4f;
         public AmbientMode AmbientMode;
@@ -107,8 +114,18 @@ namespace KSPShipyard
 
         /// <summary>Shader globals that KSP sets per scene (ambient boost, underwater fog); the flight values are reapplied.</summary>
         public static readonly string[] GlobalFloats = { "_SpecularAmbientBoostDiffuse", "_SpecularAmbientBoostEmissive", "_UnderwaterMinAlphaFogDistance",
-            "_UnderwaterMaxAlbedoFog", "_UnderwaterMaxAlphaFog", "_UnderwaterAlbedoDistanceScalar", "_UnderwaterAlphaDistanceScalar" };
-        public static readonly string[] GlobalVectors = { "_UnderwaterFogColor", "_LocalCameraPos", "_LocalCameraDir" };
+            "_UnderwaterMaxAlbedoFog", "_UnderwaterMaxAlphaFog", "_UnderwaterAlbedoDistanceScalar", "_UnderwaterAlphaDistanceScalar",
+            "_PlanetRadius", "_PlanetOpacity" };
+        public static readonly string[] GlobalVectors = { "_UnderwaterFogColor", "_LocalCameraPos", "_LocalCameraDir", "_PlanetOrigin", "_TerrainShaderOffset" };
+
+        /// <summary>
+        /// Parallax terrain shaders work in world space: the planet centre (_PlanetOrigin) and the floating-origin offset
+        /// (_TerrainShaderOffset) are reapplied in the design view's frame (PLAN §6.2 step 4: copied Parallax quads keep their
+        /// shader instead of falling back to the stock PQS material).
+        /// </summary>
+        public bool HasPlanet;
+        public Vector3 PlanetOriginLocal;
+        public Vector3 TerrainOffsetAtPort;
         public readonly Dictionary<string, float> Floats = new Dictionary<string, float>();
         public readonly Dictionary<string, Vector4> Vectors = new Dictionary<string, Vector4>();
 
@@ -127,13 +144,15 @@ namespace KSPShipyard
         private Transform craftRoot, vesselRoot, terrainRoot;
         private readonly List<Renderer> copiedScenery = new List<Renderer>();
         public string FlightReflection = "";
+        public string SkyMethod = "none";
+        public int SkyPasses;
 
         public string Describe() =>
             $"cubemap {CubemapSize}px/face, craft renderers {CraftRenderers}, vessels {VesselCount} ({VesselRenderers} renderers), terrain quads {TerrainQuads}, "
             + $"other scenery {SceneryRenderers}, local lights {Lights.Count}, meshes copied {CopiedMeshes} ({CopiedVertices} verts) shared {SharedMeshes}, materials {Materials}, craft boxes {CraftBoxes.Count}; "
-            + $"sun {(SunEnabled ? "on" : "off")} intensity {SunIntensity:F2} colour {SunColor}, ambient {AmbientMode} {AmbientLight}; "
+            + $"sun {(SunEnabled ? "on" : "off")} intensity {SunIntensity:F2} visibility {SunVisibility:F2} colour {SunColor}, ambient {AmbientMode} {AmbientLight}; "
             + $"times sky {MsSky:F0} ms craft {MsCraft:F0} ms vessels {MsVessels:F0} ms terrain {MsTerrain:F0} ms total {MsTotal:F0} ms; "
-            + $"flight reflection {FlightReflection}; fallbacks [{string.Join(", ", Fallbacks)}]";
+            + $"sky {SkyMethod} x{SkyPasses}; flight reflection {FlightReflection}; fallbacks [{string.Join(", ", Fallbacks)}]";
 
         public void Dispose()
         {
@@ -153,7 +172,8 @@ namespace KSPShipyard
 
         // ---------------- capture (flight) ----------------
 
-        public static SceneSnapshot Capture(ModuleShipyardPort port, ConstructionContext ctx, ShipyardSettings s)
+        /// <summary>Takes the snapshot over several frames (the sky is rendered by the frame loop); <paramref name="done"/> gets the result.</summary>
+        public static IEnumerator Capture(ModuleShipyardPort port, ConstructionContext ctx, ShipyardSettings s, Action<SceneSnapshot> done)
         {
             var total = Stopwatch.StartNew();
             var snap = new SceneSnapshot();
@@ -177,20 +197,36 @@ namespace KSPShipyard
             sw = Stopwatch.StartNew();
             Run(snap, "terrain", () => snap.CaptureTerrain(port.vessel, framePos, (float)s.SnapshotTerrainRadius));
             snap.MsTerrain = sw.Elapsed.TotalMilliseconds;
+            snap.Root.SetActive(false);
             // After the terrain copy: what was copied is hidden from the sky capture, so it isn't drawn twice (the cubemap
             // is seen from the port, the copies from the design camera, which would show near objects in two places).
             sw = Stopwatch.StartNew();
             foreach (var r in snap.copiedScenery) if (r != null) r.enabled = false;
-            try { Run(snap, "sky", () => snap.CaptureSky(framePos, editorToWorld, Mathf.Clamp(s.SnapshotCubemapSize, 64, 4096))); }
+            try
+            {
+                var sky = snap.CaptureSky(port, editorToWorld, Mathf.Clamp(s.SnapshotCubemapSize, 64, 4096));
+                while (true)
+                {
+                    bool more;
+                    try { more = sky.MoveNext(); }
+                    catch (Exception e)
+                    {
+                        snap.Notes.Add("sky failed: " + e.Message);
+                        Debug.LogError($"[{ShipyardVersion.Name}] snapshot: sky failed: {e}");
+                        break;
+                    }
+                    if (!more) break;
+                    yield return sky.Current;
+                }
+            }
             finally { foreach (var r in snap.copiedScenery) if (r != null) r.enabled = true; }
             snap.copiedScenery.Clear();
             snap.MsSky = sw.Elapsed.TotalMilliseconds;
             snap.Materials = snap.materialCopies.Count;
-            snap.Root.SetActive(false);
             snap.MsTotal = total.Elapsed.TotalMilliseconds;
             Debug.Log($"[{ShipyardVersion.Name}] scene snapshot taken: {snap.Describe()}");
             foreach (var n in snap.Notes) Debug.Log($"[{ShipyardVersion.Name}] snapshot note: {n}");
-            return snap;
+            done(snap);
         }
 
         private static void Run(SceneSnapshot snap, string what, Action a)
@@ -233,6 +269,7 @@ namespace KSPShipyard
             AmbientEquator = RenderSettings.ambientEquatorColor;
             AmbientGround = RenderSettings.ambientGroundColor;
             AmbientIntensity = RenderSettings.ambientIntensity;
+            AmbientProbe = RenderSettings.ambientProbe;
             Fog = RenderSettings.fog;
             FogColor = RenderSettings.fogColor;
             FogMode = RenderSettings.fogMode;
@@ -243,6 +280,13 @@ namespace KSPShipyard
             ShadowCascades = QualitySettings.shadowCascades;
             ShadowCascade4Split = QualitySettings.shadowCascade4Split;
             foreach (var n in GlobalFloats) Floats[n] = Shader.GetGlobalFloat(n);
+            var body = FlightGlobals.currentMainBody;
+            if (body != null)
+            {
+                HasPlanet = true;
+                PlanetOriginLocal = Root.transform.InverseTransformPoint(body.position);
+                TerrainOffsetAtPort = Root.transform.position + (Vector3)Shader.GetGlobalVector("_TerrainShaderOffset");
+            }
             foreach (var n in GlobalVectors) Vectors[n] = Shader.GetGlobalVector(n);
             FlightReflection = $"{RenderSettings.defaultReflectionMode} {(RenderSettings.customReflection != null ? RenderSettings.customReflection.name : "none")}";
             if (FlightCamera.fetch != null && FlightCamera.fetch.mainCamera != null) FlightFov = FlightCamera.fetch.mainCamera.fieldOfView;
@@ -283,78 +327,80 @@ namespace KSPShipyard
         }
 
         /// <summary>
-        /// Renders the flight camera stack into six faces with temporary copies of the cameras (Camera.CopyFrom), so no flight
-        /// camera is ever modified. The copies sit at the port, each layer clears depth only, and vessels are hidden.
+        /// Renders the flight camera stack into six faces through the real flight cameras (every touched property restored),
+        /// so visual mods' camera hooks take part; per-mod and stock fallbacks in <see cref="SkyCapture"/>. The cameras sit at
+        /// the port, each layer clears depth only, and vessels are hidden.
         /// </summary>
-        private void CaptureSky(Vector3 framePos, Quaternion editorToWorld, int size)
+        private bool renderSunSeen;
+        private Color unmodulatedSun;
+
+        /// <summary>
+        /// The main flight camera's light as it renders: Scatterer tints the sun (atmospheric extinction) in its cameras'
+        /// OnPreCull and resets it after rendering, so only now is the colour the flight view really used available.
+        /// </summary>
+        private void OnCapturePreRender(Camera c)
+        {
+            if (renderSunSeen || FlightCamera.fetch == null || c != FlightCamera.fetch.mainCamera) return;
+            var sun = Sun.Instance != null ? Sun.Instance.sunLight : null;
+            if (sun == null) return;
+            renderSunSeen = true;
+            unmodulatedSun = SunColor;
+            SunColor = sun.color;
+            SunIntensity = sun.intensity;
+            AmbientLight = RenderSettings.ambientLight;
+            AmbientSky = RenderSettings.ambientSkyColor;
+            AmbientEquator = RenderSettings.ambientEquatorColor;
+            AmbientGround = RenderSettings.ambientGroundColor;
+            AmbientIntensity = RenderSettings.ambientIntensity;
+            AmbientProbe = RenderSettings.ambientProbe;
+        }
+
+        private IEnumerator CaptureSky(ModuleShipyardPort port, Quaternion editorToWorld, int size)
         {
             CubemapSize = size;
             var stack = FlightStack(out var desc).Where(c => c.enabled && c.gameObject.activeInHierarchy).ToList();
             Debug.Log($"[{ShipyardVersion.Name}] snapshot: camera stack {desc}");
-            if (stack.Count == 0) { Notes.Add("no flight cameras"); return; }
+            foreach (var c in stack)
+                Debug.Log($"[{ShipyardVersion.Name}] snapshot: camera {c.name} path {c.actualRenderingPath} components "
+                    + string.Join(", ", c.GetComponents<Behaviour>().Where(b => b != null && !(b is Camera)).Select(b => b.GetType().Name + (b.enabled ? "" : " (off)"))));
+            if (stack.Count == 0) { Notes.Add("no flight cameras"); yield break; }
             var scaledCam = ScaledCamera.Instance != null ? ScaledCamera.Instance.cam : null;
             var galaxyCam = ScaledCamera.Instance != null ? ScaledCamera.Instance.galaxyCamera : null;
-            var rt = new RenderTexture(size, size, 24, RenderTextureFormat.ARGB32) { name = "KSPShipyard sky capture", antiAliasing = 1 };
-            rt.Create();
-            bool copy = (SystemInfo.copyTextureSupport & CopyTextureSupport.RTToTexture) != 0;
-            var temps = new List<(Camera cam, Vector3 pos)>();
-            var go = new GameObject("KSPShipyard capture cameras");
-            var prevActive = RenderTexture.active;
-            try
+            // The port's current position each time it is asked: the floating origin may shift while the frames are rendered.
+            Vector3 PortPos() { if (port != null) { port.GetFrame(out var p, out _); return p; } return Root.transform.position; }
+            var r = new SkyCapture.Result();
+            yield return SkyCapture.Capture(stack,
+                c => c == galaxyCam ? c.transform.position : c == scaledCam ? (Vector3)ScaledSpace.LocalToScaledSpace(PortPos()) : PortPos(),
+                c => c == galaxyCam || c == scaledCam ? c.cullingMask : c.cullingMask & ~VesselLayers,
+                f => editorToWorld * FaceRotation(f), size, owned, r, OnCapturePreRender);
+            // Direct sunlight reaching the port in the flight view (cloud shadows etc.), applied to the design view's sun.
+            var main = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : null;
+            var sunLight = Sun.Instance != null ? Sun.Instance.sunLight : null;
+            if (main != null && stack.Contains(main))
             {
-                for (int i = 0; i < stack.Count; i++)
+                float vis = float.NaN; string how = ""; float[] values = null;
+                Vector3 Up() => port != null ? (Vector3)(port.vessel.GetWorldPos3D() - port.vessel.mainBody.position).normalized : Vector3.up;
+                ProbeUpLocal = Quaternion.Inverse(Root.transform.rotation) * Up();
+                yield return SkyCapture.ProbeSun(stack, main, PortPos, Up, sunLight, SceneryLayer, (v, d, vals) => { vis = v; how = d; values = vals; });
+                if (values != null)
                 {
-                    var src = stack[i];
-                    var t = new GameObject("capture " + src.name);
-                    t.transform.SetParent(go.transform, false);
-                    var c = t.AddComponent<Camera>();
-                    c.CopyFrom(src);
-                    c.enabled = false;
-                    c.targetTexture = rt;
-                    c.fieldOfView = 90f;
-                    c.aspect = 1f;
-                    if (i > 0 && (c.clearFlags == CameraClearFlags.Skybox || c.clearFlags == CameraClearFlags.SolidColor)) c.clearFlags = CameraClearFlags.Depth;
-                    Vector3 pos;
-                    if (src == galaxyCam) pos = src.transform.position;
-                    else if (src == scaledCam) pos = ScaledSpace.LocalToScaledSpace(framePos);
-                    else { pos = framePos; c.cullingMask = src.cullingMask & ~VesselLayers; }
-                    temps.Add((c, pos));
+                    ProbeAmbient = values[2];
+                    ProbeSunDirect = float.IsNaN(values[1]) ? float.NaN : values[1] - values[2];
                 }
-                for (int f = 0; f < 6; f++)
-                {
-                    var rot = editorToWorld * FaceRotation(f);
-                    RenderTexture.active = rt;
-                    GL.Clear(true, true, Color.black);
-                    foreach (var (c, pos) in temps)
-                    {
-                        c.transform.SetPositionAndRotation(pos, rot);
-                        c.Render();
-                    }
-                    Texture face;
-                    if (copy)
-                    {
-                        var tex = new Texture2D(size, size, TextureFormat.RGBA32, false) { name = "KSPShipyard sky face " + f, wrapMode = TextureWrapMode.Clamp };
-                        Graphics.CopyTexture(rt, tex);
-                        face = tex;
-                    }
-                    else
-                    {
-                        var keep = new RenderTexture(size, size, 0, RenderTextureFormat.ARGB32) { name = "KSPShipyard sky face " + f, wrapMode = TextureWrapMode.Clamp };
-                        Graphics.Blit(rt, keep);
-                        face = keep;
-                    }
-                    SkyFaces[f] = face;
-                    owned.Add(face);
-                }
+                if (!float.IsNaN(vis)) { SunVisibility = vis; Notes.Add($"sun visibility at the port {vis:F2} ({how})"); }
+                else Notes.Add($"sun visibility not measured ({how}); the design view uses the full sun");
             }
-            finally
-            {
-                RenderTexture.active = prevActive;
-                foreach (var (c, _) in temps) if (c != null) c.targetTexture = null;
-                UnityEngine.Object.Destroy(go);
-                rt.Release();
-                UnityEngine.Object.Destroy(rt);
-            }
+            if (renderSunSeen)
+                Notes.Add($"sun as rendered by the flight camera: colour {SunColor} intensity {SunIntensity:F2} (outside rendering {unmodulatedSun}), ambient {AmbientLight}");
+            SkyMethod = r.Method;
+            SkyPasses = r.Frames;
+            foreach (var m in r.Skipped) Fallbacks.Add(m + ": stock render in the sky capture");
+            foreach (var e in r.Errors) Notes.Add("sky capture error: " + e);
+            if (r.Faces == null) { Notes.Add("sky capture produced no faces"); yield break; }
+            SkyFaces = r.Faces;
+            var mods = SkyCapture.Mods.Where(SkyCapture.Installed).Select(m => m.Name).ToList();
+            Notes.Add($"sky: {r.Method}, {r.Frames} frame(s)/face, visual mods installed [{string.Join(", ", mods)}], skipped [{string.Join(", ", r.Skipped)}]; face means "
+                + string.Join(" ", SkyFaces.Select(f => { var c = SkyCapture.Mean(f); return $"({c.r:F2},{c.g:F2},{c.b:F2})"; })));
         }
 
         // ---- vessels (PLAN §6.2 steps 2, 3) ----
@@ -544,6 +590,24 @@ namespace KSPShipyard
             return false;
         }
 
+        private readonly HashSet<string> quadShaders = new HashSet<string>();
+        private int skippedEffects;
+
+        private static bool IsVisualModEffect(Renderer r, float radius)
+        {
+            var size = r.bounds.size;
+            if (float.IsInfinity(size.x) || float.IsNaN(size.x) || size.magnitude > 4 * radius) return true;
+            foreach (var m in r.sharedMaterials)
+            {
+                if (m == null || m.shader == null) continue;
+                foreach (var mod in SkyCapture.Mods)
+                    if (mod.Name != "Parallax" && mod.ShaderPrefixes.Any(p => m.shader.name.StartsWith(p, StringComparison.Ordinal))) return true;
+            }
+            foreach (var mb in r.GetComponents<MonoBehaviour>())
+                if (mb != null && SkyCapture.Mods.Any(mod => mod.Name != "Parallax" && mod.Assemblies.Contains(mb.GetType().Assembly.GetName().Name))) return true;
+            return false;
+        }
+
         private void CaptureTerrain(Vessel v, Vector3 framePos, float radius)
         {
             float r2 = radius * radius;
@@ -558,11 +622,16 @@ namespace KSPShipyard
                 bool quad = r.GetComponent<PQ>() != null;
                 if (quad) quadsSeen++;
                 if (!quad && IsScatter(r.transform)) continue;
+                // Visual mods' screen-space and sky geometry (Scatterer's scattering mesh and sky sphere, EVE's cloud volumes,
+                // oceans) live on the scenery layer, often with huge or infinite bounds. They are part of the environment
+                // render, not objects: never copied, and left on for the sky capture.
+                if (!quad && IsVisualModEffect(r, radius)) { skippedEffects++; continue; }
                 // Layer 0: the design view's camera draws it with the parts (the editor keeps the planet's real local
                 // scenery on layer 15, which must stay hidden).
                 var go = CopyRenderer(r, terrainRoot, 0, m => false);
                 if (go == null) continue;
                 copiedScenery.Add(r);
+                if (quad && r.sharedMaterial != null) quadShaders.Add(r.sharedMaterial.shader.name + " / " + r.sharedMaterial.name);
                 if (quad) TerrainQuads++;
                 else SceneryRenderers++;
             }
@@ -579,6 +648,8 @@ namespace KSPShipyard
                 });
             }
             if (quadsSeen == 0) Notes.Add("no terrain quads within " + radius + " m");
+            else Notes.Add("terrain quad materials: " + string.Join("; ", quadShaders));
+            if (skippedEffects > 0) Notes.Add(skippedEffects + " visual-mod effect renderers (sky, scattering, clouds, ocean) left to the sky capture, not copied");
         }
     }
 }

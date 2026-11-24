@@ -128,7 +128,8 @@ namespace KSPShipyard
             Sun = NewLight("KSPShipyard sun", LightType.Directional);
             Sun.transform.rotation = frameRot * snap.SunRotation;
             Sun.color = snap.SunColor;
-            Sun.intensity = snap.SunIntensity;
+            // Clouds shading the port in flight (measured by the snapshot's probe) shade the copies the same way.
+            Sun.intensity = snap.SunIntensity * snap.SunVisibility;
             Sun.shadows = snap.SunShadows;
             Sun.shadowStrength = snap.SunShadowStrength;
             Sun.shadowBias = snap.SunShadowBias;
@@ -168,7 +169,8 @@ namespace KSPShipyard
             SetupCameras();
             ApplyRenderSettings();
             Debug.Log($"[{ShipyardVersion.Name}] design scene shown: frame at {framePos} rot {frameRot.eulerAngles}, sun {(Sun.enabled ? "on" : "off")} "
-                + $"dir {Sun.transform.forward} intensity {Sun.intensity:F2}, sky {(skyCube != null ? "cube" : "none")}, editor camera far {cam.farClipPlane:F0} mask 0x{cam.cullingMask:X}");
+                + $"dir {Sun.transform.forward} intensity {Sun.intensity:F2} colour {Sun.color}, editor camera path {cam.actualRenderingPath} hdr {cam.allowHDR} components "
+                + string.Join(", ", cam.GetComponents<Behaviour>().Where(b => b != null && !(b is Camera)).Select(b => b.GetType().Name + (b.enabled ? "" : " (off)"))) + $", sky {(skyCube != null ? "cube" : "none")}, editor camera far {cam.farClipPlane:F0} mask 0x{cam.cullingMask:X}");
         }
 
         private Light NewLight(string name, LightType type)
@@ -292,6 +294,12 @@ namespace KSPShipyard
         {
             foreach (var kv in Snapshot.Floats) Shader.SetGlobalFloat(kv.Key, kv.Value);
             foreach (var kv in Snapshot.Vectors) Shader.SetGlobalVector(kv.Key, kv.Value);
+            if (Snapshot.HasPlanet && Snapshot.Root != null)
+            {
+                var root = Snapshot.Root.transform;
+                Shader.SetGlobalVector("_PlanetOrigin", root.TransformPoint(Snapshot.PlanetOriginLocal));
+                Shader.SetGlobalVector("_TerrainShaderOffset", Snapshot.TerrainOffsetAtPort - root.position);
+            }
         }
 
         private void LateUpdate()
@@ -337,7 +345,11 @@ namespace KSPShipyard
         }
 
         /// <summary>Any way out of the editor (Exit, Begin, Space Center, main menu) restores before the next scene starts.</summary>
-        private void OnSceneLoadRequested(GameScenes scene) => Restore();
+        private void OnSceneLoadRequested(GameScenes scene)
+        {
+            Restore();
+            ModCompat.DesignViewClosed(scene);
+        }
 
         private void OnDestroy()
         {

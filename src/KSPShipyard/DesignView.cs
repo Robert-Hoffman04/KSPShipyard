@@ -35,6 +35,7 @@ namespace KSPShipyard
                 }
             }
             if (TimeWarp.CurrentRate > 1f) problems.Add("Stop time warp first.");
+            if (Capturing) problems.Add("The surroundings are being captured.");
             return problems;
         }
 
@@ -51,8 +52,53 @@ namespace KSPShipyard
             }
             var facility = port.DesignInSPH ? EditorFacility.SPH : EditorFacility.VAB;
             var ctx = ConstructionContext.Capture(port, report, ShipyardConfig.Settings, facility);
-            try { ctx.Snapshot = SceneSnapshot.Capture(port, ctx, ShipyardConfig.Settings); }
-            catch (System.Exception e) { Debug.LogError($"[{ShipyardVersion.Name}] scene snapshot failed; the design view will have an empty background: {e}"); }
+            var go = new GameObject("KSPShipyard capture");
+            go.AddComponent<CaptureRunner>().StartCoroutine(CaptureThenOpen(go, port, ctx, facility));
+            return true;
+        }
+
+        /// <summary>True while a snapshot is being taken (a few frames); Design craft here is refused meanwhile.</summary>
+        public static bool Capturing { get; private set; }
+
+        private class CaptureRunner : MonoBehaviour { }
+
+        private const string CaptureLock = "KSPShipyard capture";
+
+        private static System.Collections.IEnumerator CaptureThenOpen(GameObject runner, ModuleShipyardPort port, ConstructionContext ctx, EditorFacility facility)
+        {
+            Capturing = true;
+            // The game is paused and input locked while the frames are rendered, so the scene stays as it was captured.
+            InputLockManager.SetControlLock(ControlTypes.ALL_SHIP_CONTROLS | ControlTypes.CAMERACONTROLS | ControlTypes.UI, CaptureLock);
+            bool paused = !FlightDriver.Pause;
+            if (paused) FlightDriver.SetPause(true, false);
+            try
+            {
+                var e = SceneSnapshot.Capture(port, ctx, ShipyardConfig.Settings, snap => ctx.Snapshot = snap);
+                while (true)
+                {
+                    bool more;
+                    try { more = e.MoveNext(); }
+                    catch (System.Exception ex)
+                    {
+                        Debug.LogError($"[{ShipyardVersion.Name}] scene snapshot failed; the design view will have an empty background: {ex}");
+                        break;
+                    }
+                    if (!more) break;
+                    yield return e.Current;
+                }
+            }
+            finally
+            {
+                if (paused) FlightDriver.SetPause(false, false);
+                InputLockManager.RemoveControlLock(CaptureLock);
+                Capturing = false;
+                Object.Destroy(runner);
+            }
+            Open(ctx, facility);
+        }
+
+        private static void Open(ConstructionContext ctx, EditorFacility facility)
+        {
             ConstructionContext.Set(ctx);
 
             // EditorDriver.Start reloads "persistent", so it must hold the current state; the backup is for the player.
@@ -63,7 +109,6 @@ namespace KSPShipyard
             var path = WriteProxyCraft(ctx);
             Debug.Log($"[{ShipyardVersion.Name}] opening the design view ({facility}) with proxy root craft {path}");
             EditorDriver.StartAndLoadVessel(path, facility);
-            return true;
         }
 
         public static string ProxyCraftPath =>
