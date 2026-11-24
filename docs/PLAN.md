@@ -68,9 +68,28 @@ flight. There is no editor scene, no VAB/SPH building, and no captured or copied
   - right-click tweakables, including mod tweakables (TweakScale, B9PartSwitch, texture switchers).
 - **Placeholder parts:** the new parts have no physics and are attached to the build port.
   They become real parts only when construction completes (§10).
-- **Implementation route:** decided by an in-game spike, documented in `docs/live-world-spike.md`.
-  It compares loading KSP's own editor UI into flight against building on the flight-scene EVA
-  construction machinery with the editor part list. This section is updated with the chosen route.
+- **Implementation route (owner's decision): host KSP's own editor, taken from the editor
+  scene, inside the frozen flight scene.** Nothing in the build tool is reimplemented: the part
+  list, search, attaching and snapping, symmetry, gizmos, undo, right-click tweakables (with mod
+  tweakables), and the staging and action-group editors are KSP's own `EditorLogic` and editor UI.
+  - **Loading:** the editor Unity scene is loaded additively into flight. Everything in it that
+    isn't part of the build tool is kept from starting or is removed. That includes:
+    - `EditorDriver`'s startup steps: reloading the save, loading the VAB/SPH scenery, changing
+      time or pause state, and launch-site setup;
+    - duplicate managers, scenarios and cameras;
+    - the building.
+  - **Editing in place:** the editor works on a design `ShipConstruct` rooted on the real build
+    port, in the world at the port's position. Its camera orbits the port.
+  - **Scene checks:** KSP and mod code that branches on `HighLogic.LoadedScene` /
+    `LoadedSceneIsEditor` is handled with targeted patches, so the build tool behaves as in the
+    VAB while the flight scene keeps running underneath. Visual mods keep seeing the flight scene.
+  - **Freeze:** `FlightDriver.SetPause(true, false)` while the design view is open. Time and
+    physics must stay frozen throughout.
+  - **Spike lessons:** a naive additive load (branch `spike/live-world-design-view`,
+    `docs/live-world-spike.md`) let `EditorDriver` reload the save, load the VAB, unpause physics
+    and start duplicate instances. Those are the specific things the host has to block.
+  - **Saving while the design view is open:** a scenario node stores the design and an "open"
+    flag. After loading, the game is re-frozen and the design view reopened.
 
 Not used: the editor scene, the VAB/SPH building, and any captured or copied rendering of the
 surroundings.
@@ -315,7 +334,9 @@ Each milestone ends with an in-game check on a launcher instance:
 | **M1** | Geometry library: quickhull, 2D hull, prism, containment, degeneracy, `JobRules`. | xunit tests pass, including degenerate and near-coplanar sets. |
 | **M2** | Marker parts (ground markers placeable via EVA), `ModuleShipyardPort`, *Show build area* in flight. | Screenshots of a correct orbital hull and a ground prism using both on-craft and terrain markers. |
 | **M3** | *(superseded by M4)* Design view in the editor scene. Its area check, red parts and cost panel carry over to M4. | Done, then replaced. |
-| **M4** | Design view in place in the flight scene (§3, §6): game frozen, editing tools, placeholder parts on the build port, root lock, area check, red parts, cost panel, Begin/Exit in place. The editor-scene and snapshot code are removed. | Screenshots show the live world with all visual mods unchanged around the design. Mod tweakables work on placeholders. 5 of 5 Exit and Begin cycles leave flight exactly as before (camera, physics, time). |
+| **M4a** | Editor hosted in flight: the editor scene loaded additively into the frozen flight scene with only the build tool active (no save reload, no scenery, no unpause, no duplicate managers or cameras). KSP's part list, toolbar and editor camera run over the live world around the build port. | In game: the editor UI appears over the live world with all visual mods unchanged, time and physics stay frozen, the log shows no duplicate-instance or scene errors, and closing it leaves flight exactly as before (5 of 5). Screenshots. |
+| **M4b** | Designing on the real port: a design `ShipConstruct` rooted on the build port (root locked), KSP's own placement, snapping, symmetry, gizmos and undo; the area check with red parts and the cost panel; Begin and Exit in place; saving and loading while open. The old editor-scene round trip and snapshot code are removed. | A multi-part design with symmetry is built on the port in game. Out-of-area parts block Begin. Begin stores the Pending job, and Exit leaves no trace. Save and load while open restores the design. Screenshots. |
+| **M4c** | Tweakables and loading: stock variants, B9PartSwitch and TweakScale (added to `shipyard-dev`) working through the hosted editor; loading saved craft and subassemblies onto the port. | Variants, B9 subtypes (with correct resources) and TweakScale sizes apply in the hosted editor and survive Begin into the saved design. Screenshots. |
 | **M5** | Jobs: Pending → charged → Running, contained-resource cost, Ore material, engineer rate, background progress, job window, Cancel with full refund. | A job completes correctly across time warp, vessel switching and save/load. Cancel refunds exactly the ledger. With storage too full, the dialog lists the right excess, and both choices behave as specified. |
 | **M6** | Spawn test (§10), with a choice between attach and fallback. Can be pulled forward right after M1. | A 200-part craft spawns attached, in orbit and landed, without explosions. Decouple node releases it. |
 | **M7** | Full completion path: Ready-on-load, ground terrain check, ports disabled during the job. | End-to-end career test in with-mod. |
