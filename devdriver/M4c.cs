@@ -117,7 +117,8 @@ public partial class ShipyardDevDriver
             if (dv != null && dv.appLauncherButton != null) dv.appLauncherButton.SetTrue(true);
             yield return Wait(1.5f, "delta-v");
             L(M + " delta-V: app showing " + (dv != null && dv.IsShowing) + " vesselDeltaV ready " + (vdv != null && vdv.IsReady) + " stages " + (vdv?.OperatingStageInfo?.Count ?? -1));
-            Check(dv != null && dv.IsShowing && vdv != null && vdv.IsReady, M + " launcher: Delta-V opens and the design's delta-V is calculated");
+            Check(dv != null && dv.IsShowing && vdv != null && vdv.OperatingStageInfo != null && vdv.OperatingStageInfo.Count > 0,
+                M + " launcher: Delta-V opens and KSP's delta-V calculation has run for the design (" + (vdv?.OperatingStageInfo?.Count ?? -1) + " stage(s))");
             Shot("m4c-1c-delta-v");
             yield return Wait(1.5f, "screenshot");
             if (dv != null && dv.appLauncherButton != null) dv.appLauncherButton.SetFalse(true);

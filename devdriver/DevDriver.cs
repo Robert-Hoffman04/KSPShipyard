@@ -614,7 +614,17 @@ public partial class ShipyardDevDriver : MonoBehaviour
             {
                 // The stock entries' visibility is refreshed by the menu itself; read it once more after it settled.
                 L("  port menu without the stock entries on first read; reading again");
-                yield return Wait(1, "port menu refresh");
+                L("  control state now: controllable " + FlightGlobals.ActiveVessel.IsControllable + " pause " + FlightDriver.Pause + " timeScale " + Time.timeScale
+                    + " locks [" + string.Join(", ", new List<string>(InputLockManager.lockStack.Keys).ToArray()) + "]");
+                // Stock hides a part's flight entries while KSP's window is unfocused (FlightDriver's focus lock locks everything):
+                // that's the desktop, not the mod. The test takes the lock off (KSP removes it itself on refocus).
+                if (InputLockManager.lockStack.ContainsKey("flightDriver_ApplicationFocus"))
+                {
+                    L("  KSP's window is not focused (flightDriver_ApplicationFocus lock): removed for the check");
+                    InputLockManager.RemoveControlLock("flightDriver_ApplicationFocus");
+                }
+                UIPartActionController.Instance.Deselect(true);
+                yield return Wait(3, "port menu refresh");
                 pe.Clear();
                 yield return OpenPaw(port.part, pe);
             }

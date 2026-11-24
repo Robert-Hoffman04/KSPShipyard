@@ -444,6 +444,16 @@ namespace KSPShipyard
                 return v != null && dvVessel.GetValue(v) == null && dvShip.GetValue(v) != null;
             }
 
+            private static readonly MethodInfo dvCheckDirty = AccessTools.Method(typeof(VesselDeltaV), "CheckDirtyAndRun");
+
+            internal static void DeltaVUpdatePostfix(VesselDeltaV __instance)
+            {
+                if (!Hosting || !DesignDeltaV(__instance) || dvCheckDirty == null) return;
+                Enter();
+                try { dvCheckDirty.Invoke(__instance, null); }
+                finally { Exit(); }
+            }
+
             internal static void DeltaVPrefix(object __instance, out bool __state)
             {
                 __state = Hosting && DesignDeltaV(__instance);
@@ -563,6 +573,9 @@ namespace KSPShipyard
                         harmony.Patch(mn, prefix: new HarmonyMethod(typeof(EditorScope), nameof(DeltaVCoroutinePrefix)), finalizer: fin);
                     }
                 }
+                // The editor runs the design's delta-V calculation from FixedUpdate, which never comes while the game is frozen
+                // (timeScale 0); while hosted it runs from Update instead, as flight's own does when paused.
+                harmony.Patch(AccessTools.Method(typeof(VesselDeltaV), "Update"), postfix: new HarmonyMethod(typeof(EditorScope), nameof(DeltaVUpdatePostfix)));
                 Debug.Log($"[{ShipyardVersion.Name}] editor scope patched: {string.Join(", ", names.ToArray())}");
             }
         }
