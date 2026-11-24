@@ -9,7 +9,7 @@ construction craft really is (the VAB/SPH building is never loaded). It costs Or
 (configurable) plus every resource the design contains, and takes engineer time to build.
 Cancelling refunds everything in full (if storage is too full, it warns you what would be lost first).
 
-Status: planning. [docs/PLAN.md](docs/PLAN.md) is the approved specification (read-only).
+Status: in development (M2: marker parts, build ports and *Show build area* in flight). [docs/PLAN.md](docs/PLAN.md) is the approved specification (read-only).
 [docs/investigation.md](docs/investigation.md) covers the KSP internals it relies on.
 
 ## Build and deploy
@@ -18,7 +18,13 @@ Status: planning. [docs/PLAN.md](docs/PLAN.md) is the approved specification (re
 dotnet build KSPShipyard.sln   # also copies the DLLs into GameData/KSPShipyard/Plugins
 dotnet test
 tools/deploy.sh                # Release build, then copies GameData/KSPShipyard to deploy/GameData/KSPShipyard
+                               # and the test-only dev driver to deploy/GameData/KSPShipyardDev
+tools/launch-test.sh --wait '\[KSPShipyardDev\] (done|FAIL)'   # scripted in-game run, screenshots in runs/<time>/shots
 ```
+
+`devdriver/` is a test-only addon (never shipped): it creates a sandbox save, launches generated test
+craft, shows the build area in orbit and on the launch pad (with placed ground markers) and takes
+game-only screenshots.
 
 The `shipyard-dev` launcher instance maps `deploy/GameData/KSPShipyard` into its GameData.
 Override the target with `DEST=/some/path tools/deploy.sh`. The script refuses to run while KSP is running.

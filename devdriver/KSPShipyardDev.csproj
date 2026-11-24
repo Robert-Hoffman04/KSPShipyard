@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Test-only addon for scripted in-game runs on the shipyard-dev instance. Never shipped in GameData/KSPShipyard. -->
+  <PropertyGroup>
+    <AssemblyName>KSPShipyardDev</AssemblyName>
+    <OutputType>Library</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../src/KSPShipyard/KSPShipyard.csproj" Private="false" />
+    <Reference Include="UnityEngine.ScreenCaptureModule"><HintPath>$(KSPManaged)/UnityEngine.ScreenCaptureModule.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

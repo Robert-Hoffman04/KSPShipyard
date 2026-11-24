@@ -13,6 +13,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{E5F8539F
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "KSPShipyard.Geometry.Tests", "tests\KSPShipyard.Geometry.Tests\KSPShipyard.Geometry.Tests.csproj", "{A584D018-2CDE-4141-BD53-8C4CEE0856C8}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "KSPShipyardDev", "devdriver\KSPShipyardDev.csproj", "{6383CCA3-3095-4D8B-A3D7-5F97386AB05A}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -34,6 +36,10 @@ Global
 		{A584D018-2CDE-4141-BD53-8C4CEE0856C8}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{A584D018-2CDE-4141-BD53-8C4CEE0856C8}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{A584D018-2CDE-4141-BD53-8C4CEE0856C8}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6383CCA3-3095-4D8B-A3D7-5F97386AB05A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6383CCA3-3095-4D8B-A3D7-5F97386AB05A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6383CCA3-3095-4D8B-A3D7-5F97386AB05A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6383CCA3-3095-4D8B-A3D7-5F97386AB05A}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{090A3116-59CC-4A5C-9051-D78F60CA000D} = {F59F087B-EA77-4CE8-ADA8-F010EF1B07C6}

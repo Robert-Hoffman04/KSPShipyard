@@ -82,7 +82,8 @@ KSPShipyard/
   tools/deploy.sh                  build, then copy into deploy/GameData/KSPShipyard, which the
                                    `shipyard-dev` launcher instance maps; refuses while KSP runs
   tools/launch-test.sh             launch shipyard-dev under the 7000 MB watchdog, check the log
-  devdriver/                       test-only addon driving scripted in-game runs
+  devdriver/                       test-only addon driving scripted in-game runs; deploy.sh puts it in
+                                   deploy/GameData/KSPShipyardDev (mapped separately, never shipped)
 ```
 
 ## 5. Components

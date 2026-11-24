@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Build Release and copy GameData/KSPShipyard to DEST (default: repo-local deploy/ folder,
 # mapped into GameData by the shipyard-dev launcher instance). Refuses while KSP is running.
+# Also deploys the test-only dev driver to DEVDEST (default deploy/GameData/KSPShipyardDev, mapped
+# separately by shipyard-dev; never part of the shipped GameData/KSPShipyard). NODEV=1 skips it.
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEST="${DEST:-$REPO/deploy/GameData/KSPShipyard}"
+DEVDEST="${DEVDEST:-$REPO/deploy/GameData/KSPShipyardDev}"
 
 # Match KSP_x64 only as the executable (argv[0]), not as text in other command lines.
 KSP_PATTERN='^([^ ]*/)?KSP_x64[^ /]*( |$)'
@@ -26,6 +29,7 @@ if ! command -v dotnet >/dev/null 2>&1 && [ -x "$HOME/.dotnet/dotnet" ]; then
 fi
 
 dotnet build "$REPO/src/KSPShipyard/KSPShipyard.csproj" -c Release
+[ "${NODEV:-0}" = 1 ] || dotnet build "$REPO/devdriver/KSPShipyardDev.csproj" -c Release
 
 # Re-check: KSP might have started during the build.
 if ksp_running; then
@@ -37,3 +41,10 @@ mkdir -p "$DEST"
 rm -rf "${DEST:?}"/*
 cp -r "$REPO/GameData/KSPShipyard/." "$DEST/"
 echo "Deployed to $DEST"
+rm -rf "${DEVDEST:?}"
+mkdir -p "$DEVDEST"   # the instance maps this folder, so keep it even when empty
+if [ "${NODEV:-0}" != 1 ]; then
+  mkdir -p "$DEVDEST/Plugins"
+  cp "$REPO/devdriver/bin/Release/KSPShipyardDev.dll" "$DEVDEST/Plugins/"
+  echo "Deployed dev driver to $DEVDEST"
+fi

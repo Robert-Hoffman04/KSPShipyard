@@ -1,8 +1,8 @@
 <Project>
-  <!-- Shared settings. KSP references and net472 apply only to the plugin project (KSPShipyard);
+  <!-- Shared settings. KSP references and net472 apply only to the KSP projects (KSPShipyard, KSPShipyardDev);
        the Geometry library and its tests set their own target frameworks. -->
   <PropertyGroup>
-    <IsKspPlugin Condition="'$(MSBuildProjectName)' == 'KSPShipyard'">true</IsKspPlugin>
+    <IsKspPlugin Condition="'$(MSBuildProjectName)' == 'KSPShipyard' Or '$(MSBuildProjectName)' == 'KSPShipyardDev'">true</IsKspPlugin>
     <LangVersion>9.0</LangVersion>
     <Nullable>disable</Nullable>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
@@ -22,6 +22,7 @@
     <Reference Include="UnityEngine"><HintPath>$(KSPManaged)/UnityEngine.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(KSPManaged)/UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.ImageConversionModule"><HintPath>$(KSPManaged)/UnityEngine.ImageConversionModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.PhysicsModule"><HintPath>$(KSPManaged)/UnityEngine.PhysicsModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.UI"><HintPath>$(KSPManaged)/UnityEngine.UI.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.UIModule"><HintPath>$(KSPManaged)/UnityEngine.UIModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.IMGUIModule"><HintPath>$(KSPManaged)/UnityEngine.IMGUIModule.dll</HintPath><Private>false</Private></Reference>
