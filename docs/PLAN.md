@@ -128,8 +128,9 @@ All poses are stored in the **build port frame**: origin at the port's attach no
 the node's outward direction.
 
 1. **Environment cubemap** (sky, distant planet, horizon, atmosphere).
-   - Rendered from the build port's position by running the flight camera stack into one
-     cubemap render texture, in order:
+   - Rendered from the build port's position by running the real flight camera stack into six
+     square faces (one render texture per face, drawn by Unity's own frame loop over a few frames
+     while the game is paused; every camera property touched is restored), in order:
      1. galaxy camera;
      2. scaled-space camera;
      3. local camera with vessels hidden.
