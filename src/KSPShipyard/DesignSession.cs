@@ -220,6 +220,7 @@ namespace KSPShipyard
         private void OnDestroy()
         {
             if (Instance == this) Instance = null;
+            ClearRefusal();
             GameEvents.onHideUI.Remove(OnHideUI);
             GameEvents.onShowUI.Remove(OnShowUI);
             InputLockManager.RemoveControlLock(LockId);
@@ -264,7 +265,28 @@ namespace KSPShipyard
 
         // ---------------------------------------------------------------- area check and cost (PLAN §7.2, §8, §9)
 
+        /// <summary>The "Can't begin construction" message shown for a refused Begin, and the reasons it named.</summary>
+        public ScreenMessage RefusalMessage { get; private set; }
+        private string refusalReasons;
+
+        /// <summary>Design parts are editor parts: their modules answer in the editor context (variant mass, TweakScale...).</summary>
         public void Check()
+        {
+            EditorHostPatches.EditorScope.Enter();
+            try { CheckInScope(); }
+            finally { EditorHostPatches.EditorScope.Exit(); }
+            // A refusal message goes as soon as what it said no longer holds.
+            if (RefusalMessage != null && string.Join(" ", BlockReasons.ToArray()) != refusalReasons) ClearRefusal();
+        }
+
+        private void ClearRefusal()
+        {
+            if (RefusalMessage != null) ScreenMessages.RemoveMessage(RefusalMessage);
+            RefusalMessage = null;
+            refusalReasons = null;
+        }
+
+        private void CheckInScope()
         {
             nextCheck = Time.unscaledTime + CheckInterval;
             var el = EditorLogic.fetch;
@@ -461,7 +483,9 @@ namespace KSPShipyard
             Check();
             if (!CanBegin)
             {
-                ScreenMessages.PostScreenMessage("<color=orange>Can't begin construction: " + string.Join(" ", BlockReasons.ToArray()) + "</color>", 6f, ScreenMessageStyle.UPPER_CENTER);
+                ClearRefusal();
+                refusalReasons = string.Join(" ", BlockReasons.ToArray());
+                RefusalMessage = ScreenMessages.PostScreenMessage("<color=orange>Can't begin construction: " + refusalReasons + "</color>", 6f, ScreenMessageStyle.UPPER_CENTER);
                 return;
             }
             var scenario = ShipyardScenario.Instance;

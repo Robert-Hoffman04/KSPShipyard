@@ -9,7 +9,7 @@ build onto the real docking port in the live world (the VAB/SPH building is neve
 (configurable) plus every resource the design contains, and takes engineer time to build.
 Cancelling refunds everything in full (if storage is too full, it warns you what would be lost first).
 
-Status: in development. M4b is done (designing on the real build port in the hosted editor, landed and in orbit: build area check, overlap warning, cost panel, Begin construction, Exit in place, saving/loading while open). Next: M4c (variants, B9PartSwitch, TweakScale, loading craft and subassemblies). [docs/PLAN.md](docs/PLAN.md) is the approved specification (read-only).
+Status: in development. M4b is done. M4c is in progress (variants, TweakScale and subassemblies work in the hosted editor; B9PartSwitch, the editor app launcher and the hosted-view tint are open, see docs/handoff-m4c.md). [docs/PLAN.md](docs/PLAN.md) is the approved specification (read-only).
 [docs/investigation.md](docs/investigation.md) covers the KSP internals it relies on.
 
 ## Build and deploy

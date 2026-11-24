@@ -26,6 +26,7 @@ namespace KSPShipyard
             }
             EditorHostPatches.PatchDeltaTime(harmony);
             EditorHostPatches.EditorScope.Patch(harmony);
+            EditorHostPatches.PatchAsteroidSpawner(harmony);
             UnityEngine.SceneManagement.SceneManager.sceneLoaded += EditorHost.SceneLoaded;
             // Every scene load is logged, so a run's log shows whether the VAB/SPH scenery was ever loaded.
             UnityEngine.SceneManagement.SceneManager.sceneLoaded += (scene, mode) =>

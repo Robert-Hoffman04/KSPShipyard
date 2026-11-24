@@ -25,11 +25,14 @@ namespace KSPShipyard
         public const string LockId = "KSPShipyard_hostedEditor";
         public const string EditorSceneName = "editor";
 
-        /// <summary>Flight controls locked while the editor is open; the editor's own controls (EDITOR_*, camera, UI) stay free.</summary>
-        public const ControlTypes FlightLock = ControlTypes.ALL_SHIP_CONTROLS | ControlTypes.ACTIONS_ALL | ControlTypes.STAGING
+        /// <summary>Flight controls locked while the editor is open; the editor's own controls (EDITOR_*, camera, UI) stay free,
+        /// and so do tweakables (the editor's part menus check TWEAKABLES before a button or slider acts; flight's part menus
+        /// can't open while hosted since the real vessels' colliders are off).</summary>
+        public const ControlTypes FlightLock = (ControlTypes.ALL_SHIP_CONTROLS | ControlTypes.ACTIONS_ALL | ControlTypes.STAGING
             | ControlTypes.TIMEWARP | ControlTypes.QUICKSAVE | ControlTypes.QUICKLOAD | ControlTypes.PAUSE | ControlTypes.VESSEL_SWITCHING
             | ControlTypes.CAMERAMODES | ControlTypes.MAP | ControlTypes.TARGETING | ControlTypes.EVA_INPUT | ControlTypes.FLIGHTUIMODE
-            | ControlTypes.WARPTO_LOCK | ControlTypes.MANNODE_ADDEDIT | ControlTypes.MANNODE_DELETE;
+            | ControlTypes.WARPTO_LOCK | ControlTypes.MANNODE_ADDEDIT | ControlTypes.MANNODE_DELETE)
+            & ~(ControlTypes.TWEAKABLES | ControlTypes.TWEAKABLES_FULLONLY | ControlTypes.TWEAKABLES_ANYCONTROL);
 
         /// <summary>From the moment the editor scene is requested until it is fully unloaded.</summary>
         public static bool Hosting { get; private set; }
@@ -277,6 +280,7 @@ namespace KSPShipyard
             public IEnumerator OpenRoutine()
             {
                 saved = Capture();
+                Log("render state before open: " + RenderDump());
                 Problems.Clear();
                 Suppressed.Clear();
                 Hosting = true;
@@ -329,6 +333,8 @@ namespace KSPShipyard
                 Log($"editor scene loaded in {Time.realtimeSinceStartup - t0:F1} s; scenes now {SceneManager.sceneCount}, active scene '{SceneManager.GetActiveScene().name}'");
                 if (SceneManager.GetActiveScene() != saved.activeScene) SceneManager.SetActiveScene(saved.activeScene);
 
+                StartEditorAddons();
+
                 // Let Start run (EditorLogic.Start, VABCamera.Start) before the camera is taken over.
                 yield return null;
                 yield return null;
@@ -349,6 +355,7 @@ namespace KSPShipyard
                     + $"part list {(KSP.UI.Screens.EditorPartList.Instance != null)}; LoadedScene {HighLogic.LoadedScene} timeScale {Time.timeScale} pause {FlightDriver.Pause}; "
                     + $"suppressed: {string.Join(", ", Suppressed.ToArray())}");
                 LogCameras("open");
+                Log("render state at open: " + RenderDump());
             }
 
             /// <summary>Editor cameras don't render (the flight cameras do); the editor camera script only steers.</summary>
@@ -602,6 +609,61 @@ namespace KSPShipyard
                 foreach (var l in FindObjectsOfType<AudioListener>()) if (l.enabled) listeners++;
                 Log($"{tag}: rendering cameras [{sb}] enabled audio listeners {listeners}");
             }
+        }
+
+        /// <summary>
+        /// Editor-scene addons the build tool needs for mod tweakables (PLAN §3: mod tweakables in the hosted editor). KSP's
+        /// AddonLoader is muted for the additive editor scene (it would start a second Scatterer, Kopernicus, EVE, Parallax...),
+        /// so only these are started, as KSP would start them, for the time the editor is hosted: B9PartSwitch's subtype selector
+        /// prefab, TweakScale's editor features (auto-scale, scale chaining) and its editor-load listener. Others are logged.
+        /// </summary>
+        public static readonly string[] EditorAddons =
+        {
+            "B9PartSwitch.UI.PrefabManagerEditor",
+            "TweakScale.TweakScaleHotKeys",
+            "TweakScale.GameEventEditorListener",
+        };
+
+        public static readonly List<string> StartedAddons = new List<string>();
+
+        private static void StartEditorAddons()
+        {
+            StartedAddons.Clear();
+            var missing = new List<string>();
+            foreach (var name in EditorAddons)
+            {
+                var t = AccessTools.TypeByName(name);
+                var a = t != null ? (KSPAddon)Attribute.GetCustomAttribute(t, typeof(KSPAddon), false) : null;
+                if (t == null || a == null || !typeof(MonoBehaviour).IsAssignableFrom(t)) { missing.Add(name); continue; }   // that mod isn't installed
+                try
+                {
+                    new GameObject(t.Name).AddComponent(t);
+                    StartedAddons.Add(name);
+                }
+                catch (Exception e) { Debug.LogError($"[{ShipyardVersion.Name}] hosted editor: starting editor addon {name} failed: {e}"); }
+            }
+            Log($"editor addons started for the build tool: [{string.Join(", ", StartedAddons.ToArray())}]; not installed: [{string.Join(", ", missing.ToArray())}]");
+        }
+
+        /// <summary>Everything that decides how the world looks (for the tint investigation and check).</summary>
+        public static string RenderDump()
+        {
+            var sb = new StringBuilder();
+            sb.Append("ambient ").Append(RenderSettings.ambientMode).Append(' ').Append(RenderSettings.ambientLight).Append(" sky ").Append(RenderSettings.ambientSkyColor)
+              .Append(" eq ").Append(RenderSettings.ambientEquatorColor).Append(" gnd ").Append(RenderSettings.ambientGroundColor).Append(" int ").Append(RenderSettings.ambientIntensity)
+              .Append(" fog ").Append(RenderSettings.fog).Append(' ').Append(RenderSettings.fogColor).Append(" sun ").Append(RenderSettings.sun != null ? RenderSettings.sun.name : "none")
+              .Append(" boost ").Append(Shader.GetGlobalFloat("_SpecularAmbientBoostDiffuse")).Append('/').Append(Shader.GetGlobalFloat("_SpecularAmbientBoostEmissive")).Append("; lights: ");
+            foreach (var l in UnityEngine.Object.FindObjectsOfType<Light>())
+                if (l.enabled && l.gameObject.activeInHierarchy)
+                    sb.Append(l.name).Append('[').Append(l.gameObject.scene.name).Append(' ').Append(l.type).Append(' ').Append(l.color).Append(" x").Append(l.intensity).Append(" mask 0x").Append(l.cullingMask.ToString("X")).Append("] ");
+            sb.Append("; cameras: ");
+            foreach (var c in Camera.allCameras)
+            {
+                sb.Append(c.name).Append('{');
+                foreach (var b in c.GetComponents<Behaviour>()) if (b.enabled && !(b is Camera)) sb.Append(b.GetType().Name).Append(' ');
+                sb.Append("} ");
+            }
+            return sb.ToString();
         }
 
         private static readonly string[] problemMarks = { "Only one instance", "already exist", "Instance exists", "duplicate", "usurper", "Can only have one" };

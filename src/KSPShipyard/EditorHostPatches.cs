@@ -122,7 +122,20 @@ namespace KSPShipyard
             // The editor's panel slides (parts list, cargo panel, ...) run as coroutines in UIPanelTransition(RTScaler); with
             // deltaTime 0 they never finish, which left the cargo panel half-open beside the parts list.
             var types = new List<Type> { typeof(EditorLogic), typeof(VABCamera), typeof(SPHCamera) };
-            foreach (var t in new[] { typeof(KSP.UI.UIPanelTransition), typeof(KSP.UI.UIPanelTransitionRTScaler) })
+            // Audit (M4c) of the other KSP UI/animation code the hosted editor shows that runs on Time.deltaTime: panel tweens
+            // and hover slides, part icon spin on hover, part list tooltips' rotating preview, the staging list's stage and icon
+            // animations (iTween), tree views, transitions, part highlight fades and the fuel flow overlay.
+            var ui = new List<Type> { typeof(KSP.UI.UIPanelTransition), typeof(KSP.UI.UIPanelTransitionRTScaler) };
+            foreach (var n in new[] { "KSP.UI.UIPanelTweener", "KSP.UI.UIHoverSlidePanel", "KSP.UI.Screens.EditorPartIcon", "KSP.UI.UITreeView",
+                "KSP.UI.Screens.StageManager", "KSP.UI.Screens.StageGroup", "KSP.UI.Screens.StageIcon", "KSP.UI.Screens.Editor.PartListTooltip",
+                "KSP.UI.Screens.Editor.InventoryPartListTooltipController", "KSP.UI.UITransitionBase", "Highlighting.Highlighter", "FuelFlowOverlay",
+                "iTween", "TMPro.TweenRunner`1" })
+            {
+                var t = AccessTools.TypeByName(n);
+                if (t != null && !t.ContainsGenericParameters) ui.Add(t);
+                else if (t == null) Debug.LogWarning($"[{ShipyardVersion.Name}] unscaled time: type {n} not found");
+            }
+            foreach (var t in ui)
             {
                 types.Add(t);
                 types.AddRange(t.GetNestedTypes(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public));
@@ -414,6 +427,14 @@ namespace KSPShipyard
 
             private static FieldInfo partStartThis;
 
+            /// <summary>New design parts' modules wake in the editor context (TweakScale sets itself up in OnAwake only in the editor).</summary>
+            internal static void ModuleAwakePrefix(PartModule __instance, out bool __state)
+            {
+                var p = Hosting && __instance != null ? __instance.GetComponent<Part>() : null;
+                __state = p != null && p.vessel == null;
+                if (__state) Enter();
+            }
+
             internal static void Patch(Harmony harmony)
             {
                 var fin = new HarmonyMethod(typeof(EditorScope), nameof(Finalizer));
@@ -431,7 +452,7 @@ namespace KSPShipyard
                     names.Add(t.Name + " (" + n + ")");
                 }
                 // Part: its lifecycle (module start state, per-frame module updates) for design parts.
-                var partNames = new HashSet<string> { "ModulesOnStart", "ModulesOnStartFinished", "Update", "FixedUpdate", "LateUpdate" };
+                var partNames = new HashSet<string> { "Awake", "ModulesOnStart", "ModulesOnStartFinished", "Update", "FixedUpdate", "LateUpdate" };
                 PatchAll(typeof(Part), nameof(PartPrefix), m => partNames.Contains(m.Name));
                 var start = AccessTools.Method(typeof(Part), "Start");
                 var moveNext = start != null ? AccessTools.EnumeratorMoveNext(start) : null;
@@ -441,13 +462,50 @@ namespace KSPShipyard
                     harmony.Patch(moveNext, prefix: new HarmonyMethod(typeof(EditorScope), nameof(PartStartMoveNextPrefix)), finalizer: fin);
                     names.Add("Part.Start");
                 }
-                // Part action windows: everything they do while hosted is for design parts (flight is locked).
+                PatchAll(typeof(PartModule), nameof(ModuleAwakePrefix), m => m.Name == "Awake");
+                // Part action windows: everything they do while hosted is for design parts (flight is locked). That includes every
+                // menu item type (stock and mods: variant selector, B9 subtype selector, TweakScale's scale edit, buttons...), so
+                // field and event callbacks run with the editor context the modules expect.
                 PatchAll(typeof(UIPartActionController), nameof(AlwaysPrefix), m => true);
                 PatchAll(typeof(UIPartActionWindow), nameof(AlwaysPrefix), m => true);
+                foreach (var la in AssemblyLoader.loadedAssemblies)
+                {
+                    System.Type[] ts;
+                    try { ts = la.assembly.GetTypes(); } catch (ReflectionTypeLoadException e) { ts = e.Types.Where(x => x != null).ToArray(); } catch { continue; }
+                    foreach (var t in ts)
+                        if (t != null && typeof(UIPartActionItem).IsAssignableFrom(t) && !t.ContainsGenericParameters)
+                        {
+                            PatchAll(t, nameof(AlwaysPrefix), m => !m.IsStatic);
+                        }
+                }
+                // The editor's own logic: everything EditorLogic does (spawning parts, attaching, loading and merging craft,
+                // subassemblies) is the build tool and in stock only ever runs in the editor scene.
+                PatchAll(typeof(EditorLogic), nameof(AlwaysPrefix), m => !m.IsStatic);
                 // The editor's StageManager (instance methods on it; flight's stays in flight context).
                 PatchAll(typeof(KSP.UI.Screens.StageManager), nameof(StagePrefix), m => !m.IsStatic);
                 Debug.Log($"[{ShipyardVersion.Name}] editor scope patched: {string.Join(", ", names.ToArray())}");
             }
+        }
+
+        /// <summary>
+        /// Kopernicus's asteroid spawner runs on real time (WaitForSecondsRealtime), so it would keep spawning and removing
+        /// asteroids while the game is frozen, and a vessel created while hosted would lose its persistent id when the host
+        /// restores flight's id table on close. It waits while the editor is hosted (its next round runs as usual).
+        /// </summary>
+        internal static void PatchAsteroidSpawner(Harmony harmony)
+        {
+            var t = AccessTools.TypeByName("Kopernicus.RuntimeUtility.DiscoverableObjects");
+            var m = t != null ? AccessTools.Method(t, "UpdateAsteroid") : null;
+            if (m == null) { Debug.Log($"[{ShipyardVersion.Name}] Kopernicus asteroid spawner not present"); return; }
+            harmony.Patch(m, prefix: new HarmonyMethod(typeof(EditorHostPatches), nameof(NoAsteroidsWhileHosted)));
+            Debug.Log($"[{ShipyardVersion.Name}] Kopernicus asteroid spawner held while the editor is hosted");
+        }
+
+        private static bool NoAsteroidsWhileHosted()
+        {
+            if (!Hosting) return true;
+            Log("Kopernicus asteroid spawner round skipped (game frozen)");
+            return false;
         }
 
         /// <summary>Nothing but closing may unpause while hosted (the pause menu, a mod, ...).</summary>

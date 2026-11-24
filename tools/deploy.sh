@@ -46,5 +46,6 @@ mkdir -p "$DEVDEST"   # the instance maps this folder, so keep it even when empt
 if [ "${NODEV:-0}" != 1 ]; then
   mkdir -p "$DEVDEST/Plugins"
   cp "$REPO/devdriver/bin/Release/KSPShipyardDev.dll" "$DEVDEST/Plugins/"
+  cp "$REPO/devdriver/GameData/"*.cfg "$DEVDEST/"   # test-only part configs (M4c B9 test tank)
   echo "Deployed dev driver to $DEVDEST"
 fi
