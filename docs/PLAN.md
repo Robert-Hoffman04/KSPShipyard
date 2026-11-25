@@ -34,7 +34,7 @@ Player flow:
    job needs are taken from the construction craft, and the job starts.
 5. Game time passes, including while the player is elsewhere. When the work is done and the
    construction craft is loaded, the assembled craft appears attached to the build port.
-6. Right-click the build port → **Decouple node** to release the assembled craft. Before that,
+6. Right-click the build port → **Undock** (the stock entry a PreAttached port shows; it runs the node decouple) to release the assembled craft. Before that,
    crew and resources can be transferred, because it is part of the same vessel.
 7. At any point before completion, **Cancel construction** refunds everything that was taken.
    If the construction craft can't hold it all, the player is warned first and can keep building
@@ -281,7 +281,7 @@ A job costs the sum of:
 ## 10. Spawning: attached to the build port
 
 The assembled craft becomes part of the construction vessel, attached to the build port, with
-the port in the stock `PreAttached` state. Release is the stock **Decouple node** event.
+the port in the stock `PreAttached` state. Release is the stock **Undock** entry, which on a PreAttached port runs the stock node decouple.
 
 1. The construction vessel goes on rails.
 2. The proxy root is removed from the design node. The parts attached to it are reattached to
@@ -342,6 +342,6 @@ Each milestone ends with an in-game check on a launcher instance:
 | **M4b** | Designing on the real port: a design `ShipConstruct` rooted on the build port (root locked), KSP's own placement, snapping, symmetry, gizmos and undo; the area check with red parts and the cost panel; Begin and Exit in place; saving and loading while open. The old editor-scene round trip and snapshot code are removed. | A multi-part design with symmetry is built on the port in game. Out-of-area parts block Begin. Begin stores the Pending job, and Exit leaves no trace. Save and load while open restores the design. Screenshots. |
 | **M4c** | Tweakables and loading: stock variants, B9PartSwitch and TweakScale (added to `shipyard-dev`) working through the hosted editor; loading saved craft and subassemblies onto the port. | Variants, B9 subtypes (with correct resources) and TweakScale sizes apply in the hosted editor and survive Begin into the saved design. Screenshots. |
 | **M5** | Jobs: Pending → charged → Running, contained-resource cost, Ore material, engineer rate, background progress, job window, Cancel with full refund. | A job completes correctly across time warp, vessel switching and save/load. Cancel refunds exactly the ledger. With storage too full, the dialog lists the right excess, and both choices behave as specified. |
-| **M6** | Spawn test (§10), with a choice between attach and fallback. Can be pulled forward right after M1. | A 200-part craft spawns attached, in orbit and landed, without explosions. Decouple node releases it. |
+| **M6** | Spawn test (§10), with a choice between attach and fallback. Can be pulled forward right after M1. | A 200-part craft spawns attached, in orbit and landed, without explosions. The stock Undock entry releases it. |
 | **M7** | Full completion path: Ready-on-load, ground terrain check, ports disabled during the job. | End-to-end career test in with-mod. |
 | **M8** | Polish: real marker models, localisation, MM examples for other materials, CKAN metadata. | Playtest feedback addressed. |

@@ -70,6 +70,10 @@ public partial class ShipyardDevDriver
             string Id(string part) => part + "_" + (id++);
             string proxy = port.part.partInfo.name + "_99999";
             var tankIds = Enumerable.Range(0, tanks).Select(_ => Id("fuelTankSmallFlat")).ToList();
+            // A probe core on top (in place of one strut cube), so the released craft is a vessel, not debris
+            // (stock removes landed debris at KSC on load).
+            var probeP = PartLoader.getPartInfoByName("probeCoreOcto").partPrefab;
+            string probeId = Id(probeP.partInfo.name);
             var sb = new StringBuilder();
             sb.Append("ship = ").Append(name).Append("\nversion = 1.12.5\ndescription = KSPShipyard M6 tower\ntype = VAB\nsize = 3,5,3\n")
               .Append("steamPublishedFileId = 0\npersistentId = 0\nrot = 0,0,0,1\nmissionFlag = Squad/Flags/default\nvesselType = Ship\n");
@@ -77,13 +81,20 @@ public partial class ShipyardDevDriver
             for (int i = 0; i < tanks; i++)
             {
                 var pos = portTop - tBot + Vector3.up * (h * i);
-                var cubeIds = Enumerable.Range(0, cubes).Select(_ => Id("strutCube")).ToList();
+                bool last = i + 1 == tanks;
+                int n = last ? cubes - 1 : cubes;
+                var cubeIds = Enumerable.Range(0, n).Select(_ => Id("strutCube")).ToList();
                 var links = new List<string>(cubeIds);
-                if (i + 1 < tanks) links.Add(tankIds[i + 1]);
+                links.Add(last ? probeId : tankIds[i + 1]);
                 var attN = new List<string> { "bottom, " + (i == 0 ? proxy : tankIds[i - 1]) };
-                if (i + 1 < tanks) attN.Add("top, " + tankIds[i + 1]);
+                attN.Add("top, " + (last ? probeId : tankIds[i + 1]));
                 Part(sb, tankIds[i], pos, Quaternion.identity, pos, 0, links, attN.ToArray(), null);
-                for (int c = 0; c < cubes; c++)
+                if (last)
+                {
+                    var ppos = pos + tTop - probeP.FindAttachNode("bottom").position;
+                    Part(sb, probeId, ppos, Quaternion.identity, ppos, 0, new List<string>(), new[] { "bottom, " + tankIds[i] }, null);
+                }
+                for (int c = 0; c < n; c++)
                 {
                     float a = (c % 8) * 45f * Mathf.Deg2Rad + (c / 8) * 0.2f;
                     var radial = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
@@ -105,18 +116,23 @@ public partial class ShipyardDevDriver
             for (int i = 0; i < 10; i++) yield return null;
             var w = ctl.windows.Find(x => x != null && x.part == p);
             if (w == null) { L("  PAW of " + p.partInfo.name + ": no window"); yield break; }
-            UnityEngine.UI.Button hit = null;
-            foreach (var b in w.GetComponentsInChildren<UnityEngine.UI.Button>(false))
+            for (int i = 0; i < 30 && w.ListItems.Count == 0; i++) yield return null;
+            UIPartActionButton hit = null;
+            foreach (var it in w.ListItems)
             {
-                var t = b.GetComponentInChildren<TextMeshProUGUI>()?.text ?? "";
+                if (it == null || !it.gameObject.activeInHierarchy) continue;
+                var t = Texts(it);
                 if (t.Length > 0) seen.Add(t);
-                if (hit == null && t == label) hit = b;
+                if (hit == null && it is UIPartActionButton b && t.Trim() == label) hit = b;
             }
             L("  PAW of " + p.partInfo.name + " buttons: " + string.Join(" || ", seen.ToArray()) + "; clicking '" + label + "': " + (hit != null));
-            if (hit != null) hit.onClick.Invoke();
+            if (hit != null) hit.button.onClick.Invoke();
             yield return null;
             ctl.Deselect(true);
         }
+
+        /// <summary>The probe core on the tower draws ElectricCharge while it runs; everything else must match exactly.</summary>
+        static double ResTolerance(string res) => res == "ElectricCharge" ? 0.5 : 1e-3;
 
         static Dictionary<string, double> PartResources(IEnumerable<Part> parts) =>
             parts.SelectMany(p => p.Resources.Cast<PartResource>()).GroupBy(r => r.resourceName).ToDictionary(g => g.Key, g => g.Sum(r => r.amount));
@@ -185,12 +201,12 @@ public partial class ShipyardDevDriver
                 foreach (var k in dRes.Keys.Union(sRes.Keys))
                 {
                     dRes.TryGetValue(k, out double a); sRes.TryGetValue(k, out double b);
-                    if (Math.Abs(a - b) > 1e-3) { resOk = false; resLog.Add(g.Key + " " + k + " design " + a + " spawned " + b); }
+                    if (Math.Abs(a - b) > ResTolerance(k)) { resOk = false; resLog.Add(g.Key + " " + k + " design " + a + " spawned " + b); }
                 }
             }
             var tot = PartResources(res.Parts);
             Check(resOk, M + " match: every part's resources are as designed (" + (resLog.Count > 0 ? string.Join("; ", resLog.ToArray()) : string.Join(", ", tot.Select(k => k.Key + " " + k.Value.ToString("F1")).ToArray())) + ")");
-            bool fullOk = res.Parts.All(p => p.Resources.Cast<PartResource>().All(r => designParts.Any(n => n.GetNodes("RESOURCE").Length > 0) || Math.Abs(r.amount - r.maxAmount) < 1e-6));
+            bool fullOk = res.Parts.All(p => p.Resources.Cast<PartResource>().All(r => designParts.Any(n => n.GetNodes("RESOURCE").Length > 0) || Math.Abs(r.amount - r.maxAmount) < Math.Max(1e-6, ResTolerance(r.resourceName))));
             Check(fullOk, M + " match: tanks are full as designed");
             var ids = FlightGlobals.VesselsLoaded.SelectMany(x => x.parts).Select(p => p.persistentId).ToList();
             var fids = FlightGlobals.VesselsLoaded.SelectMany(x => x.parts).Select(p => p.flightID).ToList();
@@ -225,11 +241,18 @@ public partial class ShipyardDevDriver
         {
             GamePersistence.SaveGame("persistent", HighLogic.SaveFolder, SaveMode.OVERWRITE);
             var gp = GamePersistence.LoadGame("persistent", HighLogic.SaveFolder, true, false);
+            L("save holds " + string.Join("; ", gp.flightState.protoVessels.Select(pv => pv.vesselName + " " + pv.persistentId + " " + pv.situation + " " + pv.protoPartSnapshots.Count + "p")));
+            var dpv = gp.flightState.protoVessels.FirstOrDefault(pv => pv.persistentId == vesselId);
+            if (dpv != null) foreach (var ps in dpv.protoPartSnapshots.Where(ps => ps.modules.Any(m => m.moduleName == "ModuleShipyardPort" || m.moduleName == "ModuleDockingNode")).Take(4))
+                L("saved part " + ps.partName + " idx " + dpv.protoPartSnapshots.IndexOf(ps) + " parent " + ps.parentIdx + " attN [" + string.Join("; ", ps.attachNodes.Select(a => a.id + "," + a.partIdx)) + "] dn.state " + ps.modules.Where(m => m.moduleName == "ModuleDockingNode").Select(m => m.moduleValues.GetValue("state")).FirstOrDefault());
             FlightDriver.StartAndFocusVessel(gp, gp.flightState.protoVessels.FindIndex(pv => pv.persistentId == vesselId));
             yield return WaitScene(GameScenes.FLIGHT);
             yield return WaitVessel();
             yield return Wait(6, "back in flight");
+            L("after load: vessels " + string.Join("; ", FlightGlobals.Vessels.Where(x => x != null).Select(x => x.vesselName + " " + x.persistentId + " " + x.situation + " " + (x.loaded ? x.parts.Count + "p" : "unloaded"))));
         }
+
+        static string PortFreeText() { var p = Port(); if (p == null) return "no port"; string why; return p.IsPortFree(out why) ? "yes" : "no: " + why; }
 
         static Vessel VesselById(uint id) => FlightGlobals.Vessels.FirstOrDefault(x => x != null && x.persistentId == id);
 
@@ -244,10 +267,11 @@ public partial class ShipyardDevDriver
             yield return SaveLoad(vid);
             port = Port(); v = port.vessel;
             var dn = port.DockingNode;
+            L("after load: refNode " + (dn.referenceNode != null ? dn.referenceNode.id : "null") + " attached " + (dn.referenceNode?.attachedPart != null ? dn.referenceNode.attachedPart.partInfo.name : "null") + " state " + dn.state + " fsm " + dn.fsm.currentStateName + " port nodes [" + string.Join("; ", port.part.attachNodes.Select(a => a.id + "=" + (a.attachedPart != null ? a.attachedPart.partInfo.name : "-"))) + "]");
             Check(v.persistentId == vid && v.parts.Count == total && dn.referenceNode.attachedPart != null && dn.fsm.currentStateName == "PreAttached",
                 M + " save/load: attached, the vessel reloads whole with the port PreAttached (" + v.parts.Count + " parts, " + dn.fsm.currentStateName + ")");
             var resAfter = PartResources(v.parts);
-            Check(resBefore.All(kv => resAfter.TryGetValue(kv.Key, out double a) && Math.Abs(a - kv.Value) < 1e-2),
+            Check(resBefore.All(kv => resAfter.TryGetValue(kv.Key, out double a) && Math.Abs(a - kv.Value) < Math.Max(1e-2, ResTolerance(kv.Key))),
                 M + " save/load: resources unchanged");
             string label = ReleaseLabel(port);
             Check(label != null, M + " release: the port offers the stock release entry (" + label + ")");
@@ -275,7 +299,7 @@ public partial class ShipyardDevDriver
             yield return SaveLoad(vid);
             v = VesselById(vid); craft = VesselById(cid);
             Check(v != null && craft != null && craft.parts.Count == designParts && v.parts.Count == total - designParts && Port() != null && Port().IsPortFree(out _),
-                M + " save/load after release: both vessels are back whole and the port is free");
+                M + " save/load after release: both vessels are back whole and the port is free (craft " + (craft != null ? craft.parts.Count + (craft.loaded ? " loaded" : " unloaded") : "missing") + ", construction vessel " + (v != null ? v.parts.Count.ToString() : "missing") + ", port free " + PortFreeText() + ")");
         }
 
         IEnumerator M6(string yardCraft, string orbitalYardCraft)

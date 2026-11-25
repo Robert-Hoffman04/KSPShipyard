@@ -30,15 +30,13 @@ namespace KSPShipyard
             public float MaxSpeedChange;
             /// <summary>Largest movement (m) of a new part relative to the build port over the watch.</summary>
             public float MaxPartDrift;
-            /// <summary>Largest attach-joint force seen (kN) over the watch.</summary>
-            public float MaxJointForce;
             public int PartsLost;
             public float WatchSeconds;
         }
 
         public static bool Busy { get; private set; }
         public static Result Last { get; private set; }
-        /// <summary>Seconds the joint stress and drift are watched after unpacking (PLAN §10 step 9).</summary>
+        /// <summary>Seconds the speed and part drift are watched after unpacking (PLAN §10 step 9).</summary>
         public const float WatchSeconds = 6f;
 
         private static readonly MethodInfo assemble = AccessTools.GetDeclaredMethods(typeof(ShipConstruction))
@@ -192,6 +190,11 @@ namespace KSPShipyard
                 root.attachMode = AttachModes.STACK;
                 var childNode = root.FindAttachNode(rootNodeId);
                 if (childNode != null) childNode.attachedPart = portPart;
+                // The module's referenceNode can be a different AttachNode object from the part's own node of that id
+                // (the part's node list gets rebuilt after the module cached it); the save writes the part's list, so
+                // link the part's node and point the module back at it, as stock's OnLoad does on the next load.
+                var partNode = portPart.FindAttachNode(refNode.id);
+                if (partNode != null && partNode != refNode) { Log("port's referenceNode was a stale copy of '" + refNode.id + "'; relinking"); dn.referenceNode = partNode; refNode = partNode; }
                 refNode.attachedPart = root;
                 foreach (var p in ship.parts) if (!p.packed) p.Pack();
                 root.Couple(portPart);
@@ -232,16 +235,14 @@ namespace KSPShipyard
                 {
                     if (kv.Key == null) continue;
                     res.MaxPartDrift = Mathf.Max(res.MaxPartDrift, (portPart.transform.InverseTransformPoint(kv.Key.transform.position) - kv.Value).magnitude);
-                    var j = kv.Key.attachJoint?.Joint;
-                    if (j != null) res.MaxJointForce = Mathf.Max(res.MaxJointForce, j.currentForce.magnitude);
                 }
             }
             res.WatchSeconds = Time.realtimeSinceStartup - t1;
             res.PartsLost = res.Parts.Count(p => p == null || p.vessel != vessel);
             res.Ok = res.PartsLost == 0;
-            res.Message = string.Format(CultureInfo.InvariantCulture, "{0} part(s) on '{1}' ({2}); over {3:F1} s: speed change {4:F4} m/s, part drift {5:F4} m, max joint force {6:F1}, parts lost {7}",
-                res.Parts.Count, vessel.vesselName, vessel.situation, res.WatchSeconds, res.MaxSpeedChange, res.MaxPartDrift, res.MaxJointForce, res.PartsLost);
-            ShipyardScenario.Notify("'" + job.ShipName + "' is ready on the build port. Use the port's decouple to release it.");
+            res.Message = string.Format(CultureInfo.InvariantCulture, "{0} part(s) on '{1}' ({2}); over {3:F1} s: speed change {4:F4} m/s, part drift {5:F4} m, parts lost {6}",
+                res.Parts.Count, vessel.vesselName, vessel.situation, res.WatchSeconds, res.MaxSpeedChange, res.MaxPartDrift, res.PartsLost);
+            ShipyardScenario.Notify("'" + job.ShipName + "' is ready on the build port. Use the port's Undock to release it.");
         }
 
         private static int Depth(Part p) { int d = 0; while (p.parent != null) { p = p.parent; d++; } return d; }
