@@ -44,6 +44,30 @@ public partial class ShipyardDevDriver
                 + (bad.Count + events.Count > 0 ? ": " + string.Join(" | ", bad.Concat(events).Take(5).ToArray()) : "") + ")");
         }
 
+        /// <summary>
+        /// A close-up of one part: a temporary copy of the scene's main camera placed near the part, drawn over it for one
+        /// screenshot (the game window only), then removed. The game's own cameras are not touched.
+        /// </summary>
+        IEnumerator CloseShot(string name, Part target, Camera baseCam, Vector3 up, float dist)
+        {
+            if (target == null || baseCam == null) { L("close shot " + name + ": no target or camera"); yield break; }
+            var go = new GameObject("KSPShipyardDev close-up");
+            var cam = go.AddComponent<Camera>();
+            cam.CopyFrom(baseCam);
+            cam.depth = baseCam.depth + 50;
+            cam.nearClipPlane = 0.05f;
+            cam.fieldOfView = 40;
+            var t = target.transform;
+            var centre = t.position + t.forward * 0.25f;
+            var dir = (t.forward * 0.7f + up.normalized * 0.45f + Vector3.Cross(up, t.forward).normalized * 0.55f).normalized;
+            go.transform.position = centre + dir * dist;
+            go.transform.LookAt(centre, up);
+            for (int i = 0; i < 30; i++) yield return null;
+            Shot(name);
+            yield return Wait(1, "shot");
+            Destroy(go);
+        }
+
         IEnumerator M8(string yardCraft, string orbitalYardCraft)
         {
             const string M = "M8";
@@ -101,27 +125,7 @@ public partial class ShipyardDevDriver
                     M + " VAB: " + markers.Count + " " + kind + " markers load with the composite model (" + renderers + " meshes, " + colliders + " colliders, light "
                     + (light != null ? light.color.ToString() : "none") + ", size " + b.size.ToString("F2") + " m)");
                 Shot("m8-1-vab-" + kind + "-markers");
-                // Close-up: the camera at its closest, turned until a marker is nearest to it and on screen.
-                var vab = EditorCamera.Instance.GetComponent<VABCamera>();
-                var ecam = EditorLogic.fetch.editorCamera;
-                if (vab != null && m0 != null && ecam != null)
-                {
-                    AccessTools.Field(typeof(VABCamera), "distance")?.SetValue(vab, vab.minDistance);
-                    vab.scrollHeight = Mathf.Clamp(m0.transform.position.y + 0.3f, vab.minHeight, vab.maxHeight);
-                    vab.camPitch = 0.15f;
-                    float bestH = 0, bestD = float.MaxValue;
-                    for (int k = 0; k < 24; k++)
-                    {
-                        vab.camHdg = k * Mathf.PI * 2 / 24;
-                        for (int f2 = 0; f2 < 20; f2++) yield return null;
-                        var sp = ecam.WorldToViewportPoint(m0.transform.position);
-                        if (sp.z > 0.5f && sp.x > 0.2f && sp.x < 0.8f && sp.y > 0.15f && sp.y < 0.85f && sp.z < bestD) { bestD = sp.z; bestH = vab.camHdg; }
-                    }
-                    vab.camHdg = bestH;
-                    L(M + " VAB close-up: heading " + bestH.ToString("F2") + ", marker " + bestD.ToString("F2") + " m from the camera");
-                }
-                yield return Wait(3, "camera");
-                Shot("m8-1b-vab-" + kind + "-markers-close");
+                yield return CloseShot("m8-1b-vab-" + kind + "-marker-close", m0, EditorLogic.fetch.editorCamera, Vector3.up, orbital ? 0.9f : 1.3f);
             }
             // The marker's part menu in the stock editor (resolved field names).
             var anyMarker = EditorLogic.fetch.ship.parts.FirstOrDefault(p => p.FindModuleImplementing<ModuleBuildMarker>() != null);
@@ -150,21 +154,19 @@ public partial class ShipyardDevDriver
             Check(placed != null && placed.parts.Count == 1, M + ": a placed ground marker loads as its own landed vessel (" + (placed != null ? placed.vesselName + " " + placed.situation : "none") + ")");
             FlightCamera.SetModeImmediate(FlightCamera.Modes.LOCKED);
             var gm = v.parts.First(p => p.FindModuleImplementing<ModuleBuildMarker>() != null);
-            FlightCamera.fetch.SetTargetPart(gm);
-            Cam(1.6f, 0.2f, 0.4f);
+            Cam(9f, 0.2f, 0.4f);
             yield return Wait(3, "camera");
             Shot("m8-3-flight-ground-markers-on-craft");
+            var upv = (gm.transform.position - v.mainBody.position).normalized;
+            yield return CloseShot("m8-3b-flight-ground-marker-close", gm, FlightCamera.fetch.mainCamera, (Vector3)upv, 1.3f);
             if (placed != null)
             {
-                FlightCamera.fetch.SetTargetPart(placed.rootPart);
-                Cam(1.8f, 0.25f, 1.2f);
-                yield return Wait(3, "camera");
-                Shot("m8-4-flight-placed-ground-marker");
+                var pup = (placed.transform.position - placed.mainBody.position).normalized;
+                yield return CloseShot("m8-4-flight-placed-ground-marker", placed.rootPart, FlightCamera.fetch.mainCamera, (Vector3)pup, 1.6f);
                 // Stands upright: the pole (+Z of the part) points away from the ground.
                 var up = (placed.transform.position - placed.mainBody.position).normalized;
                 float dot = Vector3.Dot(placed.rootPart.transform.forward, up);
                 Check(dot > 0.9f, M + ": the placed stake stands upright (pole along up: " + dot.ToString("F3") + ")");
-                FlightCamera.fetch.SetTargetPart(v.rootPart);
             }
             // Terrain-only: on the launch pad the downward ray hits the pad (a building) before the terrain; only the terrain counts.
             {
@@ -230,11 +232,10 @@ public partial class ShipyardDevDriver
             yield return Wait(12, "orbit");
             FlightCamera.SetModeImmediate(FlightCamera.Modes.LOCKED);
             var om = FlightGlobals.ActiveVessel.parts.First(p => p.FindModuleImplementing<ModuleBuildMarker>() != null);
-            FlightCamera.fetch.SetTargetPart(om);
-            Cam(1.4f, 0.3f, 0.7f);
+            Cam(6f, 0.3f, 0.7f);
             yield return Wait(3, "camera");
-            Shot("m8-6-flight-orbital-marker-close");
-            FlightCamera.fetch.SetTargetPart(FlightGlobals.ActiveVessel.rootPart);
+            Shot("m8-6-flight-orbital-markers");
+            yield return CloseShot("m8-6b-flight-orbital-marker-close", om, FlightCamera.fetch.mainCamera, FlightGlobals.ActiveVessel.transform.up, 0.9f);
             Cam(14f, -0.2f, 2.0f);
             yield return Wait(2, "camera");
             Shot("m8-7-flight-orbital-markers-wide");
