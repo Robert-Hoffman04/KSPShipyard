@@ -173,8 +173,33 @@ namespace KSPShipyard
             statics.Clear();
         }
 
+        /// <summary>
+        /// Stock-list buttons whose app is gone: no live UIApp holds them and their callbacks have no live target. After a
+        /// stock editor visit the flight scene was found holding such leftovers for the editor apps (Delta-V, KSPedia, Alarm
+        /// Clock, Contracts); they drew a second copy of those buttons next to the editor's own. They do nothing when clicked,
+        /// so they are removed the way stock removes an app's button.
+        /// </summary>
+        private static void RemoveDeadButtons()
+        {
+            var al = ApplicationLauncher.Instance;
+            if (al == null) return;
+            var dead = new List<ApplicationLauncherButton>();
+            foreach (var f in new[] { "appList", "appListHidden" })
+                if (AccessTools.Field(typeof(ApplicationLauncher), f)?.GetValue(al) is List<ApplicationLauncherButton> l)
+                    foreach (var b in l)
+                    {
+                        if (b == null || Owner(b) != null) continue;
+                        bool live = false;
+                        foreach (Delegate d in new Delegate[] { b.onTrue, b.onFalse, b.onEnable, b.onDisable })
+                            if (d != null && d.Target != null && !(d.Target is UnityEngine.Object uo && uo == null)) live = true;
+                        if (!live) dead.Add(b);
+                    }
+            foreach (var b in dead) { Log("removing a dead app's button " + Describe(b)); al.RemoveApplication(b); }
+        }
+
         public static void EnterEditor(UnityEngine.SceneManagement.Scene flightScene)
         {
+            RemoveDeadButtons();
             parked.Clear();
             foreach (var b in AllButtons())
             {
@@ -253,7 +278,11 @@ namespace KSPShipyard
             var ri = b.sprite as UnityEngine.UI.RawImage;
             if (ri != null && ri.texture != null) icon = ri.texture.name;
             var o = Owner(b);
-            return (o != null ? o.name : icon ?? b.name) + "[" + b.VisibleInScenes + "]";
+            string extra = "";
+            if (o == null)
+                foreach (Delegate d in new Delegate[] { b.onTrue, b.onEnable })
+                    if (d != null) { var t = d.Target; extra += "{" + (t == null ? "static " + d.Method.DeclaringType?.Name : t.GetType().Name + ((t is UnityEngine.Object uo && uo == null) ? " destroyed" : (t is Component tc ? "@" + tc.gameObject.scene.name + " id" + tc.GetInstanceID() : ""))) + "}"; }
+            return (o != null ? o.name : icon ?? b.name) + extra + "[" + b.VisibleInScenes + "]";
         }
     }
 
