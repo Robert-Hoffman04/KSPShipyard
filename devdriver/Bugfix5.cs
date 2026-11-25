@@ -574,6 +574,9 @@ public partial class ShipyardDevDriver
                 L(M + " still in the editor after Launch: pad craft [" + string.Join(", ", pad) + "]; texts [" + string.Join(" | ", buttons.Take(40).ToArray()) + "]");
                 var rec = FindObjectsOfType<TMPro.TextMeshProUGUI>().FirstOrDefault(t => t.isActiveAndEnabled && t.text != null && t.text.IndexOf("Recover", StringComparison.OrdinalIgnoreCase) >= 0 && t.GetComponentInParent<UnityEngine.UI.Button>() != null);
                 if (rec != null) { yield return OsClick(ScreenCenter(rec.GetComponentInParent<UnityEngine.UI.Button>().gameObject), false); yield return Wait(3, "recovered"); }
+                // The recovery report that follows is closed with its own button.
+                var done = FindObjectsOfType<TMPro.TextMeshProUGUI>().FirstOrDefault(t => t.isActiveAndEnabled && t.text != null && (t.text.Trim() == "Done" || t.text.Trim() == "OK") && t.GetComponentInParent<UnityEngine.UI.Button>() != null);
+                if (done != null) { yield return OsClick(ScreenCenter(done.GetComponentInParent<UnityEngine.UI.Button>().gameObject), false); yield return Wait(2, "report closed"); }
                 yield return OsClick(ScreenCenter(el.launchBtn.gameObject), false);
             }
             yield return WaitScene(GameScenes.FLIGHT);
