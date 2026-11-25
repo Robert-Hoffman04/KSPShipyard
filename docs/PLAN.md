@@ -89,6 +89,9 @@ flight. There is no editor scene, no VAB/SPH building, and no captured or copied
     The flight world is held still by other means: Unity physics simulation off, `Planetarium`
     paused (UT and the bodies stop), and every script, animation and particle system on the
     loaded vessels disabled or paused, plus Krakensbane, FloatingOrigin and OrbitPhysicsManager.
+    Rendering is not frozen: the flight cameras (which can sit in the active vessel's hierarchy),
+    the components mods put on them (clouds, scattering) and the vessel's reflection probe keep
+    running, so the world looks exactly as in flight.
     The build tool's code (design parts and their modules, part menus, `EditorLogic`, editor apps)
     sees the editor scene and an unpaused game. Universal time, vessels, physics, resource flow and
     engines must stay frozen throughout.
