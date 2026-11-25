@@ -355,12 +355,18 @@ public partial class ShipyardDevDriver
             var parts = v.parts.ToList();
             L("BF5 " + tag + " staging before: currentStage " + v.currentStage + ", stages " + Stages(parts) + ", locks [" + string.Join(", ", InputLockManager.lockStack.Keys.ToArray()) + "]");
             yield return Wait(1.5f, "stage lock");
+            // Compared per press: the parts that press newly activated (a decoupled part can be destroyed on the pad afterwards
+            // and drop out of the active list, which says nothing about staging).
+            var seen = new HashSet<string>();
             for (int i = 0; i < 3; i++)
             {
                 yield return OsKey(KeyCode.Space);
                 yield return Wait(1.5f, "stage");
                 var a = Activated(v, parts);
-                r.perPress.Add(a.Length == 0 ? "-" : a);
+                var now = a.Length == 0 ? new string[0] : a.Split('+');
+                var fresh = now.Where(x => !seen.Contains(x)).ToArray();
+                foreach (var x in now) seen.Add(x);
+                r.perPress.Add(fresh.Length == 0 ? "-" : string.Join("+", fresh));
                 L("BF5 " + tag + " space " + (i + 1) + ": active [" + a + "], currentStage " + (FlightGlobals.ActiveVessel != null ? FlightGlobals.ActiveVessel.currentStage : -1));
             }
         }
