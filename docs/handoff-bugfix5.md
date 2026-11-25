@@ -26,4 +26,9 @@ Commits since 7a0128b: f6af547, the M4c/BF5 check fixes, ba4bb8d (PLAN §3 corre
 - **M6 orbit SUB_ORBITAL (flaky):** Set Orbit is re-applied until the periapsis is above the atmosphere.
 
 ## Open
-- See the report for the last full run.
+- Last full run runs/20261125-033724: 469 ok, 0 failed through M4a to M6, BF, BF3 and BF4. M6 orbit OK after the Set Orbit retry.
+  It ended FAIL at "BF5 stock VAB": LaunchSiteClear failed again.
+  - Cause: BF4 ends in FLIGHT. The pad craft was a live vessel, and leaving flight saved it back after it had been removed
+    from flightState.
+  - Fix committed in aaace33, not yet run: go to the Space Center first, then remove the craft and save.
+- Next: one full run. Then delete this file and update the README status line.
