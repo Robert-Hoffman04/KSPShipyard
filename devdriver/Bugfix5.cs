@@ -563,6 +563,19 @@ public partial class ShipyardDevDriver
             yield return PawButton(vab, panel, t => t.Contains("Retract"), "stock panel retract", tmp);
             el.ship.shipName = "BF5 stock stages";
             yield return OsClick(ScreenCenter(el.launchBtn.gameObject), false);
+            // KSP's launch-site check can still find a craft on the pad (a save the editor reads): its dialog's own Recover
+            // button clears it, as a player would, and Launch is clicked again.
+            for (int retry = 0; retry < 3; retry++)
+            {
+                yield return Wait(5, "launch");
+                if (HighLogic.LoadedScene != GameScenes.EDITOR) break;
+                var pad = HighLogic.CurrentGame != null ? ShipConstruction.FindVesselsLandedAt(HighLogic.CurrentGame.flightState, "LaunchPad").Select(x => x.vesselName).ToArray() : new string[0];
+                var buttons = FindObjectsOfType<TMPro.TextMeshProUGUI>().Where(t => t.isActiveAndEnabled && t.text != null).Select(t => t.text.Trim()).Where(t => t.Length > 0 && t.Length < 40).Distinct().ToArray();
+                L(M + " still in the editor after Launch: pad craft [" + string.Join(", ", pad) + "]; texts [" + string.Join(" | ", buttons.Take(40).ToArray()) + "]");
+                var rec = FindObjectsOfType<TMPro.TextMeshProUGUI>().FirstOrDefault(t => t.isActiveAndEnabled && t.text != null && t.text.IndexOf("Recover", StringComparison.OrdinalIgnoreCase) >= 0 && t.GetComponentInParent<UnityEngine.UI.Button>() != null);
+                if (rec != null) { yield return OsClick(ScreenCenter(rec.GetComponentInParent<UnityEngine.UI.Button>().gameObject), false); yield return Wait(3, "recovered"); }
+                yield return OsClick(ScreenCenter(el.launchBtn.gameObject), false);
+            }
             yield return WaitScene(GameScenes.FLIGHT);
             yield return WaitVessel();
             yield return Wait(6, "settle");
