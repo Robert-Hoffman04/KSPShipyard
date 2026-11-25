@@ -509,6 +509,8 @@ public partial class ShipyardDevDriver
                 var onPad = fs.protoVessels.Where(x => x != null && x.situation == Vessel.Situations.PRELAUNCH || (x != null && (x.landedAt ?? "").Contains("LaunchPad"))).ToList();
                 L(M + " craft on the launch pad before the stock launch: [" + string.Join(", ", onPad.Select(x => x.vesselName).ToArray()) + "] (removed)");
                 foreach (var pv in onPad) fs.protoVessels.Remove(pv);
+                // Saved too: entering the editor from another scene reloads the game from the persistent save.
+                if (onPad.Count > 0) GamePersistence.SaveGame("persistent", HighLogic.SaveFolder, SaveMode.OVERWRITE);
             }
             stockEditorVisit = true;
             EditorDriver.StartEditor(EditorFacility.VAB);
@@ -615,7 +617,7 @@ public partial class ShipyardDevDriver
             {
                 float sky = ColDiff(flightRegions[0], hostRegions[0]), ground = ColDiff(flightRegions[1], hostRegions[1]);
                 L(M + " view diff: camera moved " + (EditorHost.OpenCamAfter - EditorHost.OpenCamBefore).magnitude.ToString("F2") + " m; sky flight " + Rgb(flightRegions[0]) + " hosted " + Rgb(hostRegions[0]) + "; ground flight " + Rgb(flightRegions[1]) + " hosted " + Rgb(hostRegions[1]));
-                Check(sky < 0.03f && ground < 0.03f, M + " the hosted view looks like flight from the same pose (sky/clouds region diff " + sky.ToString("F3") + ", ground/craft region diff " + ground.ToString("F3") + ", tolerance 0.030)");
+                Check(sky < 0.015f && ground < 0.015f, M + " the hosted view looks like flight from the same pose (sky/clouds region diff " + sky.ToString("F3") + ", ground/craft region diff " + ground.ToString("F3") + ", tolerance 0.015)");
             }
             Shot("bf5-view-hosted");
             L("BF5 visual mods (hosted): " + VisualModState()); L("BF5 camera behaviours (hosted): " + CameraBehaviours());

@@ -177,9 +177,10 @@ public partial class ShipyardDevDriver
             var tex = ScreenCapture.CaptureScreenshotAsTexture();
             var px = tex.GetPixels32();
             long r = 0, g = 0, b = 0; int n = 0;
-            // The world right of the part list and below the toolbar, sampled.
+            // The world right of the part list and below the toolbar, sampled. The area's orange edge lines are left out (they
+            // are meant to be seen and, close up, cover enough of the view to move the mean); the check is about a tint.
             for (int y = tex.height / 10; y < tex.height * 9 / 10; y += 7)
-                for (int x = tex.width / 8; x < tex.width * 7 / 10; x += 7) { var c = px[y * tex.width + x]; r += c.r; g += c.g; b += c.b; n++; }
+                for (int x = tex.width / 8; x < tex.width * 7 / 10; x += 7) { var c = px[y * tex.width + x]; if (c.r > 180 && c.b < 90 && c.r - c.b > 110) continue; r += c.r; g += c.g; b += c.b; n++; }
             Destroy(tex);
             lastMean = new Color(r / (255f * n), g / (255f * n), b / (255f * n));
         }
