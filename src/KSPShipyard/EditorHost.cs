@@ -27,12 +27,20 @@ namespace KSPShipyard
 
         /// <summary>Flight controls locked while the editor is open; the editor's own controls (EDITOR_*, camera, UI) stay free,
         /// and so do tweakables (the editor's part menus check TWEAKABLES before a button or slider acts; flight's part menus
-        /// can't open while hosted since the real vessels' colliders are off).</summary>
+        /// can't open while hosted: only design parts open part menus, see EditorHostPatches).</summary>
         public const ControlTypes FlightLock = (ControlTypes.ALL_SHIP_CONTROLS | ControlTypes.ACTIONS_ALL | ControlTypes.STAGING
             | ControlTypes.TIMEWARP | ControlTypes.QUICKSAVE | ControlTypes.QUICKLOAD | ControlTypes.PAUSE | ControlTypes.VESSEL_SWITCHING
             | ControlTypes.CAMERAMODES | ControlTypes.MAP | ControlTypes.TARGETING | ControlTypes.EVA_INPUT | ControlTypes.FLIGHTUIMODE
             | ControlTypes.WARPTO_LOCK | ControlTypes.MANNODE_ADDEDIT | ControlTypes.MANNODE_DELETE)
-            & ~(ControlTypes.TWEAKABLES | ControlTypes.TWEAKABLES_FULLONLY | ControlTypes.TWEAKABLES_ANYCONTROL);
+            & ~(ControlTypes.TWEAKABLES | ControlTypes.TWEAKABLES_FULLONLY | ControlTypes.TWEAKABLES_ANYCONTROL) & ~EditorControls;
+
+        /// <summary>ALL_SHIP_CONTROLS includes every EDITOR_* bit and APPLAUNCHER_BUTTONS: those stay free while hosted. (Locking
+        /// EDITOR_ICON_PICK made the part list's icons ignore clicks: EditorPartIcon.MouseInput_SpawnPart checks it.)</summary>
+        public const ControlTypes EditorControls = ControlTypes.EDITOR_ICON_HOVER | ControlTypes.EDITOR_ICON_PICK | ControlTypes.EDITOR_TAB_SWITCH
+            | ControlTypes.EDITOR_SAVE | ControlTypes.EDITOR_LOAD | ControlTypes.EDITOR_EXIT | ControlTypes.EDITOR_NEW | ControlTypes.EDITOR_LAUNCH
+            | ControlTypes.EDITOR_PAD_PICK_PLACE | ControlTypes.EDITOR_PAD_PICK_COPY | ControlTypes.EDITOR_GIZMO_TOOLS | ControlTypes.EDITOR_ROOT_REFLOW
+            | ControlTypes.EDITOR_SYM_SNAP_UI | ControlTypes.EDITOR_EDIT_STAGES | ControlTypes.EDITOR_EDIT_NAME_FIELDS | ControlTypes.EDITOR_UNDO_REDO
+            | ControlTypes.EDITOR_MODE_SWITCH | ControlTypes.APPLAUNCHER_BUTTONS;
 
         /// <summary>From the moment the editor scene is requested until it is fully unloaded.</summary>
         public static bool Hosting { get; private set; }
@@ -52,6 +60,10 @@ namespace KSPShipyard
         public static readonly List<string> Suppressed = new List<string>();
 
         private static FlightState saved;
+
+        /// <summary>Last open's camera pose change (for checks): flight camera before, editor camera after, in world space.</summary>
+        public static Vector3 OpenCamBefore, OpenCamAfter;
+        public static Quaternion OpenCamRotBefore, OpenCamRotAfter;
         private static Runner runner;
         private static ConfigNode startDesign;
         private static System.Action afterClose;
@@ -90,6 +102,8 @@ namespace KSPShipyard
 
         private sealed class FlightState
         {
+            /// <summary>Flight UI hidden (from the frame the editor UI exists until the frame it goes).</summary>
+            public bool uiHidden;
             public float timeScale;
             public bool pause;
             public bool weePaused;
@@ -101,6 +115,7 @@ namespace KSPShipyard
             public Vector3 flightCamLocalPos;
             public Quaternion flightCamLocalRot;
             public Vector3 flightCamWorldPos;
+            public Quaternion flightCamWorldRot;
             public UnityEngine.Rendering.AmbientMode ambientMode;
             public Color ambientLight, ambientSky, ambientEquator, ambientGround;
             public float ambientIntensity, reflectionIntensity;
@@ -179,6 +194,7 @@ namespace KSPShipyard
                 s.flightCamLocalPos = fc.transform.localPosition;
                 s.flightCamLocalRot = fc.transform.localRotation;
                 s.flightCamWorldPos = fc.transform.position;
+                s.flightCamWorldRot = fc.transform.rotation;
             }
             foreach (var g in s.activeScene.GetRootGameObjects()) s.flightRoots.Add(g.GetInstanceID());
             foreach (var w in Canvases()) s.canvases.Add(w.name);
@@ -229,6 +245,7 @@ namespace KSPShipyard
         /// </summary>
         private static void HideFlightUi(FlightState s, bool log)
         {
+            s.uiHidden = true;
             int before = s.hiddenUi.Count + s.hiddenRenderers.Count + s.hiddenRootCanvases.Count;
             foreach (var g in s.flightUiObjects)
             {
@@ -255,6 +272,8 @@ namespace KSPShipyard
 
         private static void ShowFlightUi(FlightState s, StringBuilder report)
         {
+            if (!s.uiHidden) return;
+            s.uiHidden = false;
             foreach (var h in s.hiddenUi)
             {
                 if (h.group == null) continue;
@@ -320,7 +339,7 @@ namespace KSPShipyard
                 Log("editor starts from " + EditorDriver.filePathToLoad + (startDesign != null ? " (design with " + startDesign.GetNodes("PART").Length + " part(s))" : " (port root only)"));
 
                 if (UIPartActionController.Instance != null) UIPartActionController.Instance.Deselect(true);
-                HideFlightUi(saved, true);
+                // Flight UI stays until the editor scene's UI exists (SceneLoaded hides it in that same frame): no frame without UI.
 
                 // The real vessels' colliders are off while hosted (nothing moves, physics is frozen): the editor's picking and
                 // surface attachment only find design parts, never the real port under the proxy root or the construction craft.
@@ -339,6 +358,7 @@ namespace KSPShipyard
                 }
                 Log($"editor scene loaded in {Time.realtimeSinceStartup - t0:F1} s; scenes now {SceneManager.sceneCount}, active scene '{SceneManager.GetActiveScene().name}'");
                 if (SceneManager.GetActiveScene() != saved.activeScene) SceneManager.SetActiveScene(saved.activeScene);
+                if (!saved.uiHidden) HideFlightUi(saved, true);
 
                 var upac = UIPartActionController.Instance;
                 saved.fieldPrefabs = upac != null ? new List<UIPartActionFieldItem>(upac.fieldPrefabs) : null;
@@ -357,6 +377,7 @@ namespace KSPShipyard
                 if (Ready)
                 {
                     PlaceRoot();
+                    PoseFromFlightCamera();
                     var session = new GameObject("KSPShipyard design session");
                     session.transform.SetParent(transform, false);
                     session.AddComponent<DesignSession>().Init(Port);
@@ -392,6 +413,68 @@ namespace KSPShipyard
                 if (FlightCamera.fetch != null) FlightCamera.fetch.enabled = false;
             }
 
+            private static readonly FieldInfo vabDistance = AccessTools.Field(typeof(VABCamera), "distance");
+            private static readonly FieldInfo sphDistance = AccessTools.Field(typeof(SPHCamera), "distance");
+            private static readonly FieldInfo sphOffset = AccessTools.Field(typeof(SPHCamera), "offset");
+            private static readonly FieldInfo vabPivotF = AccessTools.Field(typeof(VABCamera), "pivot");
+            private static readonly FieldInfo sphPivotF = AccessTools.Field(typeof(SPHCamera), "pivot");
+
+
+            /// <summary>
+            /// The editor camera starts where the flight camera was: same view direction and about the same distance, orbiting a
+            /// pivot on the port's axis (the point of that axis nearest the flight view ray), within the editor camera's limits.
+            /// VABCamera/SPHCamera's own state (heading, pitch, height, distance) is set and their pivot placed without smoothing.
+            /// </summary>
+            private void PoseFromFlightCamera()
+            {
+                var ec = EditorCamera.Instance;
+                if (ec == null || editorCam == null || Frame == null || saved == null) return;
+                var vab = ec.GetComponent<VABCamera>();
+                var sph = ec.GetComponent<SPHCamera>();
+                bool useVab = vab != null && vab.enabled;
+                if (!useVab && (sph == null || !sph.enabled)) return;
+                var b = EditorBounds.Instance;
+                Vector3 c = ToEditor(saved.flightCamWorldPos);
+                Vector3 f = ToEditor(saved.flightCamWorldRot) * Vector3.forward;
+                // Nearest point of the port axis (x = z = 0) to the view ray c + t f.
+                var fh = new Vector2(f.x, f.z);
+                float h = 0f;
+                if (fh.sqrMagnitude > 1e-4f)
+                {
+                    float t = -Vector2.Dot(new Vector2(c.x, c.z), fh) / fh.sqrMagnitude;
+                    h = c.y + Mathf.Max(0f, t) * f.y;
+                }
+                float minH = useVab ? vab.minHeight : sph.minHeight, maxH = useVab ? vab.maxHeight : sph.maxHeight;
+                h = Mathf.Clamp(h, minH, maxH);
+                var pivotE = new Vector3(0, h, 0);
+                float minD = b != null ? b.cameraMinDistance : 2f, maxD = b != null ? b.cameraMaxDistance : 60f;
+                float d = Mathf.Clamp(Mathf.Max(Vector3.Dot(pivotE - c, f), (pivotE - c).magnitude * 0.5f), minD, maxD);
+                float hdg = Mathf.Atan2(f.x, f.z);
+                float pitch = Mathf.Asin(Mathf.Clamp(-f.y, -1f, 1f));
+                float minP = useVab ? vab.minPitch : sph.minPitch, maxP = useVab ? vab.maxPitch : sph.maxPitch;
+                pitch = Mathf.Clamp(pitch, Mathf.Max(minP, Mathf.Atan2(minH - h, d)), maxP);
+                var rotE = Quaternion.AngleAxis(hdg * Mathf.Rad2Deg, Vector3.up) * Quaternion.AngleAxis(pitch * Mathf.Rad2Deg, Vector3.right);
+                GameObject pivot;
+                if (useVab)
+                {
+                    vab.camHdg = hdg; vab.camPitch = pitch; vab.scrollHeight = h; vabDistance.SetValue(vab, d);
+                    pivot = vabPivotF.GetValue(vab) as GameObject;
+                }
+                else
+                {
+                    sph.camHdg = hdg; sph.camPitch = pitch; sph.scrollHeight = h; sphDistance.SetValue(sph, d); sphOffset.SetValue(sph, Vector3.zero);
+                    pivot = sphPivotF.GetValue(sph) as GameObject;
+                }
+                if (pivot != null) pivot.transform.SetPositionAndRotation(ToWorld(pivotE), ToWorld(rotE));
+                ec.transform.localPosition = Vector3.back * d;
+                ec.transform.localRotation = Quaternion.identity;
+                OpenCamBefore = saved.flightCamWorldPos; OpenCamRotBefore = saved.flightCamWorldRot;
+                OpenCamAfter = editorCam.transform.position; OpenCamRotAfter = editorCam.transform.rotation;
+                if (FlightCamera.fetch != null) FlightCamera.fetch.transform.SetPositionAndRotation(OpenCamAfter, OpenCamRotAfter);
+                Log($"editor camera posed from the flight camera: pivot height {h:F1} m, distance {d:F1} m, heading {hdg * Mathf.Rad2Deg:F0}°, pitch {pitch * Mathf.Rad2Deg:F0}°; "
+                    + $"moved {(OpenCamAfter - OpenCamBefore).magnitude:F1} m, turned {Quaternion.Angle(OpenCamRotBefore, OpenCamRotAfter):F1}°");
+            }
+
             internal static void Neutralise(GameObject root)
             {
                 foreach (var c in root.GetComponentsInChildren<Camera>(true))
@@ -417,7 +500,7 @@ namespace KSPShipyard
             private void Update()
             {
                 if (!Hosting) return;
-                if (!Restoring && saved != null && Time.unscaledTime >= nextUiHide) { nextUiHide = Time.unscaledTime + 0.2f; HideFlightUi(saved, false); }
+                if (!Restoring && !closing && saved != null && saved.uiHidden && Time.unscaledTime >= nextUiHide) { nextUiHide = Time.unscaledTime + 0.2f; HideFlightUi(saved, false); }
                 // Freeze guard: nothing may unfreeze the game while the editor is hosted.
                 if (!Restoring && (Time.timeScale != 0f || !FlightDriver.Pause))
                 {
@@ -443,8 +526,21 @@ namespace KSPShipyard
             public IEnumerator CloseRoutine(string why)
             {
                 Log($"closing ({why})");
+                closing = true;
                 Ready = false;
                 var report = new StringBuilder();
+                // The UI swaps back in one frame: the editor's UI goes invisible and flight's comes back together (no frame without UI).
+                int editorUi = 0;
+                foreach (var t in UiParents())
+                    foreach (Transform c in t)
+                    {
+                        if (saved.flightUi.Contains(c.gameObject.GetInstanceID())) continue;
+                        var g = c.GetComponent<CanvasGroup>() ?? c.gameObject.AddComponent<CanvasGroup>();
+                        g.alpha = 0; g.blocksRaycasts = false; g.interactable = false;
+                        editorUi++;
+                    }
+                ShowFlightUi(saved, report);
+                report.Append("editor UI hidden (").Append(editorUi).Append(" object(s)) in the same frame; ");
 
                 // Parts the editor made are roots in the flight scene; they go with the other new roots below.
                 var el = EditorLogic.fetch;
@@ -518,7 +614,7 @@ namespace KSPShipyard
             private void Restore(StringBuilder report)
             {
                 var s = saved;
-                ShowFlightUi(s, report);
+                ShowFlightUi(s, report);   // no-op when the close already swapped the UI
                 int cols = 0;
                 foreach (var c in s.disabledColliders) if (c != null) { c.enabled = true; cols++; }
                 report.Append("re-enabled ").Append(cols).Append(" vessel collider(s); ");
@@ -737,6 +833,8 @@ namespace KSPShipyard
             // Before the first frame renders: the editor's cameras, audio listener and lights never run in flight.
             foreach (var g in scene.GetRootGameObjects()) Runner.Neutralise(g);
             CreateBounds();
+            // The editor's UI now exists (its spawners ran in Awake): flight's UI goes in this same frame.
+            if (saved != null && !saved.uiHidden) HideFlightUi(saved, true);
         }
 
         /// <summary>Editor space (where VABCamera/SPHCamera work: up = +Y, origin at the floor centre) to world, through the port frame.</summary>
@@ -780,6 +878,8 @@ namespace KSPShipyard
             }
         }
 
-        internal static float DeltaTime => Hosting ? Time.unscaledDeltaTime : Time.deltaTime;
+        /// <summary>Unscaled while hosted, capped like Time.deltaTime (Time.maximumDeltaTime) so a scene-load hitch doesn't finish
+        /// the editor's panel slides in one frame.</summary>
+        internal static float DeltaTime => Hosting ? Mathf.Min(Time.unscaledDeltaTime, Mathf.Min(Time.maximumDeltaTime, 1f / 30f)) : Time.deltaTime;
     }
 }

@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using KSP.UI.Screens;
+using HarmonyLib;
 using KSPShipyard;
 using KSPShipyard.Geometry;
 using TMPro;
@@ -319,38 +320,28 @@ public partial class ShipyardDevDriver
             StockAppUI.Reset();
             var j0 = MakeJob(port, new Dictionary<string, double> { ["Ore"] = 5 }, 100, "M6 fresh");
             yield return Wait(2, "port refresh");
-            port.ShowConstructionWindow();
-            yield return Wait(2, "job window");
-            var ja = ShipyardJobApp.Instance;
-            Check(ja != null && ja.PanelShown && ja.Text.Contains("Status:") && StockAppUI.Source.StartsWith("UIAppSpawner"),
-                M + " fresh: the job window opens in a fresh sandbox (stock panel from " + StockAppUI.Source + ")");
-            Check(NoShipyardButton(), "no Shipyard launcher button in flight during a job with the job window open");
-            Shot("m6-1-fresh-sandbox-job-window");
-            yield return Wait(1.5f, "screenshot");
-            ja?.Close();
-            yield return NoButtonCheck("in flight during a job, window closed");
+            yield return NoButtonCheck("in flight during a job");
+            Check(!FindObjectsOfType<KSP.UI.GenericAppFrame>().Any(f => f.name.Contains("KSPShipyard")), M + " fresh: no Shipyard panel in flight during a job");
             ShipyardScenario.Instance.DoCancel(j0);
             yield return Wait(2, "port refresh");
             yield return NoButtonCheck("in flight after the job");
 
-            // ---------------- the flight build-area panel in the stock style
-            Step(M + " area panel");
+            // ---------------- the port's Show/Hide build area toggles only the outline (no flight panel)
+            Step(M + " area outline");
             port.ShowBuildArea();
-            yield return Wait(2, "area panel");
-            var aa = ShipyardAreaApp.Instance;
-            var frame = aa != null ? aa.Frame : null;
-            Check(aa != null && aa.PanelShown && frame != null && frame.transform.IsChildOf(ApplicationLauncher.Instance.appSpace.root) && aa.Text.Contains("Ground") && aa.Text.Contains("Markers:"),
-                M + " area panel: Show build area opens a stock app panel with the area's mode, markers, size and problems");
+            yield return Wait(2, "area shown");
+            Check(ShipyardFlight.Instance != null && ShipyardFlight.Instance.ShownPort == port && GameObject.Find("KSPShipyard BuildArea") != null
+                && !FindObjectsOfType<KSP.UI.GenericAppFrame>().Any(f => f.name.Contains("KSPShipyard")) && AccessTools.TypeByName("KSPShipyard.ShipyardAreaApp") == null,
+                M + " area: Show build area draws the outline and opens no panel");
             Check(typeof(ShipyardFlight).GetMethod("OnGUI", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic) == null,
-                M + " area panel: no IMGUI box any more");
-            Check(NoShipyardButton(), M + " area panel: no Shipyard launcher button with the area panel open");
-            L(M + " area panel text:\n" + aa?.Text);
-            Shot("m6-2-area-panel");
+                M + " area: no IMGUI box");
+            Check(NoShipyardButton(), M + " area: no Shipyard launcher button with the outline shown");
+            Shot("m6-2-area-outline-no-panel");
             yield return Wait(1.5f, "screenshot");
-            aa?.CloseButton?.onClick.Invoke();
+            port.HideBuildArea();
             yield return Wait(1.5f, "hide");
-            Check(ShipyardAreaApp.Instance == null && (ShipyardFlight.Instance == null || ShipyardFlight.Instance.ShownPort == null),
-                M + " area panel: its Hide row hides the build area and removes the panel");
+            Check((ShipyardFlight.Instance == null || ShipyardFlight.Instance.ShownPort == null) && GameObject.Find("KSPShipyard BuildArea") == null,
+                M + " area: Hide build area removes the outline");
 
             // ---------------- 200 parts, landed
             Step(M + " landed 200");

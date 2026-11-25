@@ -119,6 +119,12 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 while (m4a.MoveNext()) yield return m4a.Current;
             }
             else L("M4a skipped (shipyard-dev-skip-m4a)");
+            if (!Flag("shipyard-dev-skip-bugfix"))
+            {
+                var bf = Bugfix(yardCraft);
+                while (bf.MoveNext()) yield return bf.Current;
+            }
+            else L("bug-fix checks skipped (shipyard-dev-skip-bugfix)");
             if (!Flag("shipyard-dev-skip-m4b"))
             {
                 var m4b = M4b(yardCraft, false);

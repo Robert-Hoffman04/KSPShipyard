@@ -32,7 +32,7 @@ namespace KSPShipyard
         /// <summary>The panel's text (key: value lines), for checks.</summary>
         public string Text { get; private set; } = "";
         public bool PanelShown => appFrame != null && appFrame.gameObject.activeInHierarchy;
-        public Button OutlineToggle { get; private set; }
+        public Toggle OutlineToggle { get; private set; }
 
         private static void Log(string s) => Debug.Log($"[{ShipyardVersion.Name}] shipyard app: {s}");
 
@@ -73,18 +73,18 @@ namespace KSPShipyard
 
             var header = list.CreateHeader(StockAppUI.Header("Construction"), out var button, scaleBg: true);
             var bodies = new List<UIListItem>();
-            foreach (var key in new[] { "craft", "parts", "mass", "work", "engineers", "time", "resources", "area", "outline" })
+            foreach (var key in new[] { "craft", "parts", "mass", "work", "engineers", "time", "resources", "area" })
             {
                 var li = list.CreateBodyKeyValueAutofit("", "");
                 rows[key] = new[] { li.GetTextElement("keyRich"), li.GetTextElement("valueRich") };
                 bodies.Add(li);
-                if (key == "outline")
-                {
-                    // The toggle is a stock list row that switches on click, like the editor apps' rows.
-                    OutlineToggle = li.gameObject.GetComponent<Button>() ?? li.gameObject.AddComponent<Button>();
-                    OutlineToggle.onClick.AddListener(ToggleOutline);
-                }
             }
+            // The build-volume switch is KSP's own checkbox toggle (UISkinManager's UITogglePrefab, as in the settings and dialogs).
+            var tr = list.CreateBody("");
+            var trText = tr.GetComponentInChildren<TextMeshProUGUI>();
+            if (trText != null) trText.text = "";
+            OutlineToggle = StockAppUI.CreateToggle(tr.transform, "Show build area", ShipyardScenario.Instance == null || ShipyardScenario.Instance.ShowAreaInEditor, SetOutline);
+            bodies.Add(tr);
             var st = list.CreateBody("");
             statusText = st.GetComponentInChildren<TextMeshProUGUI>();
             bodies.Add(st);
@@ -120,10 +120,11 @@ namespace KSPShipyard
             if (appLauncherIcon != null) Destroy(appLauncherIcon);
         }
 
-        public void ToggleOutline()
+        public void ToggleOutline() => SetOutline(!(ShipyardScenario.Instance == null || ShipyardScenario.Instance.ShowAreaInEditor));
+
+        public void SetOutline(bool on)
         {
             var sc = ShipyardScenario.Instance;
-            bool on = !(sc != null ? sc.ShowAreaInEditor : true);
             if (sc != null) sc.ShowAreaInEditor = on;
             DesignSession.Instance?.SetAreaVisible(on);
             Log("build-area outline " + (on ? "shown" : "hidden"));
@@ -178,7 +179,7 @@ namespace KSPShipyard
             if (s.OverlapParts.Count > 0) area += "\n" + C(Warn, s.OverlapParts.Count + " overlapping (yellow)");
             Set("area", "Build area:", area);
             bool shown = ShipyardScenario.Instance == null || ShipyardScenario.Instance.ShowAreaInEditor;
-            Set("outline", "Show build area:", shown ? C(Good, "On") + Grey("  (click)") : Grey("Off  (click)"));
+            if (OutlineToggle != null && OutlineToggle.isOn != shown) OutlineToggle.SetIsOnWithoutNotify(shown);
             string status = s.CanBegin
                 ? C(Good, "Ready: Launch begins construction; all resources are taken now.")
                 : C(Bad, "Begin construction is disabled:\n" + string.Join("\n", s.BlockReasons.Select(r => "• " + r).ToArray()));

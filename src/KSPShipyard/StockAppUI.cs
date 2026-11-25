@@ -92,6 +92,42 @@ namespace KSPShipyard
             return true;
         }
 
+        /// <summary>KSP's own checkbox toggle (UISkinManager's "UITogglePrefab", the one DialogGUIToggle uses in settings and
+        /// dialogs), styled with the default skin's toggle and laid out as a full-width row under <paramref name="parent"/>.</summary>
+        public static UnityEngine.UI.Toggle CreateToggle(Transform parent, string label, bool on, UnityEngine.Events.UnityAction<bool> changed)
+        {
+            var prefab = UISkinManager.GetPrefab("UITogglePrefab");
+            if (prefab == null) { Debug.LogWarning("[KSPShipyard] stock toggle prefab not found"); return null; }
+            var go = Object.Instantiate(prefab);
+            go.name = "KSPShipyard toggle " + label;
+            go.SetActive(true);
+            go.transform.SetParent(parent, false);
+            var rt = (RectTransform)go.transform;
+            rt.anchorMin = new Vector2(0, 0); rt.anchorMax = new Vector2(1, 1);
+            rt.offsetMin = new Vector2(6, 0); rt.offsetMax = new Vector2(-6, 0);
+            var le = go.GetComponent<UnityEngine.UI.LayoutElement>() ?? go.AddComponent<UnityEngine.UI.LayoutElement>();
+            le.minHeight = 22; le.preferredHeight = 22;
+            var t = go.GetComponent<UnityEngine.UI.Toggle>();
+            var style = UISkinManager.defaultSkin != null ? UISkinManager.defaultSkin.toggle : null;
+            if (style != null && style.normal.background != null)
+            {
+                var ss = default(UnityEngine.UI.SpriteState);
+                ss.disabledSprite = style.disabled.background;
+                ss.pressedSprite = style.active.background;
+                ss.highlightedSprite = style.highlight.background;
+                ss.selectedSprite = style.highlight.background;
+                t.spriteState = ss;
+                t.transition = UnityEngine.UI.Selectable.Transition.SpriteSwap;
+                if (t.targetGraphic is UnityEngine.UI.Image img) img.sprite = style.normal.background;
+            }
+            t.isOn = on;
+            t.onValueChanged.AddListener(changed);
+            var labelTf = go.transform.Find("Label");
+            var text = labelTf != null ? labelTf.GetComponent<TMPro.TextMeshProUGUI>() : go.GetComponentInChildren<TMPro.TextMeshProUGUI>(true);
+            if (text != null) { text.text = label; text.color = Color.white; text.fontSize = 13; }
+            return t;
+        }
+
         private const string HoverLockId = "KSPShipyard_panel";
         /// <summary>While the pointer is over a panel, clicks don't reach the flight scene (as a stock app's hover lock).</summary>
         public static void HoverLock(GenericAppFrame frame) =>

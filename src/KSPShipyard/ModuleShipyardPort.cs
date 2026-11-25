@@ -18,9 +18,15 @@ namespace KSPShipyard
 
         public bool DesignInSPH => designInSPH;
 
-        /// <summary>The construction job on this port, shown in the part menu (PLAN §9).</summary>
+        /// <summary>The construction job on this port, shown as stock part-menu status lines (PLAN §9): progress, time left, charged.</summary>
         [KSPField(guiActive = false, guiName = "#KSPShipyard_Construction")]
         public string jobStatus = "";
+
+        [KSPField(guiActive = false, guiName = "#KSPShipyard_TimeLeft")]
+        public string jobTimeLeft = "";
+
+        [KSPField(guiActive = false, guiName = "#KSPShipyard_Charged")]
+        public string jobCharged = "";
 
         public ShipyardJob Job => ShipyardScenario.Instance?.JobForPort(part.persistentId);
 
@@ -30,13 +36,6 @@ namespace KSPShipyard
             var j = Job;
             if (j != null) ShipyardScenario.Instance.RequestCancel(j);
             UpdateEvents();
-        }
-
-        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiName = "#KSPShipyard_ConstructionWindow", active = false)]
-        public void ShowConstructionWindow()
-        {
-            var j = Job;
-            if (j != null && ShipyardScenario.Instance != null) ShipyardScenario.Instance.WindowJob = j;
         }
 
         private System.Collections.Generic.HashSet<string> savedNodeTypes;
@@ -101,9 +100,11 @@ namespace KSPShipyard
             nextDesignCheck = Time.unscaledTime + 1f;
             var job = Job;
             BlockDocking(job != null);
-            string st = job != null ? ShipyardScenario.StatusText(job) : "";
+            string st = job != null ? ShipyardScenario.ProgressText(job) : "";
             bool jobChanged = st != jobStatus || (job != null) != Fields[nameof(jobStatus)].guiActive;
             jobStatus = st;
+            jobTimeLeft = job != null ? ShipyardScenario.TimeLeftText(job) : "";
+            jobCharged = job != null ? ShipyardScenario.ChargedText(job) : "";
             if (vessel != FlightGlobals.ActiveVessel) { if (jobChanged) UpdateEvents(); return; }
             bool ok = job == null && IsPortFree(out _) && BuildAreaCollector.Collect(this, ShipyardConfig.Settings).Ok;
             if (ok != designAvailable || jobChanged)
@@ -137,8 +138,9 @@ namespace KSPShipyard
             Events[nameof(DesignCraftHere)].active = HighLogic.LoadedSceneIsFlight && designAvailable;
             var job = HighLogic.LoadedSceneIsFlight ? Job : null;
             Fields[nameof(jobStatus)].guiActive = job != null;
+            Fields[nameof(jobTimeLeft)].guiActive = job != null;
+            Fields[nameof(jobCharged)].guiActive = job != null;
             Events[nameof(CancelConstruction)].active = job != null && job.State != JobState.Ready;
-            Events[nameof(ShowConstructionWindow)].active = job != null;
             Events[nameof(ToggleDesignStyle)].guiName = Localizer.Format(designInSPH ? "#KSPShipyard_DesignStyleSPH" : "#KSPShipyard_DesignStyleVAB");
         }
 

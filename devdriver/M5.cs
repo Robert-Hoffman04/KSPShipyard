@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using KSP.UI.Screens;
+using HarmonyLib;
 using KSPShipyard;
 using KSPShipyard.Geometry;
 using TMPro;
@@ -37,7 +38,7 @@ public partial class ShipyardDevDriver
             var c = s.Cost;
             bool values = t.Contains("Parts: = " + c.PartCount) && t.Contains(c.DryMass.ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + " t")
                 && t.Contains(c.WorkHours.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + " engineer-h")
-                && c.Total.Keys.All(k => t.Contains(k)) && t.Contains("Build area:") && t.Contains("Show build area:")
+                && c.Total.Keys.All(k => t.Contains(k)) && t.Contains("Build area:")
                 && (s.CanBegin ? t.Contains("Ready") : s.BlockReasons.All(r => t.Contains(r)));
             Check(values, M + " app: the panel shows the design's parts, dry mass, work, resources, area and Begin status");
             // Same frame as Engineer's Report: built from its prefab, under the launcher's app space.
@@ -47,16 +48,19 @@ public partial class ShipyardDevDriver
             // The toggle hides and shows the build-area outline, and is remembered.
             var area = GameObject.Find("KSPShipyard design build area");
             if (app.OutlineToggle == null) { Check(false, M + " app: no outline toggle"); yield break; }
+            Check(app.OutlineToggle is UnityEngine.UI.Toggle && app.OutlineToggle.gameObject.activeInHierarchy && app.OutlineToggle.isOn
+                && app.OutlineToggle.GetComponentsInChildren<TMPro.TextMeshProUGUI>(true).Any(x => x.text.Contains("Show build area")),
+                M + " app: the build-volume switch is a stock Toggle (checkbox) labelled Show build area, on");
             bool before = area != null && area.activeSelf;
-            app.OutlineToggle.onClick.Invoke();
+            ClickUi(app.OutlineToggle.gameObject);
             yield return null;
-            bool off = area != null && !area.activeSelf && !ShipyardScenario.Instance.ShowAreaInEditor && app.Text.Contains("Off");
+            bool off = area != null && !area.activeSelf && !ShipyardScenario.Instance.ShowAreaInEditor && !app.OutlineToggle.isOn;
             Shot(M.ToLowerInvariant().Replace(' ', '-') + "-app-outline-off");
             yield return Wait(1.5f, "screenshot");
-            app.OutlineToggle.onClick.Invoke();
+            ClickUi(app.OutlineToggle.gameObject);
             yield return null;
-            bool on = area != null && area.activeSelf && ShipyardScenario.Instance.ShowAreaInEditor;
-            Check(before && off && on, M + " app: the toggle hides and shows the build-area outline (" + before + "/" + off + "/" + on + ")");
+            bool on = app.OutlineToggle.isOn && area != null && area.activeSelf && ShipyardScenario.Instance.ShowAreaInEditor;
+            Check(before && off && on, M + " app: real clicks on the toggle hide and show the build volume (" + before + "/" + off + "/" + on + ")");
             // Stock rule: only one launcher app panel is open at a time (the launcher's mutually exclusive toggles).
             // Driven by real pointer clicks on the buttons, so stock's own click path decides.
             string m = M.ToLowerInvariant().Replace(' ', '-');
@@ -261,24 +265,19 @@ public partial class ShipyardDevDriver
             Check(jb.Rate == rate && jb.WorkDone > d3, M + " progress: the engineer back aboard resumes the job (" + ShipyardScenario.StatusText(jb) + ")");
             yield return Wait(1.5f, "status");
             yield return PawShot(port.part, "m5-2-running-part-menu");
-            port.ShowConstructionWindow();   // the port's "Construction status" event
-            yield return Wait(2.5f, "job window");
-            var ja = ShipyardJobApp.Instance;
-            ja?.Refresh();
-            L(M + " job window text:\n" + ja?.Text);
-            var jf = FindObjectsOfType<KSP.UI.GenericAppFrame>().FirstOrDefault(f => f.name.Contains("KSPShipyardJob"));
-            Check(ja != null && ja.Job == jb && ja.PanelShown && jf != null && jf.transform.IsChildOf(ApplicationLauncher.Instance.appSpace.root) && NoShipyardButton()
-                && ja.Text.Contains("Status: = " + ShipyardScenario.StatusText(jb).Substring(0, 4)) && ja.Text.Contains("engineer-h") && ja.Text.Contains("Cancel construction"),
-                M + " job window: opens from the port as a stock app panel (no launcher button) with status, work, engineers, charges and Cancel");
-            Check(!FindObjectsOfType<MonoBehaviour>().Any(b => (b is ShipyardScenario || b is ShipyardJobApp || b is ModuleShipyardPort)
-                && b.GetType().GetMethod("OnGUI", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public) != null),
-                M + " job window: no IMGUI window");
-            Shot("m5-3-job-window");
+            // The job's status is stock part-menu lines on the port (no job window): progress, time left, charged, and Cancel.
+            var pm = new List<string>();
+            yield return OpenPaw(port.part, pm);
+            L(M + " port part menu during the job: " + string.Join(" | ", pm.Where(x => x != null).ToArray()));
+            Check(pm.Any(x => x != null && x.StartsWith("Construction")) && pm.Any(x => x != null && x.Contains("Time left")) && pm.Any(x => x != null && x.Contains("Charged") && x.Contains("Ore"))
+                && pm.Any(x => x != null && x.Contains("Cancel construction")) && !pm.Any(x => x != null && x.Contains("Construction status")),
+                M + " job status: the port's part menu shows progress, time left and charged lines plus Cancel construction, and no window entry");
+            Check(!FindObjectsOfType<KSP.UI.GenericAppFrame>().Any(f => f.name.Contains("KSPShipyard")) && NoShipyardButton()
+                && AccessTools.TypeByName("KSPShipyard.ShipyardJobApp") == null,
+                M + " job status: no Shipyard panel and no launcher button in flight");
+            Shot("m5-3-job-part-menu");
             yield return Wait(1.5f, "screenshot");
-            ja?.CloseButton?.onClick.Invoke();
-            yield return Wait(1, "closed");
-            Check(ShipyardJobApp.Instance == null && sc.WindowJob == null && NoShipyardButton() && !FindObjectsOfType<KSP.UI.GenericAppFrame>().Any(f => f.name.Contains("KSPShipyardJob")),
-                M + " job window: Close removes the panel; still no Shipyard launcher button");
+            UIPartActionController.Instance.Deselect(true);
 
             // ---------------- save and load
             Step(M + " save/load");

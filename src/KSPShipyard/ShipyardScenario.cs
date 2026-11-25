@@ -438,15 +438,31 @@ namespace KSPShipyard
             Debug.Log($"[{ShipyardVersion.Name}] job cancelled: refunded [{string.Join(", ", refunded.Select(k => k.Key + " " + k.Value.ToString("R", CultureInfo.InvariantCulture)).ToArray())}] lost [{string.Join(", ", lost.Select(k => k.Key + " " + k.Value.ToString("R", CultureInfo.InvariantCulture)).ToArray())}]: {job.Describe()}");
         }
 
-        // ---------------- job window (PLAN §9.2: Cancel from the job window)
-
-        /// <summary>The job shown in the job window (a stock-style launcher app, <see cref="ShipyardJobApp"/>); null closes it.</summary>
-        public ShipyardJob WindowJob
-        {
-            get => ShipyardJobApp.Instance != null ? ShipyardJobApp.Instance.Job : null;
-            set { if (value == null) ShipyardJobApp.Instance?.Close(); else ShipyardJobApp.Open(value); }
-        }
         private void OnDisable() { if (RefundDialog != null) { RefundDialog.Dismiss(); RefundDialog = null; } }
+
+        /// <summary>Part-menu line: progress (percent, or the state).</summary>
+        public static string ProgressText(ShipyardJob job)
+        {
+            switch (job.State)
+            {
+                case JobState.Pending: return "Pending";
+                case JobState.Ready: return "Complete";
+                default: return (job.Fraction * 100).ToString("F1", CultureInfo.InvariantCulture) + "%";
+            }
+        }
+
+        /// <summary>Part-menu line: time left at the current engineer rate.</summary>
+        public static string TimeLeftText(ShipyardJob job)
+        {
+            if (job.State == JobState.Ready) return "-";
+            if (job.State == JobState.Pending) return "charged when the craft is loaded";
+            if (job.Rate <= 0) return "paused: no engineers aboard";
+            return KSPUtil.PrintTimeCompact(JobRules.EstimatedHours(job.WorkRequired, job.WorkDone, job.Rate) * 3600, false);
+        }
+
+        /// <summary>Part-menu line: what the job has taken (refunded in full on cancel).</summary>
+        public static string ChargedText(ShipyardJob job)
+            => job.Ledger.Count > 0 ? string.Join(", ", job.Ledger.OrderBy(k => k.Key).Select(k => k.Key + " " + k.Value.ToString("F1", CultureInfo.InvariantCulture)).ToArray()) : "nothing yet";
 
         public static string StatusText(ShipyardJob job)
         {

@@ -301,6 +301,33 @@ namespace KSPShipyard
             }
         }
 
+        /// <summary>A design part (not the root, which is the real build port, and never a flight part).</summary>
+        internal static bool IsDesignPart(Part p)
+        {
+            var el = EditorLogic.fetch;
+            return p != null && p != EditorLogic.RootPart && el != null && el.ship != null && el.ship.parts.Contains(p);
+        }
+
+        /// <summary>While hosted only design parts open part menus: the build port (the proxy root on it) and the construction
+        /// craft are flight parts and don't respond to clicks.</summary>
+        [HarmonyPatch(typeof(UIPartActionController), "SelectPart", new[] { typeof(Part), typeof(bool), typeof(bool) })]
+        private static class NoFlightPartMenuSelect
+        {
+            private static bool Prefix(Part part) => !Hosting || IsDesignPart(part);
+        }
+
+        [HarmonyPatch(typeof(UIPartActionController), nameof(UIPartActionController.SpawnPartActionWindow), new[] { typeof(Part) })]
+        private static class NoFlightPartMenuSpawn
+        {
+            private static bool Prefix(Part part) => !Hosting || IsDesignPart(part);
+        }
+
+        [HarmonyPatch(typeof(UIPartActionController), nameof(UIPartActionController.SpawnPartActionWindow), new[] { typeof(Part), typeof(bool) })]
+        private static class NoFlightPartMenuSpawn2
+        {
+            private static bool Prefix(Part part) => !Hosting || IsDesignPart(part);
+        }
+
         [HarmonyPatch(typeof(EditorLogic), "deletePart")]
         private static class LockRootDelete
         {

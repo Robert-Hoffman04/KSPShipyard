@@ -74,7 +74,8 @@ namespace KSPShipyard
             lastGeometryKey = null;
             nextRefresh = 0;
             Refresh();
-            ShipyardAreaApp.Open();
+            // No panel in flight: the outline is the information. A real problem gets a brief stock screen message.
+            if (Report != null && !Report.Ok) ScreenMessages.PostScreenMessage(Report.Problems.Count > 0 ? string.Join("\n", Report.Problems) : "The build area is not valid.", 5f, ScreenMessageStyle.UPPER_CENTER);
         }
 
         public void Hide()
@@ -83,7 +84,6 @@ namespace KSPShipyard
             ShownPort = null;
             Report = null;
             ClearVisuals();
-            ShipyardAreaApp.Instance?.Close();
             if (old != null)
             {
                 old.UpdateEvents();
@@ -182,8 +182,6 @@ namespace KSPShipyard
             highlighted.Clear();
             lastGeometryKey = null;
         }
-
-        // ---- problem list: the stock-style area panel (ShipyardAreaApp) ----
 
         internal static double Area(IReadOnlyList<Vec2> poly)
         {
