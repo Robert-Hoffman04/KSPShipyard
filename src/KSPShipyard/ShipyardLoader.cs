@@ -25,6 +25,8 @@ namespace KSPShipyard
                 catch (System.Exception e) { Debug.LogError($"[{Geometry.ShipyardVersion.Name}] Harmony patch class {t.FullName} failed: {e.Message}"); }
             }
             FlightGui.Harmony = harmony;
+            HostedMods.Harmony = harmony;
+            HostedMods.PatchScenarios();
             EditorHostPatches.EditorScope.Patch(harmony);
             EditorHostPatches.PatchAsteroidSpawner(harmony);
             UnityEngine.SceneManagement.SceneManager.sceneLoaded += EditorHost.SceneLoaded;

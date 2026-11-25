@@ -432,7 +432,8 @@ namespace KSPShipyard
                 c.DryMass += p.mass;
                 foreach (var r in p.Resources)
                 {
-                    if (r.amount <= 0) continue;
+                    // Not materials: hidden pseudo-resources (Kerbalism processes) and IGNORE_RESOURCE (PLAN §9.1).
+                    if (r.amount <= 0 || ShipyardConfig.Ignored(r.resourceName)) continue;
                     c.Contained.TryGetValue(r.resourceName, out double prev);
                     c.Contained[r.resourceName] = prev + r.amount;
                 }

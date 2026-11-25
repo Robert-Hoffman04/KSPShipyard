@@ -64,6 +64,33 @@ namespace KSPShipyard
             v.loaded && v.LandedOrSplashed && v.parts.Count > 0
             && v.parts.All(p => p.FindModulesImplementing<ModuleBuildMarker>().Any(m => m.Type == MarkerType.Ground));
 
+        /// <summary>
+        /// The build area as it would be in flight, for a port on the craft open in the stock VAB/SPH (PLAN §7.1): the markers
+        /// of the given type on the craft (placed ground markers don't exist there), up being the editor's up (the craft stands
+        /// on the ground as it stands in the editor).
+        /// </summary>
+        public static BuildAreaReport CollectEditor(ModuleShipyardPort port, IEnumerable<Part> craft, BuildMode mode, ShipyardSettings s)
+        {
+            var r = new BuildAreaReport { Mode = mode };
+            port.GetFrame(out r.FramePosition, out r.FrameRotation);
+            var toLocal = Matrix4x4.TRS(r.FramePosition, r.FrameRotation, Vector3.one).inverse;
+            var type = mode == BuildMode.Ground ? MarkerType.Ground : MarkerType.Orbital;
+            foreach (var m in craft.Where(p => p != null).SelectMany(p => p.FindModulesImplementing<ModuleBuildMarker>()))
+                if (m.Type == type)
+                {
+                    r.Markers.Add(m);
+                    r.Points.Add(ToVec3(toLocal.MultiplyPoint3x4(m.WorldPoint)));
+                }
+            r.CraftMarkers = r.Markers.Count;
+            if (mode == BuildMode.Ground)
+            {
+                r.Up = ToVec3(toLocal.MultiplyVector(Vector3.up).normalized);
+                r.Result = GroundPrism.Build(r.Points, r.Up, s.GroundTolerance, s.GroundBuildHeight);
+            }
+            else r.Result = OrbitalHull.Build(r.Points);
+            return r;
+        }
+
         public static BuildAreaReport Collect(ModuleShipyardPort port, ShipyardSettings s)
         {
             var r = new BuildAreaReport();

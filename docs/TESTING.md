@@ -40,7 +40,7 @@ tools/launch-test.sh --wait '\[KSPShipyardDev\] (done|FAIL)' 70
 
 `launch-test.sh` starts the instance under `tools/watchdog.sh` (7000 MB GPU limit, never raised), waits
 for the pattern, copies the screenshots to `runs/<time>/shots`, saves `KSP.log` excerpts and closes the
-KSP it started (it never kills one it didn't start). A run passes when the log ends with
+KSP it started (it and the watchdog only ever close the shipyard-dev instance's KSP, found by its Proton prefix). A run passes when the log ends with
 `[KSPShipyardDev] done` and has no `CHECK-FAILED` line:
 
 ```
@@ -62,7 +62,7 @@ career) saves, writes generated test craft and runs the suites in order:
 | M4c | M4c.cs | variants, B9PartSwitch, TweakScale, loading craft |
 | M5 | M5.cs | jobs, warp, switching, cancel and refund dialog |
 | M6 | M6.cs | spawning attached (200 parts, landed and orbit), release |
-| Bugfix 1 to 5 | Bugfix*.cs | regressions from the bug-fix passes (real mouse and keyboard) |
+| Bugfix 1 to 8 | Bugfix*.cs | regressions from the bug-fix passes (real mouse and keyboard); BF8 needs Kerbal Engineer Redux and Kerbalism in shipyard-dev |
 | M7 | M7.cs | Ready-on-load, terrain hold, names, career end to end (with the M8 part-list sweep) |
 | M8 | M8.cs | marker models (VAB and flight), localisation sweep, materials, pruning, terrain-only check |
 
@@ -70,7 +70,7 @@ Interaction checks use real OS mouse and keyboard input (`OsClick`, `OsKey`, `Os
 KSP window in front during a run.
 
 Skip a suite by creating `shipyard-dev-skip-<suite>` (m4a, m4b, m4c, m5, m6, bugfix, bugfix3,
-bugfix4, bugfix5, bugfix6, bugfix7, m7, m8) in `state/root-upper`. Remove every skip flag afterwards: a full run must run
+bugfix4, bugfix5, bugfix6, bugfix7, bugfix8, m7, m8) in `state/root-upper`. Remove every skip flag afterwards: a full run must run
 everything.
 
 If loading hangs or KSP exits, read `state/root-upper/KSP.log` straight away.

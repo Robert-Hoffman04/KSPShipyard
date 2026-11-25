@@ -140,6 +140,12 @@ namespace KSPShipyard
             if (v == null) { Debug.LogWarning($"[{ShipyardVersion.Name}] charge: construction vessel {job.VesselPersistentId} not loaded; job stays Pending"); return false; }
             var have = new Dictionary<string, double>();
             foreach (var p in v.parts) foreach (var r in p.Resources) { have.TryGetValue(r.resourceName, out double h); have[r.resourceName] = h + r.amount; }
+            // A job saved before pseudo-resources were left out may still list them: they are never taken (or refunded).
+            foreach (var k in job.Cost.Keys.Where(ShipyardConfig.Ignored).ToList())
+            {
+                Debug.Log($"[{ShipyardVersion.Name}] charge: '{k}' is not a construction material (hidden or ignored resource); not taken");
+                job.Cost.Remove(k);
+            }
             var shortBy = job.Cost.Where(kv => kv.Value > (have.TryGetValue(kv.Key, out double h) ? h : 0) + JobRules.AmountEpsilon).Select(kv => kv.Key).ToList();
             if (shortBy.Count > 0)
             {
@@ -496,6 +502,10 @@ namespace KSPShipyard
             return true;
         }
 
+        /// <summary>The ledger without resources that are not construction materials (never charged by this version).</summary>
+        private static Dictionary<string, double> Refundable(ShipyardJob job) =>
+            job.Ledger.Where(kv => !ShipyardConfig.Ignored(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+
         /// <summary>The open "Not enough storage" dialog, if any (for checks).</summary>
         public static PopupDialog RefundDialog { get; private set; }
         public static RefundPlan LastRefundPlan { get; private set; }
@@ -508,7 +518,7 @@ namespace KSPShipyard
         {
             if (!CanCancel(job, out string why)) { Note(Loc.T("#KSPShipyard_CantCancel", why)); return; }
             Locate(job, out var v, out _, out _);
-            var plan = JobRules.RefundSplit(job.Ledger, FreeCapacity(v));
+            var plan = JobRules.RefundSplit(Refundable(job), FreeCapacity(v));
             LastRefundPlan = plan;
             if (!plan.NeedsConfirmation) { DoCancel(job); return; }
             if (RefundDialog != null) RefundDialog.Dismiss();
@@ -531,7 +541,7 @@ namespace KSPShipyard
             Locate(job, out var v, out _, out _);
             var refunded = new Dictionary<string, double>();
             var lost = new Dictionary<string, double>();
-            foreach (var kv in job.Ledger)
+            foreach (var kv in Refundable(job))
             {
                 var holders = v.parts.Select(p => p.Resources.Get(kv.Key)).Where(r => r != null).ToList();
                 var add = JobRules.Fill(holders.Select(r => System.Math.Max(0, r.maxAmount - r.amount)).ToList(), kv.Value, out double left);

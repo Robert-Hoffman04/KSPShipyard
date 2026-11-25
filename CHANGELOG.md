@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.4
+
+- The re-root tool works on a detached or held subassembly in the design view (a merged craft or subassembly not yet
+  placed), as in stock. Only the attached design keeps the build port as its root.
+- Load with nothing on the build port (the port alone counts as empty) opens the craft browser straight away, without
+  the unsaved-changes prompt.
+- New: in the stock VAB/SPH, the docking port's *Show build area* previews the build area its craft's markers make, as
+  it would look in flight (orbital hull from the orbital markers, ground prism from the ground markers). Outline only.
+- Hidden resources (`isVisible = false`, such as Kerbalism's process pseudo-resources `_FuelCell`, `_Scrubber`, ...)
+  are not construction materials: they are left out of the cost, the missing-material checks, charging and refunds,
+  so parts with Kerbalism processes (fuel cells and others) can be built. Settings: `ignoreHiddenResources` and
+  `IGNORE_RESOURCE { name = ... }` in `KSPShipyard.cfg`.
+- Other mods show their editor forms in the design view: every editor addon (`KSPAddon` `EditorAny`) starts with it
+  and runs in the editor context, IMGUI windows included (Kerbal Engineer's build window and launcher button); mod
+  scenario modules that also run in the editor run their UI in the editor context (Kerbalism's planner and its
+  process configuration window); a mod whose editor addons run has its flight-only addons paused (Kerbal Engineer's
+  flight core). Editor addons that change rendering stay off (`HOSTED_EDITOR` `skipAddon` in `KSPShipyard.cfg`).
+- Test tooling: the launch and watchdog scripts only ever close the `shipyard-dev` instance's KSP.
+
 ## 0.1.3
 
 - Offset and rotate gizmos sit on the same point of the part as in the stock VAB and stay on it while the camera orbits and zooms:

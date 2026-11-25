@@ -16,12 +16,16 @@ GPU_LIMIT_MB=${2:-7300}
 RAM_MIN_MB=${3:-2500}
 MAX_SECONDS=${4:-2400}
 
+# Only the shipyard-dev instance's KSP (its Proton prefix is in its environment): never a game another instance runs.
+MATCH=${KSP_INSTANCE_MATCH:-instances/shipyard-dev/}
+ours() { for p in $(pgrep -f "[K]SP_x64.exe"); do tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep -q "$MATCH" && echo $p; done; }
+
 log() { echo "$(date +%T) $*" >> "$LOG"; }
 kill_ksp() {
   log "KILLING KSP: $*"
-  pkill -9 -f "[K]SP_x64.exe"
+  for p in $(ours); do kill -9 $p; done
   sleep 2
-  pkill -9 -f "[K]SP_x64.exe"
+  for p in $(ours); do kill -9 $p; done
   log "after kill: gpu $(timeout 3 nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits) MB"
   exit 1
 }
@@ -32,7 +36,7 @@ since=$(date '+%Y-%m-%d %H:%M:%S')
 seen=0; misses=0; peak=0; last_report=0
 while :; do
   now=$(date +%s); el=$((now - start))
-  if pgrep -f "[K]SP_x64.exe" >/dev/null; then seen=1
+  if [ -n "$(ours)" ]; then seen=1
   elif [ $seen = 1 ]; then log "KSP exited; peak gpu ${peak} MB; watchdog done"; exit 0
   elif [ $el -gt 300 ]; then log "KSP never started; watchdog done"; exit 0
   fi

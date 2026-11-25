@@ -11,7 +11,11 @@ namespace KSPShipyard
 
         public ModuleDockingNode DockingNode => dock != null ? dock : (dock = part.FindModuleImplementing<ModuleDockingNode>());
 
-        public bool AreaShown => ShipyardFlight.Instance != null && ShipyardFlight.Instance.ShownPort == this;
+        public bool AreaShown => (ShipyardFlight.Instance != null && ShipyardFlight.Instance.ShownPort == this)
+            || (ShipyardEditorArea.Instance != null && ShipyardEditorArea.Instance.ShownPort == this);
+
+        /// <summary>The stock VAB/SPH (not the hosted design view, whose parts also see the editor scene).</summary>
+        private static bool StockEditor => HighLogic.LoadedSceneIsEditor && !EditorHost.Hosting;
 
         /// <summary>Editor style for this port's design view (PLAN §6.1): VAB (default) or SPH.</summary>
         [KSPField(isPersistant = true)]
@@ -144,27 +148,33 @@ namespace KSPShipyard
             }
         }
 
-        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiActiveUnfocused = true, unfocusedRange = 20f, guiName = "#KSPShipyard_ShowBuildArea")]
+        // Also in the stock VAB/SPH: a preview of the area the craft's markers make, as it would look in flight (PLAN §7.1).
+        [KSPEvent(guiActive = true, guiActiveEditor = true, guiActiveUncommand = true, guiActiveUnfocused = true, unfocusedRange = 20f, guiName = "#KSPShipyard_ShowBuildArea")]
         public void ShowBuildArea()
         {
-            if (ShipyardFlight.Instance != null)
+            if (HighLogic.LoadedSceneIsFlight && ShipyardFlight.Instance != null)
                 ShipyardFlight.Instance.Show(this);
+            else if (StockEditor && ShipyardEditorArea.Instance != null)
+                ShipyardEditorArea.Instance.Show(this);
             UpdateEvents();
         }
 
-        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiActiveUnfocused = true, unfocusedRange = 20f, guiName = "#KSPShipyard_HideBuildArea", active = false)]
+        [KSPEvent(guiActive = true, guiActiveEditor = true, guiActiveUncommand = true, guiActiveUnfocused = true, unfocusedRange = 20f, guiName = "#KSPShipyard_HideBuildArea", active = false)]
         public void HideBuildArea()
         {
-            if (AreaShown)
+            if (ShipyardFlight.Instance != null && ShipyardFlight.Instance.ShownPort == this)
                 ShipyardFlight.Instance.Hide();
+            if (ShipyardEditorArea.Instance != null && ShipyardEditorArea.Instance.ShownPort == this)
+                ShipyardEditorArea.Instance.Hide();
             UpdateEvents();
         }
 
         public void UpdateEvents()
         {
             bool shown = AreaShown;
-            Events[nameof(ShowBuildArea)].active = HighLogic.LoadedSceneIsFlight && !shown;
-            Events[nameof(HideBuildArea)].active = HighLogic.LoadedSceneIsFlight && shown;
+            bool where = HighLogic.LoadedSceneIsFlight || StockEditor;
+            Events[nameof(ShowBuildArea)].active = where && !shown;
+            Events[nameof(HideBuildArea)].active = where && shown;
             Events[nameof(DesignCraftHere)].active = HighLogic.LoadedSceneIsFlight && designAvailable;
             var job = HighLogic.LoadedSceneIsFlight ? Job : null;
             Fields[nameof(jobStatus)].guiActive = job != null;
@@ -220,7 +230,8 @@ namespace KSPShipyard
         private void OnDestroy()
         {
             BlockDocking(false);
-            if (AreaShown) ShipyardFlight.Instance.Hide();
+            if (ShipyardFlight.Instance != null && ShipyardFlight.Instance.ShownPort == this) ShipyardFlight.Instance.Hide();
+            if (ShipyardEditorArea.Instance != null && ShipyardEditorArea.Instance.ShownPort == this) ShipyardEditorArea.Instance.Hide();
         }
     }
 }

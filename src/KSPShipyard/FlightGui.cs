@@ -10,7 +10,8 @@ namespace KSPShipyard
     /// <summary>
     /// Flight-scene IMGUI (Kerbal Engineer's flight windows, any mod's flight addon that draws in OnGUI) must not draw in the
     /// hosted editor: it is flight UI. The OnGUI of every Flight-only KSPAddon (and of the behaviours that sit on the same
-    /// GameObject: KER's SectionWindow) skips while hosted. Editor-scene addons are unaffected.
+    /// GameObject: KER's SectionWindow) skips while hosted. Editor addons and design parts are unaffected; a mod whose editor
+    /// addons run in the design view also has its flight-only addons paused (<see cref="HostedMods"/>).
     /// </summary>
     public static class FlightGui
     {
@@ -44,7 +45,7 @@ namespace KSPShipyard
                 if (!flight)
                     foreach (var o in mb.GetComponents<MonoBehaviour>())
                         if (o != null && o != mb && FlightOnly(o.GetType())) { flight = true; break; }
-                if (flight) PatchOnGUI(t);
+                if (flight) { PatchOnGUI(t); HostedMods.PauseFlightForm(t); }
             }
         }
 
@@ -64,9 +65,11 @@ namespace KSPShipyard
             }
         }
 
-        private static bool SkipWhileHosted()
+        private static bool SkipWhileHosted(object __instance)
         {
             if (!Hosting) { Passed++; return true; }
+            // The editor's own: an editor addon's object, or a design part's module (design parts live in the flight scene too).
+            if (HostedMods.IsEditorInstance(__instance) || (__instance is PartModule pm && pm != null && pm.part != null && pm.part.vessel == null)) return true;
             Skipped++;
             return false;
         }

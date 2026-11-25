@@ -39,6 +39,11 @@ namespace KSPShipyard.Geometry
         {
             new SubstituteSpec { Resource = "SolidFuel", PayWith = "Ore", Factor = 2 },
         };
+        /// <summary>Resources whose definition is hidden (isVisible = false) are not materials: mods use them as internal
+        /// state (Kerbalism's processes: _FuelCell, _Scrubber, ...). Left out of cost, checks, charging and refunds.</summary>
+        public bool IgnoreHiddenResources = true;
+        /// <summary>More resources to leave out, by name (IGNORE_RESOURCE nodes).</summary>
+        public List<string> IgnoredResources = new List<string>();
     }
 
     /// <summary>The design's contained resources split by the SUBSTITUTE rules.</summary>
@@ -107,6 +112,27 @@ namespace KSPShipyard.Geometry
                 r.Amounts[m.Resource] = prev + units;
             }
             if (errors.Count > 0) { r.Amounts.Clear(); r.Error = string.Join("; ", errors); }
+            return r;
+        }
+
+        /// <summary>
+        /// True for a resource that is not a construction material: listed in IGNORE_RESOURCE, or (with ignoreHiddenResources)
+        /// hidden by its definition. <paramref name="hidden"/> is the definition's !isVisible (false for an unknown resource).
+        /// </summary>
+        public static bool IsIgnoredResource(ShipyardSettings s, string name, bool hidden)
+        {
+            if (string.IsNullOrEmpty(name)) return true;
+            if (s?.IgnoredResources != null && s.IgnoredResources.Contains(name)) return true;
+            return (s == null || s.IgnoreHiddenResources) && hidden;
+        }
+
+        /// <summary>The amounts without ignored resources (<see cref="IsIgnoredResource"/>).</summary>
+        public static Dictionary<string, double> WithoutIgnored(ShipyardSettings s, IReadOnlyDictionary<string, double> amounts, Func<string, bool> hidden)
+        {
+            var r = new Dictionary<string, double>();
+            if (amounts == null) return r;
+            foreach (var kv in amounts)
+                if (!IsIgnoredResource(s, kv.Key, hidden != null && hidden(kv.Key))) r[kv.Key] = kv.Value;
             return r;
         }
 

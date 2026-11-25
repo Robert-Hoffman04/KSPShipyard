@@ -157,5 +157,38 @@ namespace KSPShipyard.Geometry.Tests
             Assert.Equal(5, none.Direct["SolidFuel"], 9);
             Assert.Empty(none.Charged);
         }
-    }
+    
+        // Kerbalism processes are hidden pseudo-resources (RESOURCE_DEFINITION isVisible = false, e.g. _FuelCell).
+        private static bool Hidden(string r) => r.StartsWith("_");
+
+        [Fact]
+        public void HiddenResourcesAreNotMaterials()
+        {
+            var s = new ShipyardSettings();
+            Assert.True(s.IgnoreHiddenResources);
+            Assert.True(JobRules.IsIgnoredResource(s, "_FuelCell", true));
+            Assert.False(JobRules.IsIgnoredResource(s, "LiquidFuel", false));
+            Assert.True(JobRules.IsIgnoredResource(s, "", false));
+            var contained = new Dictionary<string, double> { ["_FuelCell"] = 1, ["_MonopropFuelCell"] = 0.5, ["Hydrogen"] = 100, ["SolidFuel"] = 10 };
+            var kept = JobRules.WithoutIgnored(s, contained, Hidden);
+            Assert.Equal(new[] { "Hydrogen", "SolidFuel" }, new List<string>(kept.Keys).ToArray());
+            // The whole cost path: no pseudo-resource in the total, so nothing to be short of or to charge and refund.
+            var total = JobRules.TotalCost(JobRules.MaterialCost(s, 1, Density).Amounts, JobRules.ApplySubstitutes(s, kept));
+            Assert.False(total.ContainsKey("_FuelCell"));
+            Assert.Equal(100 + 20, total["Ore"], 9);
+            Assert.Equal(100, total["Hydrogen"], 9);
+        }
+
+        [Fact]
+        public void IgnoreRulesAreConfigurable()
+        {
+            var s = new ShipyardSettings { IgnoreHiddenResources = false };
+            Assert.False(JobRules.IsIgnoredResource(s, "_FuelCell", true));
+            s.IgnoredResources.Add("IntakeAir");
+            Assert.True(JobRules.IsIgnoredResource(s, "IntakeAir", false));
+            var kept = JobRules.WithoutIgnored(s, new Dictionary<string, double> { ["_FuelCell"] = 1, ["IntakeAir"] = 2 }, Hidden);
+            Assert.Equal(new[] { "_FuelCell" }, new List<string>(kept.Keys).ToArray());
+            Assert.Empty(JobRules.WithoutIgnored(s, null, Hidden));
+        }
+}
 }

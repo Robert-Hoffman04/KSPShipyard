@@ -29,7 +29,8 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-close_ksp() { [ $KEEP = 1 ] || { host sh -c 'pkill -f "[K]SP_x64.exe"; sleep 5; pkill -9 -f "[K]SP_x64.exe"; true'; echo "closed KSP"; }; }
+# Closes only this instance's KSP (its Proton prefix is in its environment), never a game another instance runs.
+close_ksp() { [ $KEEP = 1 ] || { host sh -c 'ours() { for p in $(pgrep -f "[K]SP_x64.exe"); do tr "\\0" "\\n" < /proc/$p/environ 2>/dev/null | grep -q "instances/shipyard-dev/" && echo $p; done; }; for p in $(ours); do kill $p; done; sleep 5; for p in $(ours); do kill -9 $p; done; true'; echo "closed KSP"; }; }
 # Stall check: KSP.log not growing for 90 s while waiting means the game or the driver hung.
 LASTSIZE=-1; LASTGROW=$(date +%s)
 stalled() {

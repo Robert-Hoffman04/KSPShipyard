@@ -83,6 +83,14 @@ flight. There is no editor scene, no VAB/SPH building, and no captured or copied
   - **Scene checks:** KSP and mod code that branches on `HighLogic.LoadedScene` /
     `LoadedSceneIsEditor` is handled with targeted patches, so the build tool behaves as in the
     VAB while the flight scene keeps running underneath. Visual mods keep seeing the flight scene.
+  - **Other mods' editor forms (user report, 2026-11-25):** mods show in the design view what they
+    show in the stock editor (their editor windows, launcher buttons and part-menu fields), not their
+    flight forms. The editor addons (`KSPAddon` `EditorAny`) start when it opens, as the AddonLoader
+    would start them for the editor scene, and run in the editor scene context, IMGUI windows
+    included; addons that change rendering are skipped (`HOSTED_EDITOR` `skipAddon`). Mod scenario
+    modules that also run in the editor (Kerbalism's UI and planner) run their UI messages in the
+    editor context while hosted. A mod whose editor addons run there has its flight-only addons
+    paused (Kerbal Engineer's flight core), and flight-scene IMGUI is not drawn.
   - **Freeze (user-directed general time fix):** the game is paused the stock way
     (`FlightDriver.SetPause(true, false)`), but the editor runs on normal time (`Time.timeScale` 1),
     as in the VAB, so part animations, coroutines, `FixedUpdate`, tweens and the UI behave as stock.
@@ -176,6 +184,11 @@ KSPShipyard/
   A unit test fails if a part config references a model or texture outside GameData/KSPShipyard.
 - **Show build area** draws the hull or prism in flight and lists any problems: too few
   markers, degenerate layout, or a marker type that doesn't match the vessel's situation.
+- **Preview in the stock VAB/SPH (design change approved by the user, 2026-11-25):** the port's
+  *Show build area* is also in its part menu in the stock editor (not in the hosted design view).
+  It draws the build area the craft's own markers make, as it would look in flight: the orbital
+  hull from its orbital markers and the ground prism from its ground markers (up being the
+  editor's up). Outline only, no panels; problems get a brief screen message.
 
 ### 7.2 Containment test
 
@@ -197,8 +210,11 @@ KSPShipyard/
 ## 8. Editor behaviour
 
 - **Root part:** the real build port is the root of the design. It can't be picked up,
-  deleted or re-rooted.
+  deleted or re-rooted. A detached or held subassembly (a merged craft or subassembly not yet
+  placed) is re-rooted as in stock.
 - **Loading designs:** loading saved craft and subassemblies onto the build port is allowed.
+  With nothing on the port but the port itself, Load opens the craft browser without the
+  unsaved-changes prompt (the port alone counts as empty).
 - **Crew:** placeholder parts carry no crew. Crew board after completion by transfer from the
   construction craft.
 - **Begin construction** and **Exit** buttons replace Launch and Exit.
@@ -248,6 +264,10 @@ A job costs the sum of:
 2. **Contained resources:** every resource the design holds, in the exact amount set in the
    editor. A full tank costs a full tank's worth of that resource from the construction craft.
    An empty tank costs none.
+   Hidden resources (`RESOURCE_DEFINITION` with `isVisible = false`) are not materials but mods'
+   internal state, e.g. Kerbalism's processes (`_FuelCell`): they are left out of the cost, the
+   missing-material checks, charging and refunds (`ignoreHiddenResources = true`; more by name with
+   `IGNORE_RESOURCE { name = ... }`). User report, 2026-11-25.
 3. **Non-transferable resources (user decision, 2026-11-24):** "Solid Fuel should be handled
    separately from most resources, since in stock KSP it's not transferable or manufacturable
    on site. Just use twice that amount of Ore for now."

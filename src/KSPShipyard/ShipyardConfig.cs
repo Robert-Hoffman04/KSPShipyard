@@ -27,7 +27,8 @@ namespace KSPShipyard
                 Debug.LogWarning($"[{ShipyardVersion.Name}] {nodes.Length} {NodeName} nodes found; using the first");
             Apply(nodes[0], s);
             Debug.Log($"[{ShipyardVersion.Name}] settings: groundBuildHeight={s.GroundBuildHeight} groundTolerance={s.GroundTolerance} "
-                + $"orbitalTolerance={s.OrbitalTolerance} groundMarkerRange={s.GroundMarkerRange} materials={s.Materials.Count}");
+                + $"orbitalTolerance={s.OrbitalTolerance} groundMarkerRange={s.GroundMarkerRange} materials={s.Materials.Count} "
+                + $"ignoreHiddenResources={s.IgnoreHiddenResources} ignored=[{string.Join(", ", s.IgnoredResources.ToArray())}]");
             return s;
         }
 
@@ -59,6 +60,19 @@ namespace KSPShipyard
                 }
             }
 
+            var hidden = n.GetValue("ignoreHiddenResources");
+            if (hidden != null)
+            {
+                if (bool.TryParse(hidden.Trim(), out bool b)) s.IgnoreHiddenResources = b;
+                else Debug.LogWarning($"[{ShipyardVersion.Name}] {NodeName}: bad bool '{hidden}' for ignoreHiddenResources");
+            }
+            foreach (var ig in n.GetNodes("IGNORE_RESOURCE"))
+            {
+                var name = ig.GetValue("name");
+                if (string.IsNullOrEmpty(name)) Debug.LogWarning($"[{ShipyardVersion.Name}] IGNORE_RESOURCE without name ignored");
+                else if (!s.IgnoredResources.Contains(name)) s.IgnoredResources.Add(name);
+            }
+
             var subs = n.GetNodes("SUBSTITUTE");
             if (subs.Length > 0)
             {
@@ -76,6 +90,11 @@ namespace KSPShipyard
                 }
             }
         }
+
+        /// <summary>A resource that is not a construction material (PLAN §9.1): hidden by its definition (Kerbalism processes)
+        /// or listed in IGNORE_RESOURCE.</summary>
+        public static bool Ignored(string resource) =>
+            JobRules.IsIgnoredResource(Settings, resource, PartResourceLibrary.Instance?.GetDefinition(resource) is PartResourceDefinition d && !d.isVisible);
 
         private static bool Read(ConfigNode n, string key, ref double field)
         {

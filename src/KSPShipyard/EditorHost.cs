@@ -621,6 +621,7 @@ namespace KSPShipyard
             {
                 Log($"closing ({why})");
                 closing = true;
+                HostedMods.Stop();
                 Ready = false;
                 var report = new StringBuilder();
                 // The UI swaps back in one frame: the editor's UI goes invisible and flight's comes back together (no frame without UI).
@@ -832,19 +833,7 @@ namespace KSPShipyard
             }
         }
 
-        /// <summary>
-        /// Editor-scene addons the build tool needs for mod tweakables (PLAN §3: mod tweakables in the hosted editor). KSP's
-        /// AddonLoader is muted for the additive editor scene (it would start a second Scatterer, Kopernicus, EVE, Parallax...),
-        /// so only these are started, as KSP would start them, for the time the editor is hosted: B9PartSwitch's subtype selector
-        /// prefab, TweakScale's editor features (auto-scale, scale chaining) and its editor-load listener. Others are logged.
-        /// </summary>
-        public static readonly string[] EditorAddons =
-        {
-            "B9PartSwitch.UI.PrefabManagerEditor",
-            "TweakScale.TweakScaleHotKeys",
-            "TweakScale.GameEventEditorListener",
-        };
-
+        /// <summary>The editor addons started for the hosted editor (type names; see <see cref="HostedMods"/>).</summary>
         public static readonly List<string> StartedAddons = new List<string>();
 
         private static readonly MethodInfo setupItemControls = AccessTools.Method(typeof(UIPartActionController), "SetupItemControls");
@@ -868,23 +857,19 @@ namespace KSPShipyard
             catch (Exception e) { Debug.LogError($"[{ShipyardVersion.Name}] hosted editor: SetupItemControls failed: {e}"); }
         }
 
+        /// <summary>
+        /// KSP's AddonLoader is muted for the additive editor scene (it would start a second Scatterer, Kopernicus, EVE,
+        /// Parallax...). The editor addons (KSPAddon EditorAny: B9PartSwitch's subtype selector prefab, TweakScale's editor
+        /// features, Kerbal Engineer's build window and button, ...) are started here as KSP would start them for the editor,
+        /// for the time the editor is hosted (PLAN §3: mods show their editor forms). See <see cref="HostedMods"/>.
+        /// </summary>
         private static void StartEditorAddons()
         {
             StartedAddons.Clear();
-            var missing = new List<string>();
-            foreach (var name in EditorAddons)
-            {
-                var t = AccessTools.TypeByName(name);
-                var a = t != null ? (KSPAddon)Attribute.GetCustomAttribute(t, typeof(KSPAddon), false) : null;
-                if (t == null || a == null || !typeof(MonoBehaviour).IsAssignableFrom(t)) { missing.Add(name); continue; }   // that mod isn't installed
-                try
-                {
-                    new GameObject(t.Name).AddComponent(t);
-                    StartedAddons.Add(name);
-                }
-                catch (Exception e) { Debug.LogError($"[{ShipyardVersion.Name}] hosted editor: starting editor addon {name} failed: {e}"); }
-            }
-            Log($"editor addons started for the build tool: [{string.Join(", ", StartedAddons.ToArray())}]; not installed: [{string.Join(", ", missing.ToArray())}]");
+            var already = new List<string>();
+            HostedMods.Start(StartedAddons, already);
+            Log($"editor addons started: [{string.Join(", ", StartedAddons.ToArray())}]; already running: [{string.Join(", ", already.ToArray())}]; "
+                + $"skipped (rendering): [{string.Join(", ", HostedMods.SkippedAddons.ToArray())}]");
         }
 
         /// <summary>Everything that decides how the world looks (for the tint investigation and check).</summary>

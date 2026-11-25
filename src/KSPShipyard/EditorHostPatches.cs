@@ -322,15 +322,53 @@ namespace KSPShipyard
             private static bool Prefix(Part part) => !IsRoot(part);
         }
 
+        /// <summary>
+        /// Only the attached design keeps the port proxy as its root. A detached or held subassembly (a merged craft or
+        /// subassembly not yet placed, a dropped loose part with children, a selected part) is re-rooted as in stock.
+        /// </summary>
         [HarmonyPatch(typeof(EditorReRootUtil), nameof(EditorReRootUtil.MakeRoot))]
         private static class LockReRoot
         {
-            private static bool Prefix(ref bool __result)
+            private static bool Prefix(Part newRoot, Part oldRoot, ref bool __result)
             {
-                if (!Hosting) return true;
+                if (!Hosting || !ReRootsAttachedDesign(newRoot, oldRoot)) return true;
                 ScreenMessages.PostScreenMessage(Loc.T("#KSPShipyard_PortStaysRoot"), 4f, ScreenMessageStyle.UPPER_CENTER);
+                Log($"re-root of the attached design refused ({(newRoot != null ? newRoot.partInfo.name : "-")}): the build port stays its root");
                 __result = false;
                 return false;
+            }
+        }
+
+        /// <summary>The re-root would change the root of the ship on the port (not of a detached or held subassembly).</summary>
+        internal static bool ReRootsAttachedDesign(Part newRoot, Part oldRoot)
+        {
+            var el = EditorLogic.fetch;
+            var root = EditorLogic.RootPart;
+            if (oldRoot != null && oldRoot == root) return true;
+            if (el == null || el.ship == null) return false;
+            return newRoot != null && newRoot != root && el.ship.parts.Contains(newRoot) && newRoot.localRoot == root;
+        }
+
+        /// <summary>
+        /// Load asks to save unsaved changes when the ship has parts (stock: ship.parts.Count &gt; 0). Hosted, the ship always
+        /// holds the port proxy: with nothing else on the port it counts as empty and Load opens the craft browser at once.
+        /// </summary>
+        [HarmonyPatch(typeof(EditorLogic), "loadShip")]
+        private static class LoadOnEmptyPortNoPrompt
+        {
+            private static readonly AccessTools.FieldRef<EditorLogic, int> savedAt = AccessTools.FieldRefAccess<EditorLogic, int>("undoIndexAtLastSave");
+            private static readonly AccessTools.FieldRef<EditorLogic, int> level = AccessTools.FieldRefAccess<EditorLogic, int>("undoLevel");
+
+            private static void Prefix(EditorLogic __instance)
+            {
+                if (!Hosting || __instance == null || __instance.ship == null) return;
+                var root = EditorLogic.RootPart;
+                if (__instance.ship.parts.Any(p => p != null && p != root)) return;
+                if (savedAt(__instance) != level(__instance))
+                {
+                    Log("Load: nothing on the port besides the proxy root; no unsaved-changes prompt");
+                    savedAt(__instance) = level(__instance);
+                }
             }
         }
 

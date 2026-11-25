@@ -54,7 +54,28 @@ namespace KSPShipyard
                 if (a != null && a.appLauncherButton == b) return a.gameObject;
             foreach (Delegate d in new Delegate[] { b.onTrue, b.onFalse, b.onHover, b.onEnable })
                 if (d != null && d.Target is Component c && c != null) return c.gameObject;
+            // The callbacks don't always lead back to the app (Kerbal Engineer's come out with no target): a mod behaviour that
+            // keeps the button in a field of its own owns it.
+            foreach (var mb in UnityEngine.Object.FindObjectsOfType<MonoBehaviour>())
+            {
+                if (mb == null || mb.GetType().Assembly == typeof(Part).Assembly) continue;
+                foreach (var f in ButtonFields(mb.GetType()))
+                    if (ReferenceEquals(f.GetValue(mb), b)) return mb.gameObject;
+            }
             return null;
+        }
+
+        private static readonly Dictionary<Type, List<FieldInfo>> buttonFields = new Dictionary<Type, List<FieldInfo>>();
+
+        private static List<FieldInfo> ButtonFields(Type t)
+        {
+            if (buttonFields.TryGetValue(t, out var l)) return l;
+            l = new List<FieldInfo>();
+            for (var c = t; c != null && c != typeof(MonoBehaviour); c = c.BaseType)
+                foreach (var f in c.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                    if (f.FieldType == typeof(ApplicationLauncherButton)) l.Add(f);
+            buttonFields[t] = l;
+            return l;
         }
 
         private static void Log(string s) => Debug.Log($"[{ShipyardVersion.Name}] hosted editor: launcher: {s}");

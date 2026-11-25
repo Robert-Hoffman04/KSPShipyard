@@ -186,6 +186,12 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 while (bf7.MoveNext()) yield return bf7.Current;
             }
             else L("bug-fix 7 checks skipped (shipyard-dev-skip-bugfix7)");
+            if (!Flag("shipyard-dev-skip-bugfix8"))
+            {
+                var bf8 = Bugfix8(yardCraft, orbitalYardCraft);
+                while (bf8.MoveNext()) yield return bf8.Current;
+            }
+            else L("bug-fix 8 checks skipped (shipyard-dev-skip-bugfix8)");
             if (!Flag("shipyard-dev-skip-m7"))
             {
                 var m7 = M7(yardCraft, orbitalYardCraft);
