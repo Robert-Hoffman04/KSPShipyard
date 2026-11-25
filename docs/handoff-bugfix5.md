@@ -1,50 +1,29 @@
-# Handoff: bug-fix pass 5
+# Handoff: bug-fix pass 5 (second agent)
 
-Commit 72f74de (plus this doc). Focused BF5 run `runs/20261125-010120`: every BF5 check passed and the run ended in "done".
+Commits since 7a0128b: f6af547, the M4c/BF5 check fixes, ba4bb8d (PLAN §3 correction), 2eb7baa.
 
-## Done
-- **General time fix (bug 2):** `WorldFreeze` (src/KSPShipyard/WorldFreeze.cs). The game is still paused the stock way, but
-  `Time.timeScale` is 1, so the editor runs exactly as it does in the VAB. The world is held by other means:
-  - physics simulation is off;
-  - `Planetarium.pause` stops UT;
-  - every script, Animation, Animator and particle system on the loaded vessels is disabled or paused;
-  - Krakensbane, FloatingOrigin and OrbitPhysicsManager are disabled.
-
-  The cause was that legacy Animation advances on scaled time, so a deltaTime patch could never fix it.
-  - `EditorScope` now also shows `FlightDriver.Pause = false`.
-  - Every PartModule's Update, FixedUpdate and LateUpdate on design parts is scoped.
-  - Removed: `PatchDeltaTime`, the hover postfix and the delta-V postfix.
-  - PLAN §3 freeze wording updated (user-directed).
-- **Gizmos (bug 1):**
-  - The editor's `markerCam` (gizmo layer 11) is kept rendering.
-  - Flight's own `markerCam` is turned off while hosted. It drew a second, offset gizmo.
-- **Staging (bug 3):** `ModuleShipyardPort.WatchStaging`. On release, the craft's `currentStage` is set to its top stage + 1.
-  The merged vessel gets the same treatment once per attach.
-- **Softlock / Escape (bug 4):**
-  - PAUSE was taken out of the hosted lock.
-  - `PauseMenu.Update` now sees "not paused" while hosted, so Escape opens the menu.
-  - A blocked `SetPause(false)` removes the `gamePause` lock.
-  - The original softlock was never reproduced exactly. 2 full design, Begin, spawn, release, reopen cycles pass with real input.
+## Fixed
+- **Volumetric clouds / scatterer in the hosted view.**
+  - Cause: the flight camera rig (Camera LocalSpace / Camera 00 / 01) sits in the active vessel's hierarchy.
+    `WorldFreeze.Hold` disabled every behaviour there, including EVE's `DeferredRaymarchedVolumetricCloudsRenderer`, scatterer's
+    hooks and the vessel's `FlightReflectionProbe`.
+  - Fix: anything on or under a Camera / the FlightCamera, and `FlightReflectionProbe`, is left running.
+  - Also: the part-icon lighting hook no longer toggles reflection probes every frame (that left realtime probes without a cubemap).
+    The icon renderers are set to reflectionProbeUsage Off instead.
+  - Check: BF5 pixel diff, flight vs hosted from the same pose, area hidden, after flight settles. Sky and ground regions,
+    tolerance 0.015. Measured: sky 0.002, ground 0.005.
+- **M4c tint:** the mean colour now leaves out the area's orange edge lines. Close up they cover enough of the frame to shift b/r.
+  It was never an actual tint. Now 0.88 vs 0.88.
+- **markerCam check (M4a):** exactly one editor camera, markerCam, may render.
+- **Leg:** KSP's ModuleWheelDeployment snaps a leg to deployed in the editor (on_deployed returns true when LoadedSceneIsEditor).
+  - The stock VAB does the same: 1 frame of motion, measured.
+  - The stock right-click failed because the leg was behind the tank from the camera, and points were picked on part edges.
+    Now the leg goes on a camera-visible side, and the click point must be solid.
+  - Leg and panel are compared by how long their meshes visibly move, against stock.
+- **Stock VAB launch timeout:** KSP's LaunchSiteClear check failed. A craft from earlier suites was on the pad, and the check
+  reads the persistent save. BF5 now removes every craft found by `ShipConstruction.FindVesselsLandedAt(.., "LaunchPad")`
+  and saves.
+- **M6 orbit SUB_ORBITAL (flaky):** Set Orbit is re-applied until the periapsis is above the atmosphere.
 
 ## Open
-- **Volumetric clouds (coordinator's extra bug): NOT fixed.**
-  - Compare `runs/20261125-010120/shots/bf5-view-flight.png` with `bf5-view-hosted.png`. In the hosted view the sky clouds
-    are missing and a cloud slab is drawn over the ground on the right.
-  - Camera sets and the cloud components on each camera match flight (that check passes, so it doesn't catch this).
-  - Suspect EVE's `DeferredRaymarchedVolumetricCloudsRenderer` (decompiled in ref-decomp/eve): its reprojection or matrices
-    when Camera 00 is posed from the editor camera in a late Update, or something in WorldFreeze, e.g. the disabled
-    FloatingOrigin.
-  - Next step: try leaving FloatingOrigin enabled, and pose the flight camera before EVE's OnPreRender (onPreCull or an
-    earlier execution order). Then add a pixel-diff check between the flight and hosted views.
-- **Leg check is weak.** In the editor, "Start Extended" snaps the leg from 0 to 1 with no in-between frames. The stock-VAB
-  leg menu never opened from the right-click (no reference). Solar panels animate in both.
-- The orbit right-drag in the BF5 view shots did not rotate the camera.
-- The full regression run result is in the report (if it finished).
-
-## Full regression run runs/20261125-010800: 463 ok, 6 failed, ended FAIL
-- 5 of the failures are the old "cycle N: no editor camera renders" check (Bugfix/M4 camera-set check). It now sees the editor's
-  `markerCam` rendering. That is intentional (the gizmos), so the check needs to allow `markerCam`.
-- 1 is "M4c tint: from inside the build volume the area doesn't tint the view (b/r 0.81 vs 0.89)". It could be the cloud
-  rendering problem, or the world freeze affecting the area visual. Investigate.
-- BF5's stock VAB launch timed out waiting for FLIGHT in the full run. It passed in focused runs. Check that the launch
-  click lands after the earlier checks; a leftover dialog or lock is possible.
+- See the report for the last full run.
