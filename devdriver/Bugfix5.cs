@@ -17,7 +17,7 @@ public partial class ShipyardDevDriver
     {
         const string LegName = "landingLeg1", PanelName = "solarPanels4", TankName = "fuelTankSmallFlat", ProbeName = "probeCoreOcto", DecouplerName = "Decoupler.1", EngineName = "liquidEngine3.v2";
 
-        sealed class AnimRef { public float legMid = -1, legEnd = -1, panelEnd = -1; public int legSteps, panelMids; public float offsetMove = -1, rotateTurn = -1; public bool offsetVisible, rotateVisible; }
+        sealed class AnimRef { public float legMid = -1, legEnd = -1, panelEnd = -1; public int legSteps, panelMids, legMoving = -1, panelMoving = -1; public float legSeconds = -1, panelSeconds = -1; public bool legClicked; public float offsetMove = -1, rotateTurn = -1; public bool offsetVisible, rotateVisible; }
         sealed class StageRef { public List<string> perPress = new List<string>(); public string editorStages = ""; }
 
         static object StackNodes(Part held, string heldNode, Part parent, string parentNode)
@@ -60,15 +60,46 @@ public partial class ShipyardDevDriver
             // The cursor on the part: points over its colliders, found the way the mouse picks parts (a ray from the camera).
             var cam3 = HighLogic.LoadedSceneIsEditor && !EditorHost.Hosting ? EditorLogic.fetch.editorCamera : FlightCamera.fetch.mainCamera;
             Vector2? at = null;
+            Physics.SyncTransforms();
             foreach (var col in p.GetComponentsInChildren<Collider>().Where(c => c.enabled && c.GetComponentInParent<Part>() == p))
             {
-                var sc = (Vector2)cam3.WorldToScreenPoint(col.bounds.center);
-                for (int k = 0; k < 25 && at == null; k++)
+                // Points across the collider's bounds (a thin leg strut can be missed at its bounds' centre, which may lie in
+                // the tank behind it), each kept only if the mouse's ray there really hits this part first.
+                var bb = col.bounds;
+                for (int k = 0; k < 125 && at == null; k++)
                 {
-                    var sp = sc + new Vector2((k % 5 - 2) * 6, (k / 5 - 2) * 6);
-                    if (Physics.Raycast(cam3.ScreenPointToRay(sp), out var rh, 5000f, global::Part.layerMask.value | 1) && rh.collider.GetComponentInParent<Part>() == p) at = sp;
+                    var wp = bb.center + Vector3.Scale(bb.extents, new Vector3((k % 5 - 2) / 2.5f, (k / 5 % 5 - 2) / 2.5f, (k / 25 - 2) / 2.5f));
+                    var sp = (Vector2)cam3.WorldToScreenPoint(wp);
+                    if (sp.x < 0 || sp.y < 0 || sp.x >= Screen.width || sp.y >= Screen.height) continue;
+                    if (Solid(cam3, sp, p)) at = sp;
                 }
                 if (at != null) break;
+            }
+            if (at == null)
+            {
+                // No collider-centred point: scan the part's on-screen rectangle (its meshes' bounds) for a pixel whose ray hits it.
+                var rs = p.GetComponentsInChildren<Renderer>().Where(r => r.enabled && r.GetComponentInParent<Part>() == p && !(r is ParticleSystemRenderer)).ToList();
+                if (rs.Count > 0)
+                {
+                    var bb = rs[0].bounds; foreach (var r in rs) bb.Encapsulate(r.bounds);
+                    Vector2 mn = new Vector2(float.MaxValue, float.MaxValue), mx = new Vector2(float.MinValue, float.MinValue);
+                    for (int k = 0; k < 8; k++)
+                    {
+                        var sp = (Vector2)cam3.WorldToScreenPoint(bb.center + Vector3.Scale(bb.extents, new Vector3((k & 1) * 2 - 1, (k >> 1 & 1) * 2 - 1, (k >> 2 & 1) * 2 - 1)));
+                        mn = Vector2.Min(mn, sp); mx = Vector2.Max(mx, sp);
+                    }
+                    for (int k = 0; k < 400 && at == null; k++)
+                    {
+                        var sp = new Vector2(Mathf.Lerp(mn.x, mx.x, (k % 20 + 0.5f) / 20f), Mathf.Lerp(mn.y, mx.y, (k / 20 + 0.5f) / 20f));
+                        if (Solid(cam3, sp, p)) at = sp;
+                    }
+                }
+                {
+                    var c0 = (Vector2)cam3.WorldToScreenPoint(PartPoint(p));
+                    var hits = Physics.RaycastAll(cam3.ScreenPointToRay(c0), 5000f, ~0).OrderBy(h => h.distance).Select(h => h.collider.name + "@" + (h.collider.GetComponentInParent<Part>() != null ? h.collider.GetComponentInParent<Part>().partInfo.name : "-") + ":" + h.distance.ToString("F1")).ToArray();
+                    L("BF5 " + tag + ": ray at the part's centre " + c0 + " hits [" + string.Join(", ", hits) + "]; camera " + cam3.name + " at " + cam3.transform.position);
+                }
+                L("BF5 " + tag + ": " + p.partInfo.name + " colliders [" + string.Join(",", p.GetComponentsInChildren<Collider>(true).Select(c => c.name + (c.enabled && c.gameObject.activeInHierarchy ? "" : "(off)") + ":" + c.gameObject.layer).ToArray()) + "]; screen-rect scan hit " + (at != null));
             }
             for (int attempt = 0; attempt < 2 && w == null; attempt++)
             {
@@ -77,7 +108,7 @@ public partial class ShipyardDevDriver
                 yield return Wait(1f, "part menu");
                 w = ctl != null ? ctl.windows.Find(x => x != null && x.part == p) : null;
             }
-            if (w == null) { L("BF5 " + tag + ": no part menu for " + p.partInfo.name + " after a right-click"); yield break; }
+            if (w == null) { L("BF5 " + tag + ": no part menu for " + p.partInfo.name + " after a right-click at " + (at != null ? at.Value.ToString() : "the part's centre (no ray hit it)") + "; menus open [" + string.Join(",", ctl.windows.Where(x => x != null && x.part != null).Select(x => x.part.partInfo.name).ToArray()) + "]"); yield break; }
             for (int i = 0; i < 30 && w.ListItems.Count == 0; i++) yield return null;
             UIPartActionButton hit = null;
             var seen = new List<string>();
@@ -94,6 +125,18 @@ public partial class ShipyardDevDriver
             if (keepOpen) yield break;
             ctl.Deselect(true);
             yield return null;
+        }
+
+        /// <summary>The mouse's ray at this pixel and at pixels 8 px around it all hit the part first (a point well inside it on
+        /// screen, not on an edge where a slightly different picking ray would miss).</summary>
+        static bool Solid(Camera cam, Vector2 sp, Part p)
+        {
+            for (int k = 0; k < 9; k++)
+            {
+                var q = sp + new Vector2((k % 3 - 1) * 8, (k / 3 - 1) * 8);
+                if (!Physics.Raycast(cam.ScreenPointToRay(q), out var rh, 5000f, ~0) || rh.collider.GetComponentInParent<Part>() != p) return false;
+            }
+            return true;
         }
 
         /// <summary>The middle of the part's own meshes (its transform can sit inside the parent's collider).</summary>
@@ -121,6 +164,33 @@ public partial class ShipyardDevDriver
             return m.deployState.ToString();
         }
 
+        /// <summary>What the eye sees: the part's mesh transforms (relative to the part) are sampled every frame for the given time;
+        /// the result counts frames in which they visibly moved (the animation as drawn, whatever drives it).</summary>
+        static int lastMoving; static float lastMovingSeconds;
+        IEnumerator MovingFrames(Part p, float seconds)
+        {
+            var ts = p.GetComponentsInChildren<Renderer>(true).Where(r => r.GetComponentInParent<Part>() == p).Select(r => r.transform).Distinct().ToList();
+            var prev = ts.Select(t => p.transform.InverseTransformPoint(t.TransformPoint(Vector3.forward * 0.5f))).ToList();
+            var prev0 = ts.Select(t => p.transform.InverseTransformPoint(t.position)).ToList();
+            int moving = 0; float first = -1, last = -1;
+            float t0 = Time.realtimeSinceStartup;
+            while (Time.realtimeSinceStartup - t0 < seconds)
+            {
+                yield return null;
+                float d = 0;
+                for (int i = 0; i < ts.Count; i++)
+                {
+                    if (ts[i] == null) continue;
+                    var a = p.transform.InverseTransformPoint(ts[i].TransformPoint(Vector3.forward * 0.5f)); var b = p.transform.InverseTransformPoint(ts[i].position);
+                    d = Mathf.Max(d, Mathf.Max((a - prev[i]).magnitude, (b - prev0[i]).magnitude));
+                    prev[i] = a; prev0[i] = b;
+                }
+                if (d > 0.0005f) { moving++; if (first < 0) first = Time.realtimeSinceStartup - Time.unscaledDeltaTime; last = Time.realtimeSinceStartup; }
+            }
+            lastMoving = moving;
+            lastMovingSeconds = first < 0 ? 0 : last - first;
+        }
+
         /// <summary>Extend a landing leg and a solar panel through their part menus; the leg's animation is sampled while it plays.</summary>
         IEnumerator AnimationTest(string tag, Func<Vector3, Vector2> toScreen, Part leg, Part panel, AnimRef r, string shotPrefix)
         {
@@ -133,29 +203,42 @@ public partial class ShipyardDevDriver
             yield return Wait(4f, "leg retracts");
             float p0 = LegPos(leg);
             Shot(shotPrefix + "anim-before");
-            yield return PawClickAgain(leg, t => t.StartsWith("Start Extended"), got);
-            var samples = new List<float>();
+            // The visible motion of the leg's meshes is sampled from before the click (nothing moves until it lands).
+            StartCoroutine(MovingFrames(leg, 5f));
             float t0 = Time.realtimeSinceStartup;
+            yield return PawClickAgain(leg, t => t.StartsWith("Start Extended"), got);
+            r.legClicked = got.Count > 0;
+            var samples = new List<float>();
             bool midShot = false;
-            while (Time.realtimeSinceStartup - t0 < 4f)
+            while (Time.realtimeSinceStartup - t0 < 5.2f)
             {
                 float v = LegPos(leg);
                 if (samples.Count == 0 || Math.Abs(samples[samples.Count - 1] - v) > 1e-4f) samples.Add(v);
                 if (!midShot && v > 0.2f && v < 0.8f) { Shot(shotPrefix + "anim-leg-mid"); midShot = true; r.legMid = v; }
                 yield return null;
             }
+            r.legMoving = lastMoving; r.legSeconds = lastMovingSeconds;
             r.legEnd = LegPos(leg);
             UIPartActionController.Instance.Deselect(true);
             r.legSteps = samples.Count(v => v > 0.02f && v < 0.98f);
-            L("BF5 " + tag + " leg: clicked [" + string.Join(",", got.ToArray()) + "], position " + p0.ToString("F2") + " -> " + string.Join(" ", samples.Select(v => v.ToString("F2")).ToArray()));
-            yield return PawButton(toScreen, panel, t => t.Contains("Extend") || t.Contains("Deploy"), tag + " panel", got);
-            int mids = 0; float nt;
+            L("BF5 " + tag + " leg: clicked [" + string.Join(",", got.ToArray()) + "], " + r.legMoving + " frame(s) with the leg's meshes moving over " + r.legSeconds.ToString("F2") + " s, position " + p0.ToString("F2") + " -> " + string.Join(" ", samples.Select(v => v.ToString("F2")).ToArray()));
+            // Sampled from before the right-click: the menu opens and the button is clicked inside the window.
+            StartCoroutine(MovingFrames(panel, 10f));
             t0 = Time.realtimeSinceStartup;
-            while (Time.realtimeSinceStartup - t0 < 5f) { PanelState(panel, out nt); if (nt > 0.02f && nt < 0.98f) mids++; yield return null; }
+            int mids = 0; float nt;
+            var pawRun = PawButton(toScreen, panel, t => t.Contains("Extend") || t.Contains("Deploy"), tag + " panel", got);
+            while (true)
+            {
+                PanelState(panel, out nt); if (nt > 0.02f && nt < 0.98f) mids++;
+                if (!pawRun.MoveNext()) break;
+                yield return pawRun.Current;
+            }
+            while (Time.realtimeSinceStartup - t0 < 10.2f) { PanelState(panel, out nt); if (nt > 0.02f && nt < 0.98f) mids++; yield return null; }
             string st = PanelState(panel, out nt);
-            r.panelEnd = st == "EXTENDED" && mids >= 3 ? 1 : 0;
+            r.panelMoving = lastMoving; r.panelSeconds = lastMovingSeconds;
+            r.panelEnd = st == "EXTENDED" ? 1 : 0;
             r.panelMids = mids;
-            L("BF5 " + tag + " panel: clicked [" + string.Join(",", got.ToArray()) + "], state " + st + ", " + mids + " in-between animation frames, anim time now " + nt.ToString("F2"));
+            L("BF5 " + tag + " panel: clicked [" + string.Join(",", got.ToArray()) + "], state " + st + ", " + mids + " in-between animation frames, " + r.panelMoving + " frame(s) with the panel's meshes moving over " + r.panelSeconds.ToString("F2") + " s, anim time now " + nt.ToString("F2"));
             Shot(shotPrefix + "anim-after");
             yield return Wait(1, "shot");
         }
@@ -285,7 +368,73 @@ public partial class ShipyardDevDriver
         static string CameraSet() => string.Join(",", Camera.allCameras.Where(c => c.enabled).Select(c => c.name).OrderBy(n => n).ToArray());
         /// <summary>Per rendering camera, the cloud/scatterer render components on it (EVE adds one per camera that draws clouds).</summary>
         static string CloudSet() => string.Join("; ", Camera.allCameras.Where(c => c.enabled).OrderBy(c => c.name).Select(c => c.name + ":" + string.Join("+",
-            c.GetComponents<Behaviour>().Select(b => b.GetType().Name).Where(n => n.IndexOf("Cloud", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("Scatter", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("Raymarch", StringComparison.OrdinalIgnoreCase) >= 0).OrderBy(n => n).ToArray())).ToArray());
+            c.GetComponents<Behaviour>().Where(b => b.enabled).Select(b => b.GetType().Name).Where(n => n.IndexOf("Cloud", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("Scatter", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("Raymarch", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("Shadow", StringComparison.OrdinalIgnoreCase) >= 0).OrderBy(n => n).ToArray())).ToArray());
+        /// <summary>Diagnostics: every enabled behaviour on each rendering camera.</summary>
+        static string CameraBehaviours() => string.Join("; ", Camera.allCameras.Where(c => c.enabled).OrderBy(c => c.name).Select(c => c.name + ":" + string.Join("+",
+            c.GetComponents<Behaviour>().Where(b => b.enabled).Select(b => b.GetType().Name).OrderBy(n => n).ToArray())).ToArray());
+
+        /// <summary>Diagnostics: EVE cloud layers' and scatterer sky nodes' per-frame state (by reflection; both mods optional).</summary>
+        static string VisualModState()
+        {
+            var sb = new System.Text.StringBuilder();
+            var fc = FlightCamera.fetch;
+            sb.Append("scene ").Append(HighLogic.LoadedScene).Append(" camAlt ").Append(fc != null ? fc.cameraAlt.ToString("F1") : "-")
+              .Append(" cam ").Append(fc != null ? fc.mainCamera.transform.position.ToString("F1") : "-").Append("; ");
+            Func<object, string, object> get = (o, n) =>
+            {
+                if (o == null) return null;
+                var t = o.GetType();
+                var f = AccessTools.Field(t, n); if (f != null) return f.GetValue(o);
+                var pr = AccessTools.Property(t, n); return pr != null ? pr.GetValue(o, null) : null;
+            };
+            sb.Append("quality shadowDist ").Append(QualitySettings.shadowDistance).Append(" cascades ").Append(QualitySettings.shadowCascades).Append(" pixelLights ").Append(QualitySettings.pixelLightCount)
+              .Append(" shadows ").Append(QualitySettings.shadows).Append(" proj ").Append(QualitySettings.shadowProjection).Append("; ");
+            foreach (var lt in UnityEngine.Object.FindObjectsOfType<Light>().Where(x => x.enabled && x.type == LightType.Directional))
+                sb.Append("dirlight ").Append(lt.name).Append(" i ").Append(lt.intensity.ToString("F3")).Append(" col ").Append(lt.color).Append(" shadows ").Append(lt.shadows).Append(" str ").Append(lt.shadowStrength).Append(" mask 0x").Append(lt.cullingMask.ToString("X")).Append(" rot ").Append(lt.transform.rotation.eulerAngles).Append("; ");
+            sb.Append("reflection ").Append(RenderSettings.defaultReflectionMode).Append(" custom ").Append(RenderSettings.customReflection != null ? RenderSettings.customReflection.name : "-")
+              .Append(" int ").Append(RenderSettings.reflectionIntensity).Append(" ambient ").Append(RenderSettings.ambientMode).Append(" ").Append(RenderSettings.ambientLight).Append(" x").Append(RenderSettings.ambientIntensity).Append("; ");
+            foreach (var rp in UnityEngine.Object.FindObjectsOfType<ReflectionProbe>())
+                sb.Append("probe ").Append(rp.name).Append(" en ").Append(rp.enabled).Append(" ").Append(rp.mode).Append(" ").Append(rp.refreshMode).Append(" mask 0x").Append(rp.cullingMask.ToString("X")).Append(" imp ").Append(rp.importance).Append("; ");
+            foreach (var fp in UnityEngine.Object.FindObjectsOfType<FlightReflectionProbe>())
+                sb.Append("FlightReflectionProbe en ").Append(fp.enabled).Append(" rendering ").Append(get(fp, "rendering")).Append(" turnOff ").Append(get(fp, "turnOff")).Append("; ");
+            foreach (var b in Resources.FindObjectsOfTypeAll<MonoBehaviour>())
+            {
+                if (b == null) continue;
+                var n = b.GetType().Name;
+                if (n == "CloudsPQS")
+                {
+                    var sphere = get(b, "sphere") as PQS;
+                    var rv = get(b, "layerRaymarchedVolume"); var l2 = get(b, "layer2D");
+                    sb.Append("CloudsPQS ").Append(b.name).Append(" en ").Append(b.isActiveAndEnabled).Append(" scaled ").Append(get(b, "scaled"))
+                      .Append(" sphereActive ").Append(sphere != null ? sphere.isActive.ToString() : "-")
+                      .Append(" rv ").Append(rv != null ? get(rv, "enabled") : "-").Append(" 2d ").Append(l2 != null ? get(l2, "enabled") : "-").Append("; ");
+                }
+                else if (n.Contains("RaymarchedVolumetricCloudsRenderer") || n == "SkyNode")
+                    sb.Append(n).Append(" on ").Append(b.name).Append(" en ").Append(b.isActiveAndEnabled)
+                      .Append(n == "SkyNode" ? " inScaled " + get(b, "inScaledSpace") : "").Append("; ");
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>Mean colours of a sky band (top of the screen) and a ground/craft region (lower middle), from one capture.</summary>
+        static Color[] lastRegions;
+        IEnumerator RegionMeans()
+        {
+            yield return new WaitForEndOfFrame();
+            var tex = ScreenCapture.CaptureScreenshotAsTexture();
+            var px = tex.GetPixels32();
+            int w = tex.width, h = tex.height;   // GetPixels rows start at the bottom
+            Color Mean(int x0, int x1, int y0, int y1)
+            {
+                long r = 0, g = 0, b = 0; int n = 0;
+                for (int y = y0; y < y1; y += 5) for (int x = x0; x < x1; x += 5) { var c = px[y * w + x]; r += c.r; g += c.g; b += c.b; n++; }
+                return new Color(r / (255f * n), g / (255f * n), b / (255f * n));
+            }
+            lastRegions = new[] { Mean(w / 20, w * 19 / 20, h * 80 / 100, h * 97 / 100), Mean(w / 5, w * 4 / 5, h * 5 / 100, h * 45 / 100) };
+            Destroy(tex);
+        }
+        static float ColDiff(Color a, Color b) => Mathf.Max(Mathf.Abs(a.r - b.r), Mathf.Max(Mathf.Abs(a.g - b.g), Mathf.Abs(a.b - b.b)));
+        static string Rgb(Color c) => c.r.ToString("F3") + "," + c.g.ToString("F3") + "," + c.b.ToString("F3");
 
         IEnumerator FocusKsp()
         {
@@ -352,6 +501,15 @@ public partial class ShipyardDevDriver
 
             // ---------------- stock VAB: animations, gizmos, and a 2-stage craft launched
             Step(M + " stock VAB");
+            // Earlier suites can leave a craft on the pad: the launch would then stop at KSP's "launch site not clear" check.
+            // Recover them first, the stock way (as the launch site dialog's Recover button does).
+            if (HighLogic.CurrentGame != null)
+            {
+                var fs = HighLogic.CurrentGame.flightState;
+                var onPad = fs.protoVessels.Where(x => x != null && x.situation == Vessel.Situations.PRELAUNCH || (x != null && (x.landedAt ?? "").Contains("LaunchPad"))).ToList();
+                L(M + " craft on the launch pad before the stock launch: [" + string.Join(", ", onPad.Select(x => x.vesselName).ToArray()) + "] (removed)");
+                foreach (var pv in onPad) fs.protoVessels.Remove(pv);
+            }
             stockEditorVisit = true;
             EditorDriver.StartEditor(EditorFacility.VAB);
             yield return WaitScene(GameScenes.EDITOR);
@@ -375,7 +533,10 @@ public partial class ShipyardDevDriver
             var dec = made[0];
             yield return PickAndAttach(EngineName, h => StackNodes(h, "bottom", dec, "top"), 0, made);
             { var eng = made[0]; yield return PickAndAttach(ProbeName, h => StackNodes(h, "bottom", eng, "top"), 0, made); }
-            yield return PickAndAttach(LegName, h => SurfaceOn(h, root, root.transform.right), 0, made);
+            // The leg on a side of the tank the camera sees (behind the tank, a right-click would hit the tank); the panel where the
+            // gizmo drags reach it.
+            var toCam = Vector3.ProjectOnPlane(EditorLogic.fetch.editorCamera.transform.position - root.transform.position, root.transform.up).normalized;
+            yield return PickAndAttach(LegName, h => SurfaceOn(h, root, Vector3.Cross(root.transform.up, toCam)), 0, made);
             var leg = made[0];
             yield return PickAndAttach(PanelName, h => SurfaceOn(h, root, -root.transform.right), 0, made);
             var panel = made[0];
@@ -416,12 +577,48 @@ public partial class ShipyardDevDriver
             yield return Wait(2, "flight camera");
             string flightCams = CameraSet(), flightClouds = CloudSet();
             HideUI(true); yield return null; yield return null;
+            for (int i = 0; i < 30; i++) yield return null;   // settled (the cloud renderer's temporal reprojection converges)
+            yield return RegionMeans();
+            var earlyRegions = lastRegions;
+            // Flight keeps settling for a while after the launch (EVE's cloud shadows and light volume fade in, wet surfaces dry):
+            // the reference is taken once flight itself no longer changes.
+            for (int k = 0; k < 6; k++)
+            {
+                yield return new WaitForSecondsRealtime(3);
+                yield return RegionMeans();
+                L(M + " flight settling: ground " + Rgb(lastRegions[1]) + " (sky " + Rgb(lastRegions[0]) + ")");
+                if (ColDiff(earlyRegions[1], lastRegions[1]) < 0.003f && k >= 1) break;
+                earlyRegions = lastRegions;
+            }
+            var flightRegions = lastRegions;
             Shot("bf5-view-flight");
+            L("BF5 visual mods (flight): " + VisualModState()); L("BF5 camera behaviours (flight): " + CameraBehaviours());
             yield return null; HideUI(false);
             yield return Wait(1, "shot");
             yield return OpenByMenu(M + " anim open");
-            HideUI(true); yield return null; yield return null;
+            HideUI(true);
+            // The same pose as the flight shot (the editor camera opens on the flight camera's pose), the build area hidden:
+            // the hosted view must be pixel-for-pixel the flight view (sky, clouds, ground, craft), within a tolerance.
+            DesignSession.Instance?.SetAreaVisible(false);
+            for (int i = 0; i < 60; i++) yield return null;
+            yield return RegionMeans();
+            var hostRegions = lastRegions;
+            EditorHost.IconLighting.Suspended = true;
+            for (int i = 0; i < 30; i++) yield return null;
+            yield return RegionMeans();
+            EditorHost.IconLighting.Suspended = false;
+            L(M + " view diag: icon lighting swap suspended: sky " + Rgb(lastRegions[0]) + " ground " + Rgb(lastRegions[1]));
+            Shot("bf5-view-hosted-noarea");
+            yield return null;
+            DesignSession.Instance?.SetAreaVisible(true);
+            yield return null; yield return null;
+            {
+                float sky = ColDiff(flightRegions[0], hostRegions[0]), ground = ColDiff(flightRegions[1], hostRegions[1]);
+                L(M + " view diff: camera moved " + (EditorHost.OpenCamAfter - EditorHost.OpenCamBefore).magnitude.ToString("F2") + " m; sky flight " + Rgb(flightRegions[0]) + " hosted " + Rgb(hostRegions[0]) + "; ground flight " + Rgb(flightRegions[1]) + " hosted " + Rgb(hostRegions[1]));
+                Check(sky < 0.03f && ground < 0.03f, M + " the hosted view looks like flight from the same pose (sky/clouds region diff " + sky.ToString("F3") + ", ground/craft region diff " + ground.ToString("F3") + ", tolerance 0.030)");
+            }
             Shot("bf5-view-hosted");
+            L("BF5 visual mods (hosted): " + VisualModState()); L("BF5 camera behaviours (hosted): " + CameraBehaviours());
             yield return Wait(1, "shot"); HideUI(false);
             string hostCams = CameraSet(), hostClouds = CloudSet();
             // Orbit the editor camera with a real right-drag and look again (a cloud pass left behind would show doubled).
@@ -452,11 +649,17 @@ public partial class ShipyardDevDriver
                 && Quaternion.Angle(rot0, yard.transform.rotation) < 1e-3f && res0.All(kv => Math.Abs(res1[kv.Key] - kv.Value) < 1e-9),
                 M + " the world stays frozen while the editor runs on normal time (UT " + (Planetarium.GetUniversalTime() - ut0) + " s, yard moved " + (yard.transform.position - pos0).magnitude.ToString("F5")
                 + " m, resources " + Fmt(res1) + ", timeScale " + Time.timeScale + ")");
-            Check(hostAnim.legEnd > 0.98f && stockAnim.legEnd > 0.98f && hostAnim.legSteps >= Math.Min(3, stockAnim.legSteps),
-                M + " a landing leg set to extended plays its extend animation as in the VAB (hosted " + hostAnim.legSteps + " in-between frames, end " + hostAnim.legEnd.ToString("F2")
-                + "; stock " + stockAnim.legSteps + ", end " + stockAnim.legEnd.ToString("F2") + ")");
-            Check(hostAnim.panelEnd > 0.5f && stockAnim.panelEnd > 0.5f,
-                M + " a solar panel set to extended plays its animation to Extended as in the VAB (hosted " + hostAnim.panelMids + " in-between frames, stock " + stockAnim.panelMids + ")");
+            // The stock VAB is the reference: whatever it does when "Start Extended" is clicked (KSP's ModuleWheelDeployment snaps
+            // a leg to its deployed pose in the editor), the hosted editor must do the same, measured the same way.
+            // Compared by how long the meshes visibly move (frame counts depend on the frame rate, which differs between the
+            // VAB and the hosted flight scene).
+            Check(stockAnim.legClicked && hostAnim.legClicked && hostAnim.legEnd > 0.98f && stockAnim.legEnd > 0.98f
+                    && Mathf.Abs(hostAnim.legSeconds - stockAnim.legSeconds) <= Mathf.Max(0.15f, stockAnim.legSeconds * 0.35f),
+                M + " a landing leg set to 'Start Extended' moves exactly as in the stock VAB (meshes moving for hosted " + hostAnim.legSeconds.ToString("F2") + " s / " + hostAnim.legMoving
+                + " frame(s), stock " + stockAnim.legSeconds.ToString("F2") + " s / " + stockAnim.legMoving + "; end hosted " + hostAnim.legEnd.ToString("F2") + ", stock " + stockAnim.legEnd.ToString("F2") + ")");
+            Check(hostAnim.panelEnd > 0.5f && stockAnim.panelEnd > 0.5f && stockAnim.panelSeconds > 0.3f && Mathf.Abs(hostAnim.panelSeconds - stockAnim.panelSeconds) <= stockAnim.panelSeconds * 0.35f,
+                M + " a solar panel set to extended plays its animation to Extended as in the VAB (meshes moving for hosted " + hostAnim.panelSeconds.ToString("F2") + " s / " + hostAnim.panelMoving
+                + " frame(s), stock " + stockAnim.panelSeconds.ToString("F2") + " s / " + stockAnim.panelMoving + ")");
             Check(hostAnim.offsetVisible && stockAnim.offsetVisible && hostAnim.offsetMove > 0.05f && stockAnim.offsetMove > 0.05f,
                 M + " key 2: the offset gizmo shows on the part and a real drag on a handle moves it, as in the VAB (hosted visible " + hostAnim.offsetVisible + " moved " + hostAnim.offsetMove.ToString("F3")
                 + " m; stock visible " + stockAnim.offsetVisible + " moved " + stockAnim.offsetMove.ToString("F3") + " m)");

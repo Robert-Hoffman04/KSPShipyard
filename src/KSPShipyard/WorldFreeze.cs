@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Collections.Generic;
 using System.Text;
 using KSPShipyard.Geometry;
@@ -32,6 +33,7 @@ namespace KSPShipyard
         private static readonly List<Behaviour> disabled = new List<Behaviour>();
         private static readonly List<ParticleSystem> paused = new List<ParticleSystem>();
         private static readonly HashSet<Vessel> held = new HashSet<Vessel>();
+        private static readonly List<string> skippedCamera = new List<string>();
 
         private static void Log(string s) => Debug.Log($"[{ShipyardVersion.Name}] world freeze: {s}");
 
@@ -45,9 +47,10 @@ namespace KSPShipyard
             Physics.autoSyncTransforms = true;   // the editor's raycasts see moved design parts without a physics step
             planetariumPause = Planetarium.fetch != null && Planetarium.fetch.pause;
             if (Planetarium.fetch != null) Planetarium.fetch.pause = true;
+            skippedCamera.Clear();
             HoldGlobals();
             foreach (var v in FlightGlobals.VesselsLoaded.ToArray()) Hold(v);
-            Log($"physics off, UT {Planetarium.GetUniversalTime():F2} held, {held.Count} loaded vessel(s): {disabled.Count} component(s) disabled, {paused.Count} particle system(s) paused");
+            Log($"physics off, UT {Planetarium.GetUniversalTime():F2} held, {held.Count} loaded vessel(s): {disabled.Count} component(s) disabled, {paused.Count} particle system(s) paused; camera components left running: [{string.Join(", ", skippedCamera.ToArray())}]; disabled: [{string.Join(", ", disabled.Select(b => b == null ? "-" : b.GetType().Name).Distinct().ToArray())}]");
         }
 
         private static void HoldGlobals()
@@ -64,6 +67,16 @@ namespace KSPShipyard
                 if (b == null || !b.enabled) continue;
                 if (!(b is MonoBehaviour || b is Animation || b is Animator)) continue;
                 if (b.GetType().Assembly == typeof(WorldFreeze).Assembly) continue;   // the build port (its menu entries, markers)
+                // The flight cameras can sit in the active vessel's hierarchy (the camera pivot follows the vessel): they and
+                // the render components mods put on them (EVE's cloud renderer, scatterer) keep running; the view isn't frozen.
+                if (b.GetComponentInParent<Camera>() != null || (FlightCamera.fetch != null && b.transform.IsChildOf(FlightCamera.fetch.transform)))
+                {
+                    if (!(b is Camera)) skippedCamera.Add(b.GetType().Name + " on " + b.name);
+                    continue;
+                }
+                // The vessel's reflection probe (FlightReflectionProbe: the sky/ground reflections on its parts) is rendering,
+                // not simulation: frozen, the parts lose their reflections and look different from flight.
+                if (b is FlightReflectionProbe) { skippedCamera.Add(b.GetType().Name + " on " + b.name); continue; }
                 var p = b.GetComponentInParent<Part>();
                 if (p != null && p.vessel != v) continue;   // design parts are never under a vessel; be safe anyway
                 b.enabled = false;

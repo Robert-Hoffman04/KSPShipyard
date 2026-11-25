@@ -131,8 +131,11 @@ public partial class ShipyardDevDriver
             Check(pl != null && pl.gameObject.activeInHierarchy, tag + ": KSP's part list is up");
             Check(el != null && el.exitBtn != null && el.exitBtn.gameObject.activeInHierarchy, tag + ": editor toolbar is up");
             var cams = Camera.allCameras.Select(c => c.name).ToList();
-            Check(!Camera.allCameras.Any(c => c.gameObject.scene.name == "editor" || (EditorCamera.Instance != null && c.transform.IsChildOf(EditorCamera.Instance.transform))),
-                tag + ": no editor camera renders (rendering [" + string.Join(", ", cams.ToArray()) + "])");
+            // The editor's gizmo camera (markerCam, gizmo layer only) is the one editor camera that renders, on purpose: the
+            // offset/rotate gizmos need it. Exactly one of it; every other editor camera stays off.
+            var editorCams = Camera.allCameras.Where(c => c.gameObject.scene.name == "editor" || (EditorCamera.Instance != null && c.transform.IsChildOf(EditorCamera.Instance.transform))).ToList();
+            Check(editorCams.Count(c => c.name != "markerCam") == 0 && editorCams.Count(c => c.name == "markerCam") == 1,
+                tag + ": no editor camera renders except the editor's gizmo camera markerCam (rendering [" + string.Join(", ", cams.ToArray()) + "])");
             int listeners = FindObjectsOfType<AudioListener>().Count(l => l.enabled);
             Check(listeners == 1, tag + ": one audio listener (" + listeners + ")");
             Check(FlightRenderState() == renderBefore, tag + ": flight cameras and render settings unchanged while open (visual mods see the same flight scene)");

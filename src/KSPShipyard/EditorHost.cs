@@ -900,6 +900,8 @@ namespace KSPShipyard
         /// </summary>
         public static class IconLighting
         {
+            /// <summary>Checks only: the swap is skipped (to measure that it leaves the world's look alone).</summary>
+            public static bool Suspended;
             public static int Layer = -1;
             private static bool have;
             private static UnityEngine.Rendering.AmbientMode mode;
@@ -917,9 +919,7 @@ namespace KSPShipyard
             private static UnityEngine.Rendering.SphericalHarmonicsL2 sProbe;
             private static readonly List<Light> lights = new List<Light>();
             private static readonly List<int> lightMasks = new List<int>();
-            private static readonly List<ReflectionProbe> probes = new List<ReflectionProbe>();
             private static Light[] allLights = new Light[0];
-            private static ReflectionProbe[] allProbes = new ReflectionProbe[0];
             private static float nextScan;
             public static readonly HashSet<string> Cameras = new HashSet<string>();
             public static string Summary = "";
@@ -956,12 +956,17 @@ namespace KSPShipyard
 
             private static void PreCull(Camera c)
             {
-                if (!have || active || !Hosting || !IsIconCamera(c)) return;
+                if (!have || active || !Hosting || Suspended || !IsIconCamera(c)) return;
                 if (Time.unscaledTime >= nextScan)
                 {
                     nextScan = Time.unscaledTime + 1f;
                     allLights = UnityEngine.Object.FindObjectsOfType<Light>();
-                    allProbes = UnityEngine.Object.FindObjectsOfType<ReflectionProbe>();
+                    // The icons use the editor's reflection (the default reflection set below) instead of flight's reflection
+                    // probes: their renderers stop sampling probes. The probes themselves are never toggled: switching a realtime
+                    // probe off and on every frame leaves it without its cubemap, and flight's parts and buildings lost their
+                    // reflections in the hosted view.
+                    foreach (var r in UnityEngine.Object.FindObjectsOfType<Renderer>())
+                        if (r.gameObject.layer == Layer && r.reflectionProbeUsage != UnityEngine.Rendering.ReflectionProbeUsage.Off) r.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
                 }
                 Cameras.Add(c.name);
                 active = true;
@@ -979,9 +984,6 @@ namespace KSPShipyard
                 foreach (var l in allLights)
                     if (l != null && l.enabled && (l.cullingMask & bit) != 0 && l.name != "PartList Light")
                     { lights.Add(l); lightMasks.Add(l.cullingMask); l.cullingMask &= ~bit; }
-                // Flight's reflection probes (the sky): the icons use the editor's reflection instead.
-                foreach (var p in allProbes)
-                    if (p != null && p.enabled) { probes.Add(p); p.enabled = false; }
             }
 
             private static void PostRender(Camera c)
@@ -999,8 +1001,6 @@ namespace KSPShipyard
                 RenderSettings.reflectionIntensity = sReflInt; RenderSettings.defaultReflectionMode = sReflMode; RenderSettings.customReflection = sRefl;
                 for (int i = 0; i < lights.Count; i++) if (lights[i] != null) lights[i].cullingMask = lightMasks[i];
                 lights.Clear(); lightMasks.Clear();
-                foreach (var p in probes) if (p != null) p.enabled = true;
-                probes.Clear();
             }
         }
 
