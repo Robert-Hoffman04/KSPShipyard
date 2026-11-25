@@ -506,7 +506,8 @@ public partial class ShipyardDevDriver
             if (HighLogic.CurrentGame != null)
             {
                 var fs = HighLogic.CurrentGame.flightState;
-                var onPad = fs.protoVessels.Where(x => x != null && x.situation == Vessel.Situations.PRELAUNCH || (x != null && (x.landedAt ?? "").Contains("LaunchPad"))).ToList();
+                // The same search KSP's launch-site check makes (ShipConstruction.FindVesselsLandedAt).
+                var onPad = ShipConstruction.FindVesselsLandedAt(fs, "LaunchPad").ToList();
                 L(M + " craft on the launch pad before the stock launch: [" + string.Join(", ", onPad.Select(x => x.vesselName).ToArray()) + "] (removed)");
                 foreach (var pv in onPad) fs.protoVessels.Remove(pv);
                 // Saved too: entering the editor from another scene reloads the game from the persistent save.

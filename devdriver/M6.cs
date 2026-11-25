@@ -367,8 +367,16 @@ public partial class ShipyardDevDriver
             if (M4cDesign == null) { Check(false, M + " orbit: the M4c design is available (run M4c)"); yield break; }
             yield return LaunchYard(orbitalYardCraft, "LaunchPad");
             var home = FlightGlobals.GetHomeBody();
-            FlightGlobals.fetch.SetShipOrbit(FlightGlobals.Bodies.IndexOf(home), 0, home.Radius + 100000, 0, 0, 0, 0, 0);
-            yield return Wait(12, "orbit settle");
+            // KSP's Set Orbit cheat can be undone when it lands while the craft is still settling on the pad (packing, clamps):
+            // set it again until the orbit holds (periapsis above the atmosphere).
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                FlightGlobals.fetch.SetShipOrbit(FlightGlobals.Bodies.IndexOf(home), 0, home.Radius + 100000, 0, 0, 0, 0, 0);
+                yield return Wait(12, "orbit settle");
+                var av = FlightGlobals.ActiveVessel;
+                L(M + " orbit set (attempt " + (attempt + 1) + "): " + (av != null ? av.situation + " PeA " + av.orbit.PeA.ToString("F0") + " ApA " + av.orbit.ApA.ToString("F0") : "no vessel"));
+                if (av != null && av.situation == Vessel.Situations.ORBITING && av.orbit.PeA > home.atmosphereDepth) break;
+            }
             yield return WarpToDay(FlightGlobals.ActiveVessel);
             yield return Wait(4, "after warp");
             port = Port(); vessel = port.vessel;
