@@ -660,8 +660,16 @@ namespace KSPShipyard
         [HarmonyPatch(typeof(GizmoOffset), nameof(GizmoOffset.SetCoordSystem))]
         private static class OffsetCoord { private static void Postfix(GizmoOffset __instance) => AlignWorldGizmo(__instance, __instance.CoordSpace); }
 
+        /// <summary>
+        /// The gizmos' Update is EVA construction's (it runs only when the loaded scene is flight): it moves the gizmo onto the
+        /// part's transform every frame and turns it to the EVA vessel's root. In the editor it does nothing, so the gizmo stays
+        /// on the point EditorLogic attached it to (the rotate gizmo on the attach node, not the part's origin). While hosted the
+        /// scene is flight, so it is skipped: the gizmos behave as in the VAB.
+        /// </summary>
+        private static bool GizmoUpdatePrefix() => !Hosting;
+
         [HarmonyPatch(typeof(GizmoOffset), "Update")]
-        private static class OffsetUpdate { private static void Postfix(GizmoOffset __instance) => AlignWorldGizmo(__instance, __instance.CoordSpace); }
+        private static class OffsetUpdate { private static bool Prefix() => GizmoUpdatePrefix(); }
 
         [HarmonyPatch(typeof(GizmoRotate), nameof(GizmoRotate.Attach))]
         private static class RotateAttach { private static void Postfix(GizmoRotate __result) => AlignWorldGizmo(__result, __result != null ? __result.CoordSpace : Space.Self); }
@@ -670,7 +678,7 @@ namespace KSPShipyard
         private static class RotateCoord { private static void Postfix(GizmoRotate __instance) => AlignWorldGizmo(__instance, __instance.CoordSpace); }
 
         [HarmonyPatch(typeof(GizmoRotate), "Update")]
-        private static class RotateUpdate { private static void Postfix(GizmoRotate __instance) => AlignWorldGizmo(__instance, __instance.CoordSpace); }
+        private static class RotateUpdate { private static bool Prefix() => GizmoUpdatePrefix(); }
 
         /// <summary>
         /// Kopernicus's asteroid spawner runs on real time (WaitForSecondsRealtime), so it would keep spawning and removing

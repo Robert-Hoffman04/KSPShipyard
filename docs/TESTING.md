@@ -70,7 +70,7 @@ Interaction checks use real OS mouse and keyboard input (`OsClick`, `OsKey`, `Os
 KSP window in front during a run.
 
 Skip a suite by creating `shipyard-dev-skip-<suite>` (m4a, m4b, m4c, m5, m6, bugfix, bugfix3,
-bugfix4, bugfix5, m7, m8) in `state/root-upper`. Remove every skip flag afterwards: a full run must run
+bugfix4, bugfix5, bugfix6, bugfix7, m7, m8) in `state/root-upper`. Remove every skip flag afterwards: a full run must run
 everything.
 
 If loading hangs or KSP exits, read `state/root-upper/KSP.log` straight away.

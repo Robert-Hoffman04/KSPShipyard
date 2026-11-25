@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3
+
+- Offset and rotate gizmos sit on the same point of the part as in the stock VAB and stay on it while the camera orbits and zooms:
+  - the editor's gizmo camera kept the VAB's off-centre projection (the view centre shifted right of the parts list), so every gizmo was drawn to the right of its part; it now uses the world camera's projection, pose and field of view, synced after every Update;
+  - the gizmos' own Update (EVA construction's, which runs whenever the loaded scene is flight) moved the rotate gizmo from the attach node to the part's origin and re-turned both gizmos every frame; it is skipped while the editor is hosted, as it does nothing in the VAB.
+
 ## 0.1.2
 
 - Design parts no longer show Waterfall plumes (for example the Near Future Launch Vehicles Orca): part modules' `Start` now runs in the editor context like their other Unity messages, so Waterfall (and any effect mod keyed on the scene) behaves as in the stock VAB.

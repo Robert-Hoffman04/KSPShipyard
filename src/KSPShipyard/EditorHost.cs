@@ -461,14 +461,45 @@ namespace KSPShipyard
                 {
                     markerCam.enabled = true;
                     Suppressed.Remove("camera markerCam");
+                    // In the VAB the gizmo camera shares the editor camera's off-centre projection (CameraOffCenter: the view's centre
+                    // shifted right of the parts list). The world is drawn here by the flight cameras with a centred projection, so
+                    // an off-centre gizmo camera draws the gizmo shifted sideways off its part: it takes the world camera's projection.
+                    var off = markerCam.GetComponent<CameraOffCenter>();
+                    markerOffCenter = off != null ? $"off-centre projection x {off.x:F3} y {off.y:F3} {(off.enabled ? "on" : "off")}" : "no off-centre projection";
+                    if (off != null) off.enabled = false;
+                    markerCam.rect = new Rect(0, 0, 1, 1);
+                    markerCam.ResetProjectionMatrix();
+                    SyncMarkerCam();
                     float top = float.MinValue;
                     if (FlightCamera.fetch != null) foreach (var c in FlightCamera.fetch.cameras) if (c != null) top = Mathf.Max(top, c.depth);
                     if (top != float.MinValue && markerCam.depth <= top) markerCam.depth = top + 1;
-                    Log($"editor gizmo camera '{markerCam.name}' renders (layers 0x{markerCam.cullingMask:X}, depth {markerCam.depth}, parent {(markerCam.transform.parent != null ? markerCam.transform.parent.name : "-")})");
+                    Log($"editor gizmo camera '{markerCam.name}' renders (layers 0x{markerCam.cullingMask:X}, depth {markerCam.depth}, {markerOffCenter} -> the world camera's projection, parent {(markerCam.transform.parent != null ? markerCam.transform.parent.name : "-")})");
                 }
                 else Debug.LogWarning($"[{ShipyardVersion.Name}] hosted editor: the editor's gizmo camera (markerCam) was not found");
             }
             private Camera markerCam;
+            private string markerOffCenter = "";
+
+            /// <summary>The gizmo camera sees exactly what the world camera sees: same pose, field of view and aspect.</summary>
+            private void SyncMarkerCam()
+            {
+                if (markerCam == null || FlightCamera.fetch == null || FlightCamera.fetch.mainCamera == null) return;
+                var wc = FlightCamera.fetch.mainCamera;
+                markerCam.transform.SetPositionAndRotation(wc.transform.position, wc.transform.rotation);
+                markerCam.fieldOfView = wc.fieldOfView;
+                markerCam.aspect = wc.aspect;
+            }
+
+            /// <summary>
+            /// After every Update (VABCamera/SPHCamera move the editor camera in theirs, in no fixed order with ours): the world
+            /// cameras and the gizmo camera take this frame's editor camera pose, so the gizmo never trails its part by a frame.
+            /// </summary>
+            private void LateUpdate()
+            {
+                if (!Hosting || !Ready || editorCam == null || FlightCamera.fetch == null) return;
+                FlightCamera.fetch.transform.SetPositionAndRotation(editorCam.transform.position, editorCam.transform.rotation);
+                SyncMarkerCam();
+            }
             internal static readonly List<Camera> hiddenMarkerCams = new List<Camera>();
 
             private static readonly FieldInfo vabDistance = AccessTools.Field(typeof(VABCamera), "distance");
@@ -582,11 +613,7 @@ namespace KSPShipyard
                     editorCam.fieldOfView = fc.mainCamera.fieldOfView;
                     editorCam.nearClipPlane = fc.mainCamera.nearClipPlane;
                     editorCam.farClipPlane = fc.mainCamera.farClipPlane;
-                    if (markerCam != null)
-                    {
-                        if (markerCam.transform.parent != editorCam.transform) markerCam.transform.SetPositionAndRotation(editorCam.transform.position, editorCam.transform.rotation);
-                        markerCam.fieldOfView = fc.mainCamera.fieldOfView;
-                    }
+                    SyncMarkerCam();
                 }
             }
 
