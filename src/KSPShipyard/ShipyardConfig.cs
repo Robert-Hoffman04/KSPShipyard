@@ -58,6 +58,23 @@ namespace KSPShipyard
                         s.Materials.Add(spec);
                 }
             }
+
+            var subs = n.GetNodes("SUBSTITUTE");
+            if (subs.Length > 0)
+            {
+                s.Substitutes = new List<SubstituteSpec>();
+                foreach (var m in subs)
+                {
+                    var spec = new SubstituteSpec { Resource = m.GetValue("resource"), PayWith = m.GetValue("payWith") };
+                    double f = -1;
+                    Read(m, "factor", ref f);
+                    spec.Factor = f;
+                    if (string.IsNullOrEmpty(spec.Resource) || string.IsNullOrEmpty(spec.PayWith) || f < 0)
+                        Debug.LogWarning($"[{ShipyardVersion.Name}] SUBSTITUTE needs resource, payWith and factor >= 0; ignored");
+                    else
+                        s.Substitutes.Add(spec);
+                }
+            }
         }
 
         private static bool Read(ConfigNode n, string key, ref double field)

@@ -15,6 +15,8 @@ namespace KSPShipyard
         public double DryMass;
         public Dictionary<string, double> Materials = new Dictionary<string, double>();
         public Dictionary<string, double> Contained = new Dictionary<string, double>();
+        /// <summary>Contained resources split by the SUBSTITUTE rules (SolidFuel → Ore ×2 by default).</summary>
+        public SubstituteResult Substitutes = new SubstituteResult();
         public Dictionary<string, double> Total = new Dictionary<string, double>();
         public string MaterialError;
         public double WorkHours;
@@ -431,7 +433,8 @@ namespace KSPShipyard
             var mat = JobRules.MaterialCost(s, c.DryMass, name => PartResourceLibrary.Instance?.GetDefinition(name)?.density ?? 0);
             c.MaterialError = mat.Error;
             c.Materials = mat.Amounts;
-            c.Total = JobRules.TotalCost(c.Materials, c.Contained);
+            c.Substitutes = JobRules.ApplySubstitutes(s, c.Contained);
+            c.Total = JobRules.TotalCost(c.Materials, c.Substitutes);
             c.WorkHours = parts.Count == 0 ? 0 : JobRules.WorkHours(s, c.DryMass, c.PartCount);
             c.Rate = JobRules.Rate(s, ctx.EngineerLevels);
             c.EstimatedHours = JobRules.EstimatedHours(c.WorkHours, 0, c.Rate);

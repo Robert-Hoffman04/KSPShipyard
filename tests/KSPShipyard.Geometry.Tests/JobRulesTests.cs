@@ -127,5 +127,35 @@ namespace KSPShipyard.Geometry.Tests
         {
             Assert.Equal(1 + 3, JobRules.Rate(new ShipyardSettings(), new[] { 0, 2 }), 9);
         }
+    
+        [Fact]
+        public void SolidFuelCostsTwiceItsUnitsInOreByDefault()
+        {
+            var s = new ShipyardSettings();
+            var contained = new Dictionary<string, double> { ["SolidFuel"] = 300, ["LiquidFuel"] = 90 };
+            var sub = JobRules.ApplySubstitutes(s, contained);
+            Assert.False(sub.Direct.ContainsKey("SolidFuel"));
+            Assert.Equal(90, sub.Direct["LiquidFuel"], 9);
+            Assert.Equal(600, sub.Charged["Ore"], 9);
+            Assert.Equal("Ore", sub.Rules["SolidFuel"].PayWith);
+            var total = JobRules.TotalCost(new Dictionary<string, double> { ["Ore"] = 100 }, sub);
+            Assert.Equal(700, total["Ore"], 9);
+            Assert.False(total.ContainsKey("SolidFuel"));
+            Assert.Equal(90, total["LiquidFuel"], 9);
+        }
+
+        [Fact]
+        public void SubstituteIsConfigurable()
+        {
+            var s = new ShipyardSettings();
+            s.Substitutes.Clear();
+            s.Substitutes.Add(new SubstituteSpec { Resource = "XenonGas", PayWith = "Metal", Factor = 0.5 });
+            var sub = JobRules.ApplySubstitutes(s, new Dictionary<string, double> { ["SolidFuel"] = 10, ["XenonGas"] = 8 });
+            Assert.Equal(10, sub.Direct["SolidFuel"], 9);
+            Assert.Equal(4, sub.Charged["Metal"], 9);
+            var none = JobRules.ApplySubstitutes(new ShipyardSettings { Substitutes = new List<SubstituteSpec>() }, new Dictionary<string, double> { ["SolidFuel"] = 5 });
+            Assert.Equal(5, none.Direct["SolidFuel"], 9);
+            Assert.Empty(none.Charged);
+        }
     }
 }

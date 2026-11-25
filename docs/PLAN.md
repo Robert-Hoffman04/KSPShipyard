@@ -231,6 +231,22 @@ A job costs the sum of:
 2. **Contained resources:** every resource the design holds, in the exact amount set in the
    editor. A full tank costs a full tank's worth of that resource from the construction craft.
    An empty tank costs none.
+3. **Non-transferable resources (user decision, 2026-11-24):** "Solid Fuel should be handled
+   separately from most resources, since in stock KSP it's not transferable or manufacturable
+   on site. Just use twice that amount of Ore for now."
+   - SolidFuel in the design is **not** taken from the construction craft's SolidFuel. It costs
+     2 × its units of **Ore**, added to the Ore material cost. Refunds return that Ore.
+   - The Shipyard panel's resource list shows it as e.g. "SolidFuel → Ore (2×)".
+   - Configured like materials, so other non-transferable resources can be added later:
+
+   ```
+   SUBSTITUTE
+   {
+       resource = SolidFuel
+       payWith = Ore
+       factor = 2
+   }
+   ```
 
 ### 9.2 Charging, cancelling and refunds
 
@@ -311,7 +327,7 @@ a separate vessel held by a temporary fixed joint, released with a *Release* act
 
 `groundBuildHeight`, `groundTolerance`, `orbitalTolerance`, `groundMarkerRange`,
 `workBaseHours`, `workHoursPerTonne`, `workHoursPerPart`, `engineerRate`,
-and `MATERIAL` nodes (§9.1).
+and `MATERIAL` and `SUBSTITUTE` nodes (§9.1).
 
 ## 12. Compatibility and risks
 

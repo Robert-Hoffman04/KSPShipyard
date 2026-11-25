@@ -11,6 +11,15 @@ namespace KSPShipyard.Geometry
         public double? UnitsPerTonne;
     }
 
+    /// <summary>One SUBSTITUTE node (PLAN §9.1): a contained resource that can't be transferred or made on site
+    /// (stock: SolidFuel) is not taken from the construction craft; it costs Factor units of PayWith per unit instead.</summary>
+    public sealed class SubstituteSpec
+    {
+        public string Resource;
+        public string PayWith;
+        public double Factor;
+    }
+
     /// <summary>Mirror of KSPSHIPYARD_SETTINGS (PLAN §11). Defaults match KSPShipyard.cfg.</summary>
     public sealed class ShipyardSettings
     {
@@ -26,6 +35,21 @@ namespace KSPShipyard.Geometry
         {
             new MaterialSpec { Resource = "Ore", TonnesPerTonne = 1 },
         };
+        public List<SubstituteSpec> Substitutes = new List<SubstituteSpec>
+        {
+            new SubstituteSpec { Resource = "SolidFuel", PayWith = "Ore", Factor = 2 },
+        };
+    }
+
+    /// <summary>The design's contained resources split by the SUBSTITUTE rules.</summary>
+    public sealed class SubstituteResult
+    {
+        /// <summary>Contained resources taken as they are from the construction craft.</summary>
+        public Dictionary<string, double> Direct { get; } = new Dictionary<string, double>();
+        /// <summary>PayWith resource → units charged for substituted resources.</summary>
+        public Dictionary<string, double> Charged { get; } = new Dictionary<string, double>();
+        /// <summary>Substituted resource → the rule applied (for display).</summary>
+        public Dictionary<string, SubstituteSpec> Rules { get; } = new Dictionary<string, SubstituteSpec>();
     }
 
     public sealed class MaterialCostResult
@@ -84,6 +108,42 @@ namespace KSPShipyard.Geometry
             }
             if (errors.Count > 0) { r.Amounts.Clear(); r.Error = string.Join("; ", errors); }
             return r;
+        }
+
+        /// <summary>Splits contained resources: those with a SUBSTITUTE rule are charged as Factor·units of PayWith.</summary>
+        public static SubstituteResult ApplySubstitutes(ShipyardSettings s, IReadOnlyDictionary<string, double> contained)
+        {
+            var r = new SubstituteResult();
+            if (contained == null) return r;
+            foreach (var kv in contained)
+            {
+                SubstituteSpec rule = null;
+                if (s?.Substitutes != null)
+                    foreach (var sub in s.Substitutes)
+                        if (sub != null && sub.Resource == kv.Key && !string.IsNullOrEmpty(sub.PayWith) && sub.PayWith != sub.Resource && sub.Factor >= 0) { rule = sub; break; }
+                if (rule == null)
+                {
+                    r.Direct.TryGetValue(kv.Key, out double d);
+                    r.Direct[kv.Key] = d + kv.Value;
+                    continue;
+                }
+                r.Rules[kv.Key] = rule;
+                r.Charged.TryGetValue(rule.PayWith, out double prev);
+                r.Charged[rule.PayWith] = prev + rule.Factor * kv.Value;
+            }
+            return r;
+        }
+
+        /// <summary>Total job cost with SUBSTITUTE rules: materials + directly taken contained resources + substitutes.</summary>
+        public static Dictionary<string, double> TotalCost(IReadOnlyDictionary<string, double> materials, SubstituteResult contained)
+        {
+            var t = TotalCost(materials, (IReadOnlyDictionary<string, double>)contained.Direct);
+            foreach (var kv in contained.Charged)
+            {
+                t.TryGetValue(kv.Key, out double prev);
+                t[kv.Key] = prev + kv.Value;
+            }
+            return t;
         }
 
         /// <summary>Total job cost: materials plus the resources the design contains.</summary>

@@ -168,10 +168,20 @@ namespace KSPShipyard
             {
                 ctx.Available.TryGetValue(kv.Key, out double have);
                 bool ok = kv.Value <= have + JobRules.AmountEpsilon;
-                string why = c.Materials.ContainsKey(kv.Key) ? (c.Contained.ContainsKey(kv.Key) ? "material + contained" : "material") : "contained";
+                var parts = new List<string>();
+                if (c.Materials.ContainsKey(kv.Key)) parts.Add("material");
+                if (c.Substitutes.Direct.ContainsKey(kv.Key)) parts.Add("contained");
+                foreach (var sub in c.Substitutes.Rules.Values.Where(r => r.PayWith == kv.Key)) parts.Add("for " + sub.Resource);
+                string why = string.Join(" + ", parts.ToArray());
                 keys.Append("\n  " + kv.Key + " " + Grey("(" + why + ")"));
                 string v = N(kv.Value) + " / " + N(have);
                 vals.Append("\n" + (ok ? v : C(Bad, v)));
+            }
+            foreach (var kv in c.Substitutes.Rules.OrderBy(k => k.Key))
+            {
+                c.Contained.TryGetValue(kv.Key, out double units);
+                keys.Append("\n  " + kv.Key + " \u2192 " + kv.Value.PayWith + " (" + N(kv.Value.Factor) + "\u00d7) " + Grey("(not transferable)"));
+                vals.Append("\n" + N(units) + " \u2192 " + N(kv.Value.Factor * units) + " " + kv.Value.PayWith);
             }
             Set("resources", keys.ToString(), vals.ToString());
             string area = s.Volume == null ? C(Bad, "not valid")
