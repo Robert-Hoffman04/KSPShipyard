@@ -309,6 +309,8 @@ namespace KSPShipyard
                 Log("render state before open: " + RenderDump());
                 Problems.Clear();
                 Suppressed.Clear();
+                OpeningPanelMoves.Clear();
+                readyFrame = int.MaxValue - 100;
                 Hosting = true;
                 Ready = false;
                 Application.logMessageReceived += OnLog;
@@ -376,6 +378,7 @@ namespace KSPShipyard
                 Ready = EditorLogic.fetch != null && EditorLogic.RootPart != null;
                 if (Ready)
                 {
+                    readyFrame = Time.frameCount;
                     PlaceRoot();
                     PoseFromFlightCamera();
                     var session = new GameObject("KSPShipyard design session");
@@ -614,6 +617,7 @@ namespace KSPShipyard
             private void Restore(StringBuilder report)
             {
                 var s = saved;
+                IconLighting.Disable();
                 ShowFlightUi(s, report);   // no-op when the close already swapped the UI
                 int cols = 0;
                 foreach (var c in s.disabledColliders) if (c != null) { c.enabled = true; cols++; }
@@ -707,6 +711,7 @@ namespace KSPShipyard
                 {
                     // Flight torn down while hosted (scene change): drop everything; the next scene starts clean anyway.
                     Application.logMessageReceived -= OnLog;
+                    IconLighting.Disable();
                     Hosting = false; Ready = false; Port = null;
                     if (saved != null)
                     {
@@ -833,8 +838,125 @@ namespace KSPShipyard
             // Before the first frame renders: the editor's cameras, audio listener and lights never run in flight.
             foreach (var g in scene.GetRootGameObjects()) Runner.Neutralise(g);
             CreateBounds();
+            IconLighting.Capture(scene);
+            IconLighting.Enable();
             // The editor's UI now exists (its spawners ran in Awake): flight's UI goes in this same frame.
             if (saved != null && !saved.uiHidden) HideFlightUi(saved, true);
+        }
+
+        // ---------------------------------------------------------------- part icon lighting
+
+        /// <summary>
+        /// The parts list's icons are 3D part models on the UIAdditional layer, drawn by the UI camera. In stock they're lit by the
+        /// editor scene: its lighting settings (ambient), the VAB/SPH reflection cubemap and the editor's "PartList Light". Hosted,
+        /// the active scene is flight's, so they'd get flight's ambient, its reflection probes (the blue sky) and every flight light
+        /// whose mask includes UIAdditional (sun, vessel lights). For the cameras that draw that layer (and no world layers) the
+        /// editor scene's lighting is swapped in for the duration of their render, and restored right after; the world is unchanged.
+        /// </summary>
+        public static class IconLighting
+        {
+            public static int Layer = -1;
+            private static bool have;
+            private static UnityEngine.Rendering.AmbientMode mode;
+            private static Color amb, sky, eq, gnd;
+            private static float ambInt, reflInt;
+            private static Cubemap refl;
+            private static UnityEngine.Rendering.SphericalHarmonicsL2 probe;
+            // during a render
+            private static bool active;
+            private static UnityEngine.Rendering.AmbientMode sMode;
+            private static Color sAmb, sSky, sEq, sGnd;
+            private static float sAmbInt, sReflInt;
+            private static UnityEngine.Rendering.DefaultReflectionMode sReflMode;
+            private static Cubemap sRefl;
+            private static UnityEngine.Rendering.SphericalHarmonicsL2 sProbe;
+            private static readonly List<Light> lights = new List<Light>();
+            private static readonly List<int> lightMasks = new List<int>();
+            private static readonly List<ReflectionProbe> probes = new List<ReflectionProbe>();
+            private static Light[] allLights = new Light[0];
+            private static ReflectionProbe[] allProbes = new ReflectionProbe[0];
+            private static float nextScan;
+            public static readonly HashSet<string> Cameras = new HashSet<string>();
+            public static string Summary = "";
+
+            /// <summary>Reads the editor scene's own lighting settings (active for a moment) and the facility's reflection cubemap.</summary>
+            public static void Capture(Scene editor)
+            {
+                Layer = LayerMask.NameToLayer("UIAdditional");
+                var prev = SceneManager.GetActiveScene();
+                if (!editor.IsValid() || !SceneManager.SetActiveScene(editor)) { have = false; return; }
+                mode = RenderSettings.ambientMode; amb = RenderSettings.ambientLight; sky = RenderSettings.ambientSkyColor;
+                eq = RenderSettings.ambientEquatorColor; gnd = RenderSettings.ambientGroundColor; ambInt = RenderSettings.ambientIntensity;
+                reflInt = RenderSettings.reflectionIntensity; probe = RenderSettings.ambientProbe;
+                SceneManager.SetActiveScene(prev);
+                refl = null;
+                foreach (var g in editor.GetRootGameObjects())
+                {
+                    var vab = g.GetComponentInChildren<VABCamera>(true);
+                    var sph = g.GetComponentInChildren<SPHCamera>(true);
+                    if (Facility == EditorFacility.SPH && sph != null) refl = sph.SPHReflection;
+                    else if (vab != null) refl = vab.VABReflection;
+                    if (refl != null) break;
+                }
+                have = true;
+                Summary = $"editor ambient {mode} {amb} int {ambInt}, reflection {(refl != null ? refl.name : "none")} x{reflInt}";
+                Log("part icon lighting: " + Summary);
+            }
+
+            public static void Enable() { Camera.onPreCull -= PreCull; Camera.onPostRender -= PostRender; Camera.onPreCull += PreCull; Camera.onPostRender += PostRender; Cameras.Clear(); }
+            public static void Disable() { Camera.onPreCull -= PreCull; Camera.onPostRender -= PostRender; Restore(); have = false; }
+
+            private static bool IsIconCamera(Camera c) =>
+                c != null && Layer >= 0 && (c.cullingMask & (1 << Layer)) != 0 && (c.cullingMask & 1) == 0;
+
+            private static void PreCull(Camera c)
+            {
+                if (!have || active || !Hosting || !IsIconCamera(c)) return;
+                if (Time.unscaledTime >= nextScan)
+                {
+                    nextScan = Time.unscaledTime + 1f;
+                    allLights = UnityEngine.Object.FindObjectsOfType<Light>();
+                    allProbes = UnityEngine.Object.FindObjectsOfType<ReflectionProbe>();
+                }
+                Cameras.Add(c.name);
+                active = true;
+                sMode = RenderSettings.ambientMode; sAmb = RenderSettings.ambientLight; sSky = RenderSettings.ambientSkyColor;
+                sEq = RenderSettings.ambientEquatorColor; sGnd = RenderSettings.ambientGroundColor; sAmbInt = RenderSettings.ambientIntensity;
+                sReflInt = RenderSettings.reflectionIntensity; sReflMode = RenderSettings.defaultReflectionMode; sRefl = RenderSettings.customReflection;
+                sProbe = RenderSettings.ambientProbe;
+                RenderSettings.ambientMode = mode; RenderSettings.ambientLight = amb; RenderSettings.ambientSkyColor = sky;
+                RenderSettings.ambientEquatorColor = eq; RenderSettings.ambientGroundColor = gnd; RenderSettings.ambientIntensity = ambInt;
+                RenderSettings.ambientProbe = probe;
+                RenderSettings.reflectionIntensity = reflInt;
+                if (refl != null) { RenderSettings.defaultReflectionMode = UnityEngine.Rendering.DefaultReflectionMode.Custom; RenderSettings.customReflection = refl; }
+                int bit = 1 << Layer;
+                // Only the editor's own icon light ("PartList Light") lights the icons.
+                foreach (var l in allLights)
+                    if (l != null && l.enabled && (l.cullingMask & bit) != 0 && l.name != "PartList Light")
+                    { lights.Add(l); lightMasks.Add(l.cullingMask); l.cullingMask &= ~bit; }
+                // Flight's reflection probes (the sky): the icons use the editor's reflection instead.
+                foreach (var p in allProbes)
+                    if (p != null && p.enabled) { probes.Add(p); p.enabled = false; }
+            }
+
+            private static void PostRender(Camera c)
+            {
+                if (active && IsIconCamera(c)) Restore();
+            }
+
+            private static void Restore()
+            {
+                if (!active) return;
+                active = false;
+                RenderSettings.ambientMode = sMode; RenderSettings.ambientLight = sAmb; RenderSettings.ambientSkyColor = sSky;
+                RenderSettings.ambientEquatorColor = sEq; RenderSettings.ambientGroundColor = sGnd; RenderSettings.ambientIntensity = sAmbInt;
+                RenderSettings.ambientProbe = sProbe;
+                RenderSettings.reflectionIntensity = sReflInt; RenderSettings.defaultReflectionMode = sReflMode; RenderSettings.customReflection = sRefl;
+                for (int i = 0; i < lights.Count; i++) if (lights[i] != null) lights[i].cullingMask = lightMasks[i];
+                lights.Clear(); lightMasks.Clear();
+                foreach (var p in probes) if (p != null) p.enabled = true;
+                probes.Clear();
+            }
         }
 
         /// <summary>Editor space (where VABCamera/SPHCamera work: up = +Y, origin at the floor centre) to world, through the port frame.</summary>
@@ -880,6 +1002,15 @@ namespace KSPShipyard
 
         /// <summary>Unscaled while hosted, capped like Time.deltaTime (Time.maximumDeltaTime) so a scene-load hitch doesn't finish
         /// the editor's panel slides in one frame.</summary>
+        /// <summary>Panel transitions (UIPanelTransition): finish in one step while the editor opens (see PanelsStartInEndState).</summary>
+        internal static float PanelDeltaTime => Opening ? 1e6f : DeltaTime;
+
+        /// <summary>The hosted editor is opening: from the request until a few frames after it is ready.</summary>
+        public static bool Opening => Hosting && runner != null && !runner.closing && (!Ready || Time.frameCount <= readyFrame + 5);
+        private static int readyFrame = int.MaxValue - 100;
+        /// <summary>Panel transitions started while opening (for checks).</summary>
+        public static readonly List<string> OpeningPanelMoves = new List<string>();
+
         internal static float DeltaTime => Hosting ? Mathf.Min(Time.unscaledDeltaTime, Mathf.Min(Time.maximumDeltaTime, 1f / 30f)) : Time.deltaTime;
     }
 }

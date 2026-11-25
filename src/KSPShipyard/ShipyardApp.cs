@@ -180,7 +180,7 @@ namespace KSPShipyard
             foreach (var kv in c.Substitutes.Rules.OrderBy(k => k.Key))
             {
                 c.Contained.TryGetValue(kv.Key, out double units);
-                keys.Append("\n  " + kv.Key + " \u2192 " + kv.Value.PayWith + " (" + N(kv.Value.Factor) + "\u00d7) " + Grey("(not transferable)"));
+                keys.Append("\n  " + kv.Key + " \u2192 " + kv.Value.PayWith + " (" + kv.Value.Factor.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "\u00d7) " + Grey("(not transferable)"));
                 vals.Append("\n" + N(units) + " \u2192 " + N(kv.Value.Factor * units) + " " + kv.Value.PayWith);
             }
             Set("resources", keys.ToString(), vals.ToString());

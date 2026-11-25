@@ -85,7 +85,11 @@ namespace KSPShipyard
                 {
                     bool sph = EditorDriver.editorFacility == EditorFacility.SPH;
                     el.symmetryMethod = sph ? SymmetryMethod.Mirror : SymmetryMethod.Radial;
-                    el.vesselRotation = sph ? Quaternion.Euler(90f, 0f, 0f) : Quaternion.identity;
+                    // The editor's world axes are the port frame's (up = the port's outward axis): new parts' default orientation and
+                    // the WASDQE rotation axes (EditorLogicBase.partRotationInputUpdate, relative to vesselRotation) are the VAB's/SPH's,
+                    // relative to the build port.
+                    var stock = sph ? Quaternion.Euler(90f, 0f, 0f) : Quaternion.identity;
+                    el.vesselRotation = EditorHost.Frame != null ? EditorHost.Frame.rotation * stock : stock;
                 }
                 Log("EditorDriver.Start skipped (no save reload, no launch-site setup, no scenery wait)");
                 __result = Empty();
@@ -154,14 +158,43 @@ namespace KSPShipyard
             Debug.Log($"[{ShipyardVersion.Name}] hosted editor: unscaled time while hosted in {string.Join(", ", names.ToArray())}");
         }
 
-        private static IEnumerable<CodeInstruction> DeltaTimeTranspiler(IEnumerable<CodeInstruction> code)
+        private static IEnumerable<CodeInstruction> DeltaTimeTranspiler(IEnumerable<CodeInstruction> code, MethodBase __originalMethod)
         {
             var getter = AccessTools.PropertyGetter(typeof(Time), nameof(Time.deltaTime));
-            var ours = AccessTools.PropertyGetter(typeof(EditorHost), nameof(EditorHost.DeltaTime));
+            var dt = __originalMethod.DeclaringType;
+            bool panel = dt != null && (dt == typeof(KSP.UI.UIPanelTransition) || dt == typeof(KSP.UI.UIPanelTransitionRTScaler)
+                || dt.DeclaringType == typeof(KSP.UI.UIPanelTransition) || dt.DeclaringType == typeof(KSP.UI.UIPanelTransitionRTScaler));
+            var ours = AccessTools.PropertyGetter(typeof(EditorHost), panel ? nameof(EditorHost.PanelDeltaTime) : nameof(EditorHost.DeltaTime));
             foreach (var ci in code)
             {
                 if (ci.Calls(getter)) ci.operand = ours;
                 yield return ci;
+            }
+        }
+
+        /// <summary>
+        /// In stock the editor UI's opening panel moves (the cargo panel going out, the parts list coming in) happen behind the
+        /// loading screen, so the first frame you see has every panel in its end state. While the hosted editor opens (no loading
+        /// screen: the live world shows), a panel transition shows its end position at once and its slide finishes on its next step
+        /// (PanelDeltaTime), with all of its completion effects.
+        /// </summary>
+        [HarmonyPatch(typeof(KSP.UI.UIPanelTransition), nameof(KSP.UI.UIPanelTransition.Transition), new[] { typeof(string), typeof(System.Action) })]
+        private static class PanelsStartInEndState
+        {
+            private static readonly AccessTools.FieldRef<KSP.UI.UIPanelTransition, Vector2> panelPosition =
+                AccessTools.FieldRefAccess<KSP.UI.UIPanelTransition, Vector2>("panelPosition");
+
+            private static void Postfix(KSP.UI.UIPanelTransition __instance, string stateName)
+            {
+                if (!EditorHost.Opening || __instance.panelTransform == null || __instance.states == null) return;
+                foreach (var st in __instance.states)
+                    if (st != null && st.name == stateName)
+                    {
+                        __instance.panelTransform.anchoredPosition = st.position;
+                        panelPosition(__instance) = st.position;
+                        EditorHost.OpeningPanelMoves.Add(__instance.name + "→" + stateName);
+                        return;
+                    }
             }
         }
 
@@ -296,16 +329,19 @@ namespace KSPShipyard
             private static void Postfix(ref Part __result)
             {
                 if (!Hosting || __result == null) return;
-                var el = EditorLogic.fetch;
-                if (__result == EditorLogic.RootPart || el == null || el.ship == null || !el.ship.parts.Contains(__result)) __result = null;
+                if (!IsDesignPart(__result)) __result = null;
             }
         }
 
-        /// <summary>A design part (not the root, which is the real build port, and never a flight part).</summary>
+        /// <summary>A design part (not the root, which is the real build port, and never a flight part). Loose parts dropped
+        /// unattached count too: in stock they aren't in the ship but stay pickable (and open part menus).</summary>
         internal static bool IsDesignPart(Part p)
         {
             var el = EditorLogic.fetch;
-            return p != null && p != EditorLogic.RootPart && el != null && el.ship != null && el.ship.parts.Contains(p);
+            if (p == null || p == EditorLogic.RootPart || el == null || el.ship == null) return false;
+            if (el.ship.parts.Contains(p)) return true;
+            // Flight parts belong to a loaded vessel; editor parts have none.
+            return p.vessel == null || !FlightGlobals.VesselsLoaded.Contains(p.vessel);
         }
 
         /// <summary>While hosted only design parts open part menus: the build port (the proxy root on it) and the construction

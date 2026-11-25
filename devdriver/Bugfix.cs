@@ -153,7 +153,9 @@ public partial class ShipyardDevDriver
             Check(blank == 0, M + " open: no frame without UI (" + blank + " blank of " + frames + "; first editor UI frame " + firstEditor + ", ready " + readyFrame + ")");
             Check(both <= 1, M + " open: flight UI goes in the frame the editor UI appears (" + both + " frame(s) with both)");
             int distinct = partsX.Distinct().Count();
-            Check(distinct >= 3, M + " open: the editor's panels transition in like stock (parts list took " + distinct + " position(s))");
+            // Bug-fix pass 3: panels show their end state from the first frame (stock does its opening slides behind the loading
+            // screen); BF3 checks the cargo panel frame by frame against the stock VAB.
+            L(M + " open: panel positions took " + distinct + " distinct value(s)");
             UiCheck(M + " open");
             float moved = (EditorHost.OpenCamAfter - camPos).magnitude, turned = Quaternion.Angle(camRot, EditorHost.OpenCamRotAfter);
             Vector3 nowPos = fc.transform.position;
