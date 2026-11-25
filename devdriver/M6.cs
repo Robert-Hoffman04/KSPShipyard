@@ -297,10 +297,11 @@ public partial class ShipyardDevDriver
             yield return Wait(1.5f, "camera");
             Shot(sp + "released");
             yield return Wait(1.5f, "screenshot");
-            // A released craft resting on the pad settles from FLYING to LANDED in a few seconds; save once it has (a FLYING vessel
-            // touching the construction vessel isn't reliably restored on load).
+            // Stock counts only ground contact as landed; the mod counts a craft resting on the construction craft as landed
+            // (RestingOnYardLanded), within a physics frame or so of release.
             for (int i = 0; i < 20 && landed && craft != null && craft.situation == Vessel.Situations.FLYING; i++) yield return Wait(1, "craft settles");
             L(M + " released craft situation before save: " + (craft != null ? craft.situation.ToString() : "-"));
+            if (landed) Check(craft != null && craft.situation == Vessel.Situations.LANDED, M + " release: the released craft resting on the construction craft counts as landed (" + (craft != null ? craft.situation.ToString() : "-") + ")");
             string craftName = craft.vesselName;
             yield return SaveLoad(vid);
             v = VesselById(vid); craft = VesselById(cid) ?? FlightGlobals.Vessels.FirstOrDefault(x => x != null && x.vesselName == craftName);

@@ -84,8 +84,61 @@ public partial class ShipyardDevDriver
                     active.Add("root canvas " + c.name + (flight ? " [FLIGHT]" : ""));
                     if (flight) leaks.Add("root canvas " + c.name);
                 }
+            // Flight apps' panels (UIApp frames, e.g. the Maneuver Tool) are parented under the launcher, so the walk above
+            // passes them as launcher UI: every UIApp owned by a scene other than the editor's must have no frame showing.
+            foreach (var a in Resources.FindObjectsOfTypeAll<KSP.UI.Screens.UIApp>())
+            {
+                if (a == null || !a.gameObject.scene.IsValid() || a.gameObject.scene == EditorHost.Scene || a.gameObject.scene.name == "DontDestroyOnLoad") continue;
+                foreach (var f in AppFrameFields(a.GetType()))
+                {
+                    var v = f.GetValue(a);
+                    var go = v is Component vc && vc != null ? vc.gameObject : v as GameObject;
+                    if (go != null && go.activeInHierarchy)
+                    {
+                        active.Add("flight app panel " + a.name + "." + f.Name + " [FLIGHT]");
+                        leaks.Add("flight app panel " + a.GetType().Name + " (" + go.name + ")");
+                    }
+                }
+            }
             L(tag + ": visible UI while open: " + string.Join(", ", active.ToArray()));
+            LauncherButtonsCheck(tag);
             Check(leaks.Count == 0, tag + ": no flight UI visible over the editor (" + leaks.Count + " leak(s)" + (leaks.Count > 0 ? ": " + string.Join(", ", leaks.ToArray()) : "") + ")");
+        }
+
+        static IEnumerable<System.Reflection.FieldInfo> AppFrameFields(Type t)
+        {
+            for (; t != null && t != typeof(MonoBehaviour); t = t.BaseType)
+                foreach (var f in t.GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly))
+                    if ((typeof(Component).IsAssignableFrom(f.FieldType) || f.FieldType == typeof(GameObject))
+                        && (f.FieldType.Name.EndsWith("AppFrame") || f.Name.IndexOf("frame", StringComparison.OrdinalIgnoreCase) >= 0 || f.Name.IndexOf("window", StringComparison.OrdinalIgnoreCase) >= 0))
+                        yield return f;
+        }
+
+        /// <summary>The launcher shows each app once (stock VAB/SPH set plus Shipyard), none owned by flight or flight-only.</summary>
+        void LauncherButtonsCheck(string tag)
+        {
+            var vis = HostedLauncher.VisibleButtons();
+            var listed = HostedLauncher.AllButtons();
+            var keys = new Dictionary<string, int>();
+            var icons = new Dictionary<string, int>();
+            var bad = new List<string>();
+            foreach (var b in vis)
+            {
+                // By icon too: a leftover button whose app is gone has no owner, only its icon (DeltaVAppIcon next to DeltaVApp).
+                string ic = HostedLauncher.IconName(b);
+                if (ic != null) icons[ic] = icons.TryGetValue(ic, out var ni) ? ni + 1 : 1;
+                if (!listed.Contains(b)) bad.Add((ic ?? b.name) + " (drawn but not in the launcher's lists: orphan)");
+                var o = HostedLauncher.Owner(b);
+                string icon = (b.sprite as UnityEngine.UI.RawImage)?.texture?.name;
+                string key = o != null ? o.name : icon ?? b.name;
+                keys[key] = keys.TryGetValue(key, out var n) ? n + 1 : 1;
+                if (o != null && o.scene.IsValid() && o.scene != EditorHost.Scene && o.scene.name != "DontDestroyOnLoad") bad.Add(key + " (owned by flight scene " + o.scene.name + ")");
+                if ((b.VisibleInScenes & (KSP.UI.Screens.ApplicationLauncher.AppScenes.VAB | KSP.UI.Screens.ApplicationLauncher.AppScenes.SPH)) == 0) bad.Add(key + " (not a VAB/SPH app: " + b.VisibleInScenes + ")");
+            }
+            foreach (var kv in keys) if (kv.Value > 1) bad.Add(kv.Key + " x" + kv.Value);
+            foreach (var kv in icons) if (kv.Value > 1) bad.Add("icon " + kv.Key + " x" + kv.Value);
+            L(tag + ": launcher buttons: " + string.Join(", ", keys.Select(kv => kv.Key + (kv.Value > 1 ? " x" + kv.Value : "")).ToArray()));
+            Check(bad.Count == 0 && keys.ContainsKey("KSPShipyard app"), tag + ": launcher shows each editor app once, Shipyard included, no flight apps (" + (bad.Count > 0 ? string.Join("; ", bad.ToArray()) : "ok") + ")");
         }
 
         // ---------------------------------------------------------------- driving KSP's own attach code like a click

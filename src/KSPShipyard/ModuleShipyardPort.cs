@@ -194,3 +194,75 @@ namespace KSPShipyard
         }
     }
 }
+
+namespace KSPShipyard
+{
+    /// <summary>
+    /// A craft released by the port (or any vessel) resting on a landed construction craft counts as landed. Stock only counts
+    /// contact with the ground (layer 15), so a released craft standing on the yard reads FLYING; a FLYING vessel is loaded
+    /// without the landed placement (it unpacks at once while the yard still waits for ground contact) and is crushed on the
+    /// yard. Landed, it is saved and loaded like a craft standing on the pad. Only contacts with a vessel that has a build port
+    /// count, so stock stacking elsewhere is unchanged.
+    /// </summary>
+    [HarmonyLib.HarmonyPatch(typeof(Vessel), nameof(Vessel.checkLanded))]
+    internal static class RestingOnYardLanded
+    {
+        private static void Postfix(Vessel __instance, ref bool __result)
+        {
+            var v = __instance;
+            if (v == null || v.Landed || !v.loaded || v.packed || v.precalc == null || v.precalc.isEasingGravity || v.srfSpeed > 0.5) return;
+            foreach (var p in v.parts)
+            {
+                var cc = p?.currentCollisions;
+                if (cc == null) continue;
+                for (int i = cc.Count - 1; i >= 0; i--)
+                {
+                    var col = cc.KeyAt(i);
+                    if (col == null) continue;
+                    var other = FlightGlobals.GetPartUpwardsCached(col.gameObject);
+                    var ov = other?.vessel;
+                    if (ov == null || ov == v || !ov.LandedOrSplashed || ov.FindPartModuleImplementing<ModuleShipyardPort>() == null) continue;
+                    v.Landed = true;
+                    v.SetLandedAt(ov.landedAt);
+                    __result = true;
+                    return;
+                }
+            }
+        }
+    }
+}
+
+namespace KSPShipyard
+{
+    /// <summary>
+    /// Loading a landed vessel, stock places it by a raycast from 500 m above; if that ray first hits a part, stock takes it
+    /// for ground contact with a part and moves the vessel up 0.5 m. For a construction craft with a released craft standing
+    /// on it, the ray hits the released craft, so stock lifts the yard 0.5 m into it and the craft is crushed when both
+    /// unpack. While a vessel with a build port places itself, other vessels' colliders are left out of that ray, so the
+    /// yard finds its own ground as it would alone; the released craft keeps its saved place on top of it.
+    /// </summary>
+    [HarmonyLib.HarmonyPatch(typeof(Vessel), nameof(Vessel.CheckGroundCollision))]
+    internal static class YardGroundPlacement
+    {
+        private static void Prefix(Vessel __instance, out System.Collections.Generic.List<Collider> __state)
+        {
+            __state = null;
+            var v = __instance;
+            if (v == null || v.skipGroundPositioning || v.FindPartModuleImplementing<ModuleShipyardPort>() == null) return;
+            foreach (var o in FlightGlobals.VesselsLoaded)
+            {
+                if (o == null || o == v || Vector3d.Distance(o.GetWorldPos3D(), v.GetWorldPos3D()) > 2000) continue;
+                foreach (var p in o.parts)
+                    if (p != null)
+                        foreach (var c in p.GetComponentsInChildren<Collider>())
+                            if (c.enabled) { (__state ??= new System.Collections.Generic.List<Collider>()).Add(c); c.enabled = false; }
+            }
+            if (__state != null) Debug.Log($"[{Geometry.ShipyardVersion.Name}] '{v.vesselName}' ground placement: {__state.Count} collider(s) of other vessels left out of the ground ray");
+        }
+
+        private static void Finalizer(System.Collections.Generic.List<Collider> __state)
+        {
+            if (__state != null) foreach (var c in __state) if (c != null) c.enabled = true;
+        }
+    }
+}

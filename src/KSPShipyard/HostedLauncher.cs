@@ -22,6 +22,12 @@ namespace KSPShipyard
         private static readonly MethodInfo startup = AccessTools.Method(typeof(ApplicationLauncher), "StartupSequence");
         private static readonly FieldInfo eventsField = AccessTools.Field(typeof(EventVoid), "events");
 
+        /// <summary>The frozen flight scene whose apps' panels stay closed while the editor is hosted.</summary>
+        private static UnityEngine.SceneManagement.Scene HiddenScene;
+
+        /// <summary>A flight app (alive in the frozen flight scene) while the editor is hosted: its panel must not open.</summary>
+        public static bool FlightAppBlocked(UIApp a) => InEditorMode && a != null && HiddenScene.IsValid() && a.gameObject.scene == HiddenScene;
+
         /// <summary>The launcher shows its editor layout and buttons (true between open and close).</summary>
         public static bool InEditorMode { get; private set; }
 
@@ -178,9 +184,25 @@ namespace KSPShipyard
             Log($"{parked.Count} flight-scene button(s) parked: [{string.Join(", ", parked.ConvertAll(kv => Describe(kv.Key) + "<-" + kv.Value).ToArray())}]");
             Run(true, e => flightListeners != null && flightListeners.Contains(e));
             var al = ApplicationLauncher.Instance;
-            // The layout respawn puts every list item back active, hidden ones included; parked ones stay out of sight.
+            // Parked buttons go to the launcher's own hidden list (its SetHidden, as its visibility pass does for an app not
+            // shown in this scene): only deactivating them left them in the shown list, where later layout passes turned them
+            // back on (duplicate Delta-V/Alarm/KSPedia buttons). SetHidden also calls the button's onDisable, which closes the
+            // flight app's panel the way a scene change does, so an open flight panel (Maneuver Tool) can't show here.
             foreach (var kv in parked)
-                if (kv.Key != null && kv.Key.gameObject.activeSelf) kv.Key.gameObject.SetActive(false);
+                if (kv.Key != null)
+                {
+                    if (setHidden != null) setHidden.Invoke(al, new object[] { kv.Key });
+                    if (kv.Key.gameObject.activeSelf) kv.Key.gameObject.SetActive(false);
+                }
+            // A real scene change destroys flight's apps and their panels with them; here they stay alive, so each flight app's
+            // panel is closed (its own HideApp) and FlightAppBlocked keeps it from reopening until the editor closes.
+            HiddenScene = flightScene;
+            foreach (var a in Resources.FindObjectsOfTypeAll<UIApp>())
+                if (a != null && a.gameObject.scene == flightScene)
+                {
+                    try { AccessTools.Method(a.GetType(), "HideApp")?.Invoke(a, null); }
+                    catch (Exception e) { Log("hiding " + a.name + " failed: " + (e.InnerException ?? e).Message); }
+                }
             var apps = new List<string>();
             foreach (var a in Resources.FindObjectsOfTypeAll<UIApp>())
             {
@@ -197,6 +219,7 @@ namespace KSPShipyard
             if (!InEditorMode) return;
             foreach (var kv in parked) if (kv.Key != null) kv.Key.VisibleInScenes = kv.Value;
             parked.Clear();
+            HiddenScene = default;
             Run(false, e => true);
             // The layout respawn turns every list item on; each flight button is shown or hidden exactly as before.
             int fixedUp = 0;
@@ -216,6 +239,14 @@ namespace KSPShipyard
             return r;
         }
 
+        /// <summary>The button's icon: its texture (null for an animated icon).</summary>
+        public static string IconName(ApplicationLauncherButton b)
+        {
+            if (b == null) return null;
+            if (b.sprite is UnityEngine.UI.RawImage ri && ri.texture != null) return ri.texture.name;
+            return null;
+        }
+
         public static string Describe(ApplicationLauncherButton b)
         {
             string icon = null;
@@ -223,6 +254,37 @@ namespace KSPShipyard
             if (ri != null && ri.texture != null) icon = ri.texture.name;
             var o = Owner(b);
             return (o != null ? o.name : icon ?? b.name) + "[" + b.VisibleInScenes + "]";
+        }
+    }
+
+    /// <summary>Flight apps' panels stay closed while the editor is hosted (see HostedLauncher.FlightAppBlocked).</summary>
+    [HarmonyPatch]
+    internal static class FlightAppPanelBlock
+    {
+        private static IEnumerable<MethodBase> TargetMethods()
+        {
+            foreach (var n in new[] { "Show", "OnAppLauncherShow", "EnablePanel", "displayApp", "Hover" })
+            {
+                var m = AccessTools.DeclaredMethod(typeof(UIApp), n);
+                if (m != null) yield return m;
+            }
+        }
+        private static bool Prefix(UIApp __instance) => !HostedLauncher.FlightAppBlocked(__instance);
+    }
+
+    /// <summary>
+    /// Stock removes a destroyed app's button only from the layout it is current in; a button made under the other (flight or
+    /// editor) layout of the hosted launcher stayed behind as an orphan, still drawn: the duplicate Delta-V, Alarm Clock and
+    /// KSPedia buttons. Whatever stock's RemoveItem left, the button's list item goes with the button.
+    /// </summary>
+    [HarmonyPatch(typeof(ApplicationLauncher), nameof(ApplicationLauncher.RemoveApplication))]
+    internal static class LauncherOrphanButtons
+    {
+        private static void Postfix(ApplicationLauncherButton button)
+        {
+            if (button == null) return;
+            var go = button.container != null ? button.container.gameObject : button.gameObject;
+            if (go != null) UnityEngine.Object.Destroy(go);
         }
     }
 }
