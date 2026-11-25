@@ -142,6 +142,7 @@ namespace KSPShipyard
             public List<Collider> disabledColliders = new List<Collider>();
             public HashSet<uint> vesselIds, partIds;
             public Game game;
+            public StockEditorState stock;
         }
 
         private static FieldInfo canvasesField = AccessTools.Field(typeof(KSP.UI.UIMasterController), "canvases");
@@ -185,6 +186,7 @@ namespace KSPShipyard
                 vesselIds = new HashSet<uint>(FlightGlobals.PersistentVesselIds.Keys),
                 partIds = new HashSet<uint>(FlightGlobals.PersistentLoadedPartIds.Keys),
                 game = HighLogic.CurrentGame,
+                stock = StockEditorState.Capture(),
             };
             var fc = FlightCamera.fetch;
             if (fc != null)
@@ -661,7 +663,7 @@ namespace KSPShipyard
                 EditorDriver.StartupBehaviour = s.editorStartup;
                 EditorDriver.editorFacility = s.editorFacility;
                 EditorDriver.filePathToLoad = s.editorFile;
-                report.Append("EditorDriver statics; ");
+                report.Append("EditorDriver statics; stock editor/revert statics ").Append(s.stock.Restore()).Append("; ");
 
                 int vIds = 0, pIds = 0;
                 foreach (var id in new List<uint>(FlightGlobals.PersistentVesselIds.Keys))
@@ -718,6 +720,7 @@ namespace KSPShipyard
                         EditorDriver.StartupBehaviour = saved.editorStartup;
                         EditorDriver.editorFacility = saved.editorFacility;
                         EditorDriver.filePathToLoad = saved.editorFile;
+                        saved.stock?.Restore();
                     }
                     InputLockManager.RemoveControlLock(LockId);
                     FlightStageManager = null;

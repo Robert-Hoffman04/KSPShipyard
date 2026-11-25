@@ -69,6 +69,7 @@ namespace KSPShipyard
     public class DesignSession : MonoBehaviour
     {
         public const string BackupSave = "shipyard-before-design";
+        public const string BeginLockId = "KSPShipyard_beginBlocked";
         public const string LockId = "KSPShipyard_design";
         private const float CheckInterval = 0.25f;
         public static readonly Color OutsideColor = new Color(1f, 0.1f, 0.05f);
@@ -227,6 +228,7 @@ namespace KSPShipyard
             GameEvents.onHideUI.Remove(OnHideUI);
             GameEvents.onShowUI.Remove(OnShowUI);
             InputLockManager.RemoveControlLock(LockId);
+            InputLockManager.RemoveControlLock(BeginLockId);
             BuildAreaVisual.Destroy(areaVisual);
             foreach (var p in redParts) if (p != null) { p.SetHighlightDefault(); }
             ConstructionContext.Clear("design view closed");
@@ -333,7 +335,12 @@ namespace KSPShipyard
                 if (kv.Value > have + JobRules.AmountEpsilon)
                     BlockReasons.Add($"Not enough {kv.Key}: need {kv.Value:F1}, have {have:F1}.");
             }
-            el.launchBtn.interactable = CanBegin;
+            // Disabled the stock way: an EDITOR_LAUNCH input lock, which EditorLogic.OnInputLocksModified turns into
+            // launchBtn.interactable = false. Setting interactable directly fought that handler (it re-enables the button on
+            // every lock change, e.g. when hovering raises a tooltip), so the button flickered.
+            bool locked = InputLockManager.lockStack.ContainsKey(BeginLockId);
+            if (!CanBegin && !locked) InputLockManager.SetControlLock(ControlTypes.EDITOR_LAUNCH, BeginLockId);
+            else if (CanBegin && locked) InputLockManager.RemoveControlLock(BeginLockId);
 
             var summary = $"parts {parts.Count} outside [{string.Join(", ", OutsideParts.Select(p => p.partInfo.name))}] overlap [{string.Join(", ", hitNames.ToArray())}] dry {Cost.DryMass:F3} t "
                 + $"work {Cost.WorkHours:F1} h cost [{string.Join(", ", Cost.Total.Select(kv => kv.Key + " " + kv.Value.ToString("F2", CultureInfo.InvariantCulture)))}] "

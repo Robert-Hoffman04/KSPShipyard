@@ -488,7 +488,24 @@ namespace KSPShipyard
                 if (__state) Enter();
             }
 
-            private static FieldInfo partStartThis;
+            private static FieldInfo partStartThis, hoverThis;
+            private static readonly MethodInfo updateMouseOver = AccessTools.Method(typeof(Part), "UpdateMouseOver");
+
+            internal static void HoverMoveNextPrefix(object __instance, out bool __state)
+            {
+                var p = hoverThis != null ? hoverThis.GetValue(__instance) as Part : null;
+                __state = Hosting && p != null && p.vessel == null;
+                if (__state) Enter();
+            }
+
+            /// <summary>Runs in Part.Update's editor scope (PartPrefix) for design parts while the game is paused.</summary>
+            internal static void PartUpdatePausedPostfix(Part __instance)
+            {
+                if (!Hosting || !FlightDriver.Pause || __instance == null || __instance.vessel != null || updateMouseOver == null) return;
+                if (__instance.State == PartStates.DEAD || __instance.State == PartStates.PLACEMENT || __instance.State == PartStates.CARGO) return;
+                if (!HighLogic.LoadedSceneIsEditor) return;
+                updateMouseOver.Invoke(__instance, null);
+            }
             private static readonly Dictionary<System.Type, FieldInfo> appCoroutineThis = new Dictionary<System.Type, FieldInfo>();
 
             private static bool InEditorScene(Component c) => c != null && EditorHost.Scene.IsValid() && c.gameObject.scene == EditorHost.Scene;
@@ -577,6 +594,19 @@ namespace KSPShipyard
                     partStartThis = AccessTools.GetDeclaredFields(moveNext.DeclaringType).FirstOrDefault(f => f.FieldType == typeof(Part));
                     harmony.Patch(moveNext, prefix: new HarmonyMethod(typeof(EditorScope), nameof(PartStartMoveNextPrefix)), finalizer: fin);
                     names.Add("Part.Start");
+                }
+                // Hover highlight: Part.Update returns at once while FlightDriver.Pause (the hosted editor keeps the game paused),
+                // so the stock UpdateMouseOver never ran for design parts. It runs here for them, in the editor context, as in the
+                // VAB; its HandleMouseOver coroutine (the editor's highlight after end of frame) resumes in the editor context too.
+                var upd = AccessTools.Method(typeof(Part), "Update");
+                harmony.Patch(upd, postfix: new HarmonyMethod(typeof(EditorScope), nameof(PartUpdatePausedPostfix)));
+                var hmo = AccessTools.Method(typeof(Part), "HandleMouseOver");
+                var hmoNext = hmo != null ? AccessTools.EnumeratorMoveNext(hmo) : null;
+                if (hmoNext != null)
+                {
+                    hoverThis = AccessTools.GetDeclaredFields(hmoNext.DeclaringType).FirstOrDefault(f => f.FieldType == typeof(Part));
+                    harmony.Patch(hmoNext, prefix: new HarmonyMethod(typeof(EditorScope), nameof(HoverMoveNextPrefix)), finalizer: fin);
+                    names.Add("Part.HandleMouseOver");
                 }
                 PatchAll(typeof(PartModule), nameof(ModuleAwakePrefix), m => m.Name == "Awake");
                 // Part action windows: everything they do while hosted is for design parts (flight is locked). That includes every
