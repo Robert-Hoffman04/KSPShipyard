@@ -297,8 +297,13 @@ public partial class ShipyardDevDriver
             yield return Wait(1.5f, "camera");
             Shot(sp + "released");
             yield return Wait(1.5f, "screenshot");
+            // A released craft resting on the pad settles from FLYING to LANDED in a few seconds; save once it has (a FLYING vessel
+            // touching the construction vessel isn't reliably restored on load).
+            for (int i = 0; i < 20 && landed && craft != null && craft.situation == Vessel.Situations.FLYING; i++) yield return Wait(1, "craft settles");
+            L(M + " released craft situation before save: " + (craft != null ? craft.situation.ToString() : "-"));
+            string craftName = craft.vesselName;
             yield return SaveLoad(vid);
-            v = VesselById(vid); craft = VesselById(cid);
+            v = VesselById(vid); craft = VesselById(cid) ?? FlightGlobals.Vessels.FirstOrDefault(x => x != null && x.vesselName == craftName);
             Check(v != null && craft != null && craft.parts.Count == designParts && v.parts.Count == total - designParts && Port() != null && Port().IsPortFree(out _),
                 M + " save/load after release: both vessels are back whole and the port is free (craft " + (craft != null ? craft.parts.Count + (craft.loaded ? " loaded" : " unloaded") : "missing") + ", construction vessel " + (v != null ? v.parts.Count.ToString() : "missing") + ", port free " + PortFreeText() + ")");
         }

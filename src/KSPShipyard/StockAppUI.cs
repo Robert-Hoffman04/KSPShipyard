@@ -106,7 +106,8 @@ namespace KSPShipyard
             rt.anchorMin = new Vector2(0, 0); rt.anchorMax = new Vector2(1, 1);
             rt.offsetMin = new Vector2(6, 0); rt.offsetMax = new Vector2(-6, 0);
             var le = go.GetComponent<UnityEngine.UI.LayoutElement>() ?? go.AddComponent<UnityEngine.UI.LayoutElement>();
-            le.minHeight = 22; le.preferredHeight = 22;
+            le.ignoreLayout = true;   // stretched over the row, not squeezed by its layout group
+
             var t = go.GetComponent<UnityEngine.UI.Toggle>();
             var style = UISkinManager.defaultSkin != null ? UISkinManager.defaultSkin.toggle : null;
             if (style != null && style.normal.background != null)
@@ -124,7 +125,14 @@ namespace KSPShipyard
             t.onValueChanged.AddListener(changed);
             var labelTf = go.transform.Find("Label");
             var text = labelTf != null ? labelTf.GetComponent<TMPro.TextMeshProUGUI>() : go.GetComponentInChildren<TMPro.TextMeshProUGUI>(true);
-            if (text != null) { text.text = label; text.color = Color.white; text.fontSize = 13; }
+            if (text != null)
+            {
+                text.text = label; text.color = Color.white; text.fontSize = 13; text.enableWordWrapping = false;
+                var lr = text.rectTransform;
+                lr.anchorMin = new Vector2(0, 0); lr.anchorMax = new Vector2(1, 1);
+                lr.offsetMin = new Vector2(24, 0); lr.offsetMax = Vector2.zero;
+                text.alignment = TMPro.TextAlignmentOptions.MidlineLeft;
+            }
             return t;
         }
 

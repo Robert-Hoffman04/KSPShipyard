@@ -39,11 +39,8 @@ public partial class ShipyardDevDriver
             SetCursorPos(p.x + Mathf.RoundToInt(unity.x), p.y + Mathf.RoundToInt(Screen.height - unity.y));
         }
 
-        static void Button(uint flag)
-        {
-            var i = new INPUT { type = 0, mi = new MOUSEINPUT { dwFlags = flag } };
-            SendInput(1, new[] { i }, Marshal.SizeOf(typeof(INPUT)));
-        }
+        [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+        static void Button(uint flag) => mouse_event(flag, 0, 0, 0, UIntPtr.Zero);
 
         /// <summary>A real click (OS mouse button down, a few frames, up) at a Unity screen point.</summary>
         IEnumerator OsClick(Vector2 at, bool right)
@@ -138,9 +135,13 @@ public partial class ShipyardDevDriver
                 if (!ed && !fl) blank++;
                 if (ed && fl) both++;
                 if (ed && firstEditor < 0) firstEditor = frames;
-                var ep = EditorPanels.Instance;
-                if (firstEditor > 0 && ep != null && ep.partsEditor != null && partsX.Count < 120)
-                    partsX.Add(((RectTransform)ep.partsEditor.transform).anchoredPosition.x);
+                if (firstEditor > 0 && partsX.Count < 120)
+                {
+                    float sum = 0;
+                    foreach (var pt in FindObjectsOfType<KSP.UI.UIPanelTransition>())
+                        if (pt.panelTransform != null) sum += pt.panelTransform.anchoredPosition.x * 3 + pt.panelTransform.anchoredPosition.y + pt.panelTransform.sizeDelta.x;
+                    partsX.Add(sum);
+                }
                 if (firstEditor > 0 && shotFrames.Contains(frames - firstEditor + 1)) Shot("bf-open-frame-" + (frames - firstEditor + 1).ToString("00"));
                 if (seq.Length < 3000) seq.Append(frames).Append(ed ? "E" : "-").Append(fl ? "F" : "-").Append(' ');
                 if (EditorHost.Ready && readyFrame < 0) readyFrame = frames;
@@ -182,7 +183,7 @@ public partial class ShipyardDevDriver
                 for (int i = 0; i < 10; i++) yield return null;
                 var sel = EditorLogic.SelectedPart;
                 Check(sel != null && sel.partInfo == icon.partInfo, M + " part list: a pointer click on the " + icon.partInfo.name + " icon picks it up ("
-                    + (sel != null ? sel.partInfo.name : "nothing") + ", lock EDITOR_ICON_PICK " + InputLockManager.IsLocked(ControlTypes.EDITOR_ICON_PICK) + ")");
+                    + (sel != null ? sel.partInfo.name : "nothing") + ", locks holding EDITOR_ICON_PICK: " + string.Join(", ", InputLockManager.lockStack.Where(k => (k.Value & (ulong)ControlTypes.EDITOR_ICON_PICK) != 0).Select(k => k.Key).ToArray()) + ")");
                 if (sel != null)
                 {
                     Vector2 s1 = WorldToScreen(sel.transform.position);
@@ -206,7 +207,22 @@ public partial class ShipyardDevDriver
                 Shot("bf-pick-real-click");
                 yield return Wait(1, "screenshot");
                 if (sel != null) { EditorPartList.Instance.TapBackground(); for (int i = 0; i < 10; i++) yield return null; }
-                // Drag from the list: press on the icon, move, release over the scene.
+                // Drag on the list: stock's icon is a plain Button (EditorPartIcon.btnSpawnPart.onClick, no drag handler), so a press
+                // that drags over the icon and releases on it picks the part up; one released over the scene picks nothing, as in stock.
+                MoveCursor(at);
+                for (int i = 0; i < 3; i++) yield return null;
+                Button(LEFTDOWN);
+                for (int i = 0; i < 3; i++) yield return null;
+                int thr = Mathf.Max(1, EventSystem.current.pixelDragThreshold - 1);   // a drag past the threshold scrolls the list, as in stock
+                for (int k = 1; k <= 3; k++) { MoveCursor(at + new Vector2(k * thr / 3f, 0)); yield return null; }
+                Button(LEFTUP);
+                for (int i = 0; i < 3; i++) yield return null;
+                MoveCursor(scene);
+                for (int i = 0; i < 10; i++) yield return null;
+                var dragged = EditorLogic.SelectedPart;
+                Check(dragged != null && dragged.partInfo == icon.partInfo, M + " part list: a real press-drag-release on the icon picks the part up like stock's button ("
+                    + (dragged != null ? dragged.partInfo.name : "nothing") + ")");
+                if (dragged != null) { EditorPartList.Instance.TapBackground(); for (int i = 0; i < 10; i++) yield return null; }
                 MoveCursor(at);
                 for (int i = 0; i < 3; i++) yield return null;
                 Button(LEFTDOWN);
@@ -214,10 +230,8 @@ public partial class ShipyardDevDriver
                 for (int k = 1; k <= 10; k++) { MoveCursor(Vector2.Lerp(at, scene, k / 10f)); yield return null; }
                 Button(LEFTUP);
                 for (int i = 0; i < 10; i++) yield return null;
-                var dragged = EditorLogic.SelectedPart;
-                L(M + " part list: drag from the icon to the scene -> held " + (dragged != null ? dragged.partInfo.name : "nothing") + ", fsm " + el.EditorConstructionMode
-                    + ", design parts " + el.ship.parts.Count);
-                Check(dragged != null && dragged.partInfo == icon.partInfo, M + " part list: dragging from the icon picks the part up (" + (dragged != null ? dragged.partInfo.name : "nothing") + ")");
+                L(M + " part list: drag from the icon released over the scene -> held " + (EditorLogic.SelectedPart != null ? EditorLogic.SelectedPart.partInfo.name : "nothing")
+                    + " (stock's Button: a release off the icon is no click)");
                 Shot("bf-pick-drag");
                 yield return Wait(1, "screenshot");
                 if (EditorLogic.SelectedPart != null) { EditorPartList.Instance.TapBackground(); for (int i = 0; i < 10; i++) yield return null; }

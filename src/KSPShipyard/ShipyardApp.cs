@@ -82,7 +82,7 @@ namespace KSPShipyard
             // The build-volume switch is KSP's own checkbox toggle (UISkinManager's UITogglePrefab, as in the settings and dialogs).
             var tr = list.CreateBody("");
             var trText = tr.GetComponentInChildren<TextMeshProUGUI>();
-            if (trText != null) trText.text = "";
+            if (trText != null) trText.text = "\u00a0\n\u00a0";   // the row keeps a line of height; the toggle fills it
             OutlineToggle = StockAppUI.CreateToggle(tr.transform, "Show build area", ShipyardScenario.Instance == null || ShipyardScenario.Instance.ShowAreaInEditor, SetOutline);
             bodies.Add(tr);
             var st = list.CreateBody("");

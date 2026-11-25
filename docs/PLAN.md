@@ -126,7 +126,7 @@ KSPShipyard/
 | `BuildVolume` | Geometry library | `OrbitalHull` (3D quickhull) and `GroundPrism` (2D monotone-chain hull, base height and top height). Provides `Contains(point, tolerance)`, a mesh for drawing, and degeneracy checks. |
 | `ConstructionContext` | Data for one design session (in flight) | Construction vessel and build port, mode, the build volume, available resources and engineers. |
 | `EditorHost` + `DesignSession` | Flight-scene design view (route per §3) | Freezes the game, provides the editing tools and placeholder parts on the build port, runs the area check, shows the cost panel, and handles Begin and Exit in place. |
-| `ShipyardFlight` | `KSPAddon(Flight)` | Draws the build area in flight, charges resources at Begin, shows the job window, and spawns completed craft. |
+| `ShipyardFlight` | `KSPAddon(Flight)` | Draws the build area in flight, charges resources at Begin, and spawns completed craft (job status is shown as part-menu lines on the build port). |
 | `ShipyardScenario` | `ScenarioModule` (Flight, Editor, Tracking Station, Space Center) | Persistent jobs: design `ConfigNode`, resource ledger, work required and done, rate, state, last UT. |
 | `JobRules` | Geometry library (pure, unit-tested) | Material, work and rate formulas, driven by `KSPShipyard.cfg`. |
 
@@ -240,7 +240,7 @@ A job costs the sum of:
   - It's all or nothing: if anything is short (which can't happen unless the vessel changed),
     nothing is taken and the job is discarded with a message.
   - Once charged, the job is **Running** and its ledger records exactly what was taken.
-- **Cancel construction:** available from the build port's right-click menu and the job window,
+- **Cancel construction:** available from the build port's right-click menu (which also shows the job's progress, time left and charges),
   at any time before completion, while the construction craft is loaded.
   - It refunds **100% of the ledger**, regardless of progress, into the construction craft.
   - If the construction craft can't hold the whole refund, a confirmation dialog appears
@@ -341,7 +341,7 @@ Each milestone ends with an in-game check on a launcher instance:
 | **M4a** | Editor hosted in flight: the editor scene loaded additively into the frozen flight scene with only the build tool active (no save reload, no scenery, no unpause, no duplicate managers or cameras). KSP's part list, toolbar and editor camera run over the live world around the build port. | In game: the editor UI appears over the live world with all visual mods unchanged, time and physics stay frozen, the log shows no duplicate-instance or scene errors, and closing it leaves flight exactly as before (5 of 5). Screenshots. |
 | **M4b** | Designing on the real port: a design `ShipConstruct` rooted on the build port (root locked), KSP's own placement, snapping, symmetry, gizmos and undo; the area check with red parts and the cost panel; Begin and Exit in place; saving and loading while open. The old editor-scene round trip and snapshot code are removed. | A multi-part design with symmetry is built on the port in game. Out-of-area parts block Begin. Begin stores the Pending job, and Exit leaves no trace. Save and load while open restores the design. Screenshots. |
 | **M4c** | Tweakables and loading: stock variants, B9PartSwitch and TweakScale (added to `shipyard-dev`) working through the hosted editor; loading saved craft and subassemblies onto the port. | Variants, B9 subtypes (with correct resources) and TweakScale sizes apply in the hosted editor and survive Begin into the saved design. Screenshots. |
-| **M5** | Jobs: Pending → charged → Running, contained-resource cost, Ore material, engineer rate, background progress, job window, Cancel with full refund. | A job completes correctly across time warp, vessel switching and save/load. Cancel refunds exactly the ledger. With storage too full, the dialog lists the right excess, and both choices behave as specified. |
+| **M5** | Jobs: Pending → charged → Running, contained-resource cost, Ore material, engineer rate, background progress, job status in the port's part menu, Cancel with full refund. | A job completes correctly across time warp, vessel switching and save/load. Cancel refunds exactly the ledger. With storage too full, the dialog lists the right excess, and both choices behave as specified. |
 | **M6** | Spawn test (§10), with a choice between attach and fallback. Can be pulled forward right after M1. | A 200-part craft spawns attached, in orbit and landed, without explosions. The stock Undock entry releases it. |
 | **M7** | Full completion path: Ready-on-load, ground terrain check, ports disabled during the job. | End-to-end career test in with-mod. |
 | **M8** | Polish: real marker models, localisation, MM examples for other materials, CKAN metadata. | Playtest feedback addressed. |
