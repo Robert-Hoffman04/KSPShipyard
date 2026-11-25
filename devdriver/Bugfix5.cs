@@ -503,6 +503,13 @@ public partial class ShipyardDevDriver
             Step(M + " stock VAB");
             // Earlier suites can leave a craft on the pad: the launch would then stop at KSP's "launch site not clear" check.
             // Recover them first, the stock way (as the launch site dialog's Recover button does).
+            // From flight, the craft on the pad are live vessels: leaving flight would save them back. Go to the Space Center first.
+            if (HighLogic.LoadedScene != GameScenes.SPACECENTER)
+            {
+                HighLogic.LoadScene(GameScenes.SPACECENTER);
+                yield return WaitScene(GameScenes.SPACECENTER);
+                yield return Wait(3, "space center");
+            }
             if (HighLogic.CurrentGame != null)
             {
                 var fs = HighLogic.CurrentGame.flightState;
