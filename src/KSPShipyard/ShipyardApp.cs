@@ -64,7 +64,7 @@ namespace KSPShipyard
             if (!StockAppUI.TryGet(out var framePrefab, out var listPrefab)) { Debug.LogWarning($"[{ShipyardVersion.Name}] shipyard app: Engineer's Report prefabs not found yet"); return; }
             appFrame = Instantiate(framePrefab).GetComponent<GenericAppFrame>();
             // Stock's wider apps (Contracts) are 266 x 440; this panel's key/value rows need a little more to avoid wrapping.
-            appFrame.Setup(appLauncherButton, "KSPShipyard", "Shipyard", Width, Height);
+            appFrame.Setup(appLauncherButton, "KSPShipyard", Loc.T("#KSPShipyard_App_Title"), Width, Height);
             appFrame.AddGlobalInputDelegate(MouseInput_PointerEnter, MouseInput_PointerExit);
             ApplicationLauncher.Instance.AddOnRepositionCallback(appFrame.Reposition);
             list = Instantiate(listPrefab).GetComponent<GenericCascadingList>();
@@ -83,7 +83,7 @@ namespace KSPShipyard
             var tr = list.CreateBody("");
             var trText = tr.GetComponentInChildren<TextMeshProUGUI>();
             if (trText != null) trText.text = "\u00a0\n\u00a0";   // the row keeps a line of height; the toggle fills it
-            OutlineToggle = StockAppUI.CreateToggle(tr.transform, "Show build area", ShipyardScenario.Instance == null || ShipyardScenario.Instance.ShowAreaInEditor, SetOutline);
+            OutlineToggle = StockAppUI.CreateToggle(tr.transform, Loc.T("#KSPShipyard_ShowBuildArea"), ShipyardScenario.Instance == null || ShipyardScenario.Instance.ShowAreaInEditor, SetOutline);
             bodies.Add(tr);
             var st = list.CreateBody("");
             statusText = st.GetComponentInChildren<TextMeshProUGUI>();
@@ -150,51 +150,58 @@ namespace KSPShipyard
             if (t[1] != null) t[1].text = v;
         }
 
+        /// <summary>A resource's display name as stock shows it (its localised displayName), else its name.</summary>
+        public static string ResName(string resource)
+        {
+            var d = PartResourceLibrary.Instance?.GetDefinition(resource);
+            return d != null && !string.IsNullOrEmpty(d.displayName) ? d.displayName : resource;
+        }
+
         public void Refresh()
         {
             var s = DesignSession.Instance;
             if (s == null || s.Cost == null || s.Context == null || rows.Count == 0) return;
             var c = s.Cost; var ctx = s.Context;
-            Set("craft", "Construction craft:", ctx.VesselName + "\n" + Grey(ctx.Mode == BuildMode.Ground ? "ground build area" : "orbital build area"));
-            Set("parts", "Parts:", c.PartCount.ToString());
-            Set("mass", "Dry mass:", N(c.DryMass, "F3") + " t");
-            Set("work", "Work:", N(c.WorkHours) + " engineer-h");
-            Set("engineers", "Engineers aboard:", ctx.Engineers > 0 ? ctx.Engineers + " (" + N(c.Rate) + " work-h/h)" : C(Bad, "none"));
-            Set("time", "Estimated time:", c.PartCount == 0 ? "-" : double.IsInfinity(c.EstimatedHours) ? C(Bad, "never (no engineers)") : KSPUtil.PrintTimeCompact(c.EstimatedHours * 3600, false));
-            var keys = new StringBuilder("Resources:\n" + Grey("required / available"));
+            Set("craft", Loc.T("#KSPShipyard_App_Craft"), ctx.VesselName + "\n" + Grey(Loc.T(ctx.Mode == BuildMode.Ground ? "#KSPShipyard_App_GroundArea" : "#KSPShipyard_App_OrbitalArea")));
+            Set("parts", Loc.T("#KSPShipyard_App_Parts"), c.PartCount.ToString());
+            Set("mass", Loc.T("#KSPShipyard_App_DryMass"), Loc.T("#KSPShipyard_App_Tonnes", N(c.DryMass, "F3")));
+            Set("work", Loc.T("#KSPShipyard_App_Work"), Loc.T("#KSPShipyard_App_EngineerHours", N(c.WorkHours)));
+            Set("engineers", Loc.T("#KSPShipyard_App_Engineers"), ctx.Engineers > 0 ? Loc.T("#KSPShipyard_App_EngineerRate", ctx.Engineers, N(c.Rate)) : C(Bad, Loc.T("#KSPShipyard_App_None")));
+            Set("time", Loc.T("#KSPShipyard_App_Time"), c.PartCount == 0 ? "-" : double.IsInfinity(c.EstimatedHours) ? C(Bad, Loc.T("#KSPShipyard_App_Never")) : KSPUtil.PrintTimeCompact(c.EstimatedHours * 3600, false));
+            var keys = new StringBuilder(Loc.T("#KSPShipyard_App_Resources") + "\n" + Grey(Loc.T("#KSPShipyard_App_ReqAvail")));
             var vals = new StringBuilder("\n");
-            if (c.Total.Count == 0) { keys.Append("\n  none"); vals.Append("\n"); }
+            if (c.Total.Count == 0) { keys.Append("\n  " + Loc.T("#KSPShipyard_App_None")); vals.Append("\n"); }
             foreach (var kv in c.Total.OrderBy(k => k.Key))
             {
                 ctx.Available.TryGetValue(kv.Key, out double have);
                 bool ok = kv.Value <= have + JobRules.AmountEpsilon;
                 var parts = new List<string>();
-                if (c.Materials.ContainsKey(kv.Key)) parts.Add("material");
-                if (c.Substitutes.Direct.ContainsKey(kv.Key)) parts.Add("contained");
-                foreach (var sub in c.Substitutes.Rules.Values.Where(r => r.PayWith == kv.Key)) parts.Add("for " + sub.Resource);
+                if (c.Materials.ContainsKey(kv.Key)) parts.Add(Loc.T("#KSPShipyard_App_Material"));
+                if (c.Substitutes.Direct.ContainsKey(kv.Key)) parts.Add(Loc.T("#KSPShipyard_App_Contained"));
+                foreach (var sub in c.Substitutes.Rules.Values.Where(r => r.PayWith == kv.Key)) parts.Add(Loc.T("#KSPShipyard_App_For", ResName(sub.Resource)));
                 string why = string.Join(" + ", parts.ToArray());
-                keys.Append("\n  " + kv.Key + " " + Grey("(" + why + ")"));
+                keys.Append("\n  " + ResName(kv.Key) + " " + Grey("(" + why + ")"));
                 string v = N(kv.Value) + " / " + N(have);
                 vals.Append("\n" + (ok ? v : C(Bad, v)));
             }
             foreach (var kv in c.Substitutes.Rules.OrderBy(k => k.Key))
             {
                 c.Contained.TryGetValue(kv.Key, out double units);
-                keys.Append("\n  " + kv.Key + " \u2192 " + kv.Value.PayWith + " (" + kv.Value.Factor.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "\u00d7) " + Grey("(not transferable)"));
-                vals.Append("\n" + N(units) + " \u2192 " + N(kv.Value.Factor * units) + " " + kv.Value.PayWith);
+                keys.Append("\n  " + ResName(kv.Key) + " \u2192 " + ResName(kv.Value.PayWith) + " (" + kv.Value.Factor.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "\u00d7) " + Grey(Loc.T("#KSPShipyard_App_NotTransferable")));
+                vals.Append("\n" + N(units) + " \u2192 " + N(kv.Value.Factor * units) + " " + ResName(kv.Value.PayWith));
             }
             Set("resources", keys.ToString(), vals.ToString());
-            string area = s.Volume == null ? C(Bad, "not valid")
-                : s.OutsideParts.Count == 0 ? C(Good, "all parts inside") : C(Bad, s.OutsideParts.Count + " part(s) outside (red)");
-            if (s.OverlapParts.Count > 0) area += "\n" + C(Warn, s.OverlapParts.Count + " overlapping (yellow)");
-            Set("area", "Build area:", area);
+            string area = s.Volume == null ? C(Bad, Loc.T("#KSPShipyard_App_NotValid"))
+                : s.OutsideParts.Count == 0 ? C(Good, Loc.T("#KSPShipyard_App_AllInside")) : C(Bad, Loc.T("#KSPShipyard_App_Outside", s.OutsideParts.Count));
+            if (s.OverlapParts.Count > 0) area += "\n" + C(Warn, Loc.T("#KSPShipyard_App_Overlapping", s.OverlapParts.Count));
+            Set("area", Loc.T("#KSPShipyard_App_Area"), area);
             bool shown = ShipyardScenario.Instance == null || ShipyardScenario.Instance.ShowAreaInEditor;
             if (OutlineToggle != null && OutlineToggle.isOn != shown) OutlineToggle.SetIsOnWithoutNotify(shown);
             string status = s.CanBegin
-                ? C(Good, "Ready: Launch begins construction; all resources are taken now.")
-                : C(Bad, "Begin construction is disabled:\n" + string.Join("\n", s.BlockReasons.Select(r => "• " + r).ToArray()));
-            if (s.OverlapParts.Count > 0) status += "\n" + C(Warn, "Overlapping parts don't block construction.");
-            status += "\n" + Grey("Exit closes the design view without a job.");
+                ? C(Good, Loc.T("#KSPShipyard_App_Ready"))
+                : C(Bad, Loc.T("#KSPShipyard_App_Disabled") + "\n" + string.Join("\n", s.BlockReasons.Select(r => "• " + r).ToArray()));
+            if (s.OverlapParts.Count > 0) status += "\n" + C(Warn, Loc.T("#KSPShipyard_App_OverlapNote"));
+            status += "\n" + Grey(Loc.T("#KSPShipyard_App_ExitNote"));
             if (statusText != null) statusText.text = status;
             var sb = new StringBuilder();
             foreach (var kv in rows) sb.Append(kv.Value[0]?.text).Append(" = ").Append(kv.Value[1]?.text).Append('\n');

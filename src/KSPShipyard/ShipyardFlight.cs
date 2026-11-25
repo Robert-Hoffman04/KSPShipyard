@@ -75,7 +75,7 @@ namespace KSPShipyard
             nextRefresh = 0;
             Refresh();
             // No panel in flight: the outline is the information. A real problem gets a brief stock screen message.
-            if (Report != null && !Report.Ok) ScreenMessages.PostScreenMessage(Report.Problems.Count > 0 ? string.Join("\n", Report.Problems) : "The build area is not valid.", 5f, ScreenMessageStyle.UPPER_CENTER);
+            if (Report != null && !Report.Ok) ScreenMessages.PostScreenMessage(Report.Problems.Count > 0 ? string.Join("\n", Report.Problems) : Loc.T("#KSPShipyard_AreaInvalid"), 5f, ScreenMessageStyle.UPPER_CENTER);
         }
 
         public void Hide()

@@ -64,7 +64,7 @@ namespace KSPShipyard
         {
             why = null;
             var proxy = EditorLogic.RootPart;
-            if (proxy == null || proxy.children.Count == 0) { why = "Nothing to save: no parts are attached to the build port."; return null; }
+            if (proxy == null || proxy.children.Count == 0) { why = Loc.T("#KSPShipyard_SaveNothing"); return null; }
             var newRoot = proxy.children[0];
             string proxyId = Id(proxy), rootId = Id(newRoot);
             var node = craft.CreateCopy();
@@ -86,7 +86,7 @@ namespace KSPShipyard
                     foreach (var v in keep) pn.AddValue(key, v);
                 }
             }
-            if (rootNode == null) { why = "Save failed: the design root was not found."; return null; }
+            if (rootNode == null) { why = Loc.T("#KSPShipyard_SaveNoRoot"); return null; }
             // Other parts on the port (surface-attached to it) stay with the design, linked to the new root.
             foreach (var o in others) rootNode.AddValue("link", o);
             // The root first (LoadShip roots the craft on the first PART).

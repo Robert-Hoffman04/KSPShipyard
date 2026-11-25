@@ -327,7 +327,7 @@ namespace KSPShipyard
             private static bool Prefix(ref bool __result)
             {
                 if (!Hosting) return true;
-                ScreenMessages.PostScreenMessage("The build port stays the root of the design.", 4f, ScreenMessageStyle.UPPER_CENTER);
+                ScreenMessages.PostScreenMessage(Loc.T("#KSPShipyard_PortStaysRoot"), 4f, ScreenMessageStyle.UPPER_CENTER);
                 __result = false;
                 return false;
             }
@@ -357,7 +357,7 @@ namespace KSPShipyard
             if (!Hosting || loadType != KSP.UI.Screens.CraftBrowserDialog.LoadType.Normal) return true;
             InputLockManager.RemoveControlLock("EditorLogic_dialog_softLock");
             EditorLogic.fetch.Unlock("EditorLogic_loadDialog");
-            ScreenMessages.PostScreenMessage("Load would replace the build port; use Merge.", 5f, ScreenMessageStyle.UPPER_CENTER);
+            ScreenMessages.PostScreenMessage(Loc.T("#KSPShipyard_UseMerge"), 5f, ScreenMessageStyle.UPPER_CENTER);
             return false;
         }
 

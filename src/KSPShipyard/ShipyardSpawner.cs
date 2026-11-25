@@ -51,14 +51,22 @@ namespace KSPShipyard
                 if (p == null) continue;
                 var c = p.transform.position;
                 var up = (c - (Vector3)body.position).normalized;
-                if (!Physics.Raycast(c + up * above, -up, out var hit, above, mask, QueryTriggerInteraction.Ignore)) continue;
-                double d = above - hit.distance;
+                // Only the terrain counts: buildings, launch pads and overhangs share layer 15, so the nearest hit on a
+                // terrain quad (PQ) is used and anything above it is ignored.
+                float best = float.MaxValue;
+                foreach (var h in Physics.RaycastAll(c + up * above, -up, above, mask, QueryTriggerInteraction.Ignore))
+                    if (h.distance < best && IsTerrain(h.collider)) best = h.distance;
+                if (best == float.MaxValue) continue;
+                double d = above - best;
                 if (d > tol && d > depth) { depth = d; worst = p; }
             }
             if (worst != null) Log(string.Format(CultureInfo.InvariantCulture, "ground check: {0} is {1:F2} m below the terrain", worst.partInfo.name, depth));
             else Log("ground check: every part is above the terrain");
             return worst != null;
         }
+
+        /// <summary>A collider of the planet's terrain (a PQS quad), not a building or other scenery object on layer 15.</summary>
+        public static bool IsTerrain(Collider c) => c != null && c.GetComponent<PQ>() != null;
 
         public static bool Busy { get; private set; }
         public static Result Last { get; private set; }
@@ -74,15 +82,15 @@ namespace KSPShipyard
         public static bool CanSpawn(ShipyardJob job, out Part portPart, out string why)
         {
             portPart = null; why = null;
-            if (Busy) { why = "another craft is being placed"; return false; }
-            if (job == null || job.State != JobState.Ready) { why = "construction is not complete"; return false; }
-            if (job.Design == null || job.Design.GetNodes("PART").Length < 2) { why = "the job has no design to place"; return false; }
-            if (!HighLogic.LoadedSceneIsFlight || EditorHost.Hosting) { why = "not in flight"; return false; }
-            if (!ShipyardScenario.Locate(job, out var v, out portPart, out _) || portPart == null || v == null || !v.loaded) { why = "the construction craft is not loaded"; return false; }
+            if (Busy) { why = Loc.T("#KSPShipyard_WhyBusy"); return false; }
+            if (job == null || job.State != JobState.Ready) { why = Loc.T("#KSPShipyard_WhyNotComplete"); return false; }
+            if (job.Design == null || job.Design.GetNodes("PART").Length < 2) { why = Loc.T("#KSPShipyard_WhyNoDesign"); return false; }
+            if (!HighLogic.LoadedSceneIsFlight || EditorHost.Hosting) { why = Loc.T("#KSPShipyard_WhyNotFlight"); return false; }
+            if (!ShipyardScenario.Locate(job, out var v, out portPart, out _) || portPart == null || v == null || !v.loaded) { why = Loc.T("#KSPShipyard_WhyNotLoaded"); return false; }
             var port = portPart.FindModuleImplementing<ModuleShipyardPort>();
             var dn = port?.DockingNode;
-            if (dn == null || dn.referenceNode == null) { why = "the build port has no docking node"; return false; }
-            if (dn.referenceNode.attachedPart != null || dn.otherNode != null) { why = "something is attached to the build port"; return false; }
+            if (dn == null || dn.referenceNode == null) { why = Loc.T("#KSPShipyard_WhyPortNoNode"); return false; }
+            if (dn.referenceNode.attachedPart != null || dn.otherNode != null) { why = Loc.T("#KSPShipyard_WhySomethingAttached"); return false; }
             if (assemble == null) { why = "ShipConstruction.AssembleForLaunch (internal overload) not found"; return false; }
             return true;
         }
@@ -108,7 +116,7 @@ namespace KSPShipyard
                 if (NodeOf(a) == job.PortNodeId && RefId(a) != "Null" && RefId(a) != "") { rootId = RefId(a); break; }
             var children = proxy.GetValues("link").ToList();
             string rid = rootId;
-            if (rootId == null) { why = "no part is attached to the port's '" + job.PortNodeId + "' node in the design"; return null; }
+            if (rootId == null) { why = Loc.T("#KSPShipyard_WhyNoPartOnNode", job.PortNodeId); return null; }
             var outNode = new ConfigNode();
             foreach (ConfigNode.Value v in job.Design.values) outNode.AddValue(v.name, v.value);
             ConfigNode rootPart = null;
@@ -129,7 +137,7 @@ namespace KSPShipyard
                 if (srf != null && RefId(srf) == proxyId) { if (id == rootId) c.RemoveValue("srfN"); else c.SetValue("srfN", NodeOf(srf) + ", " + rootId); }
                 if (id == rootId) rootPart = c; else rest.Add(c);
             }
-            if (rootPart == null) { why = "the part on the port (" + rootId + ") is missing from the design"; return null; }
+            if (rootPart == null) { why = Loc.T("#KSPShipyard_WhyRootMissing", rootId); return null; }
             // Other parts on the proxy (rare: e.g. surface-attached to the port) hang off the new root instead.
             foreach (var extra in children.Where(x => x != rid)) { rootPart.AddValue("link", extra); Log("part " + extra + " was on the port itself; reattached to " + rootId); }
             outNode.AddNode(rootPart);
@@ -173,7 +181,7 @@ namespace KSPShipyard
             while (TimeWarp.CurrentRate > 1.01f) yield return null;
 
             var node = StripProxy(job, out string rootId, out string rootNodeId, out string why);
-            if (node == null) { res.Message = why; ShipyardScenario.Notify("<color=orange>Can't place '" + job.ShipName + "': " + why + ".</color>"); yield break; }
+            if (node == null) { res.Message = why; ShipyardScenario.Notify("<color=orange>" + Loc.T("#KSPShipyard_CantPlace", job.ShipName, why) + ".</color>"); yield break; }
             Log($"'{job.ShipName}': {node.GetNodes("PART").Length} part(s), root {rootId} on its '{rootNodeId}' node to port node '{refNode.id}'; construction vessel '{vessel.vesselName}' {vessel.situation}");
 
             // 1. On rails, held there until the craft is coupled.
@@ -189,7 +197,7 @@ namespace KSPShipyard
 
                 // 3. Load the design.
                 var ship = new ShipConstruct();
-                if (!ship.LoadShip(node)) { res.Message = "the design could not be loaded (missing parts?)"; ShipyardScenario.Notify("<color=orange>Can't place '" + job.ShipName + "': " + res.Message + "</color>"); yield break; }
+                if (!ship.LoadShip(node)) { res.Message = Loc.T("#KSPShipyard_WhyLoadFailed"); ShipyardScenario.Notify("<color=orange>" + Loc.T("#KSPShipyard_CantPlace", job.ShipName, res.Message) + "</color>"); yield break; }
                 ship.shipName = job.ShipName;
                 var root = ship.parts.FirstOrDefault(p => p.craftID.ToString() == rootId.Substring(rootId.LastIndexOf('_') + 1)) ?? ship.parts[0];
                 // Poses relative to the port (the proxy sat exactly on the port with an identity pose).
@@ -208,7 +216,7 @@ namespace KSPShipyard
                     res.Message = string.Format(CultureInfo.InvariantCulture, "held: {0} would be {1:F1} m below the terrain", deep.partInfo.title, depth);
                     res.HeldByTerrain = true;
                     foreach (var p in ship.parts) if (p != null) UnityEngine.Object.Destroy(p.gameObject);
-                    ShipyardScenario.Notify("<color=orange>Can't place '" + job.ShipName + "' yet: part of it would be below the ground. The job stays complete and is placed the next time the construction craft loads.</color>");
+                    ShipyardScenario.Notify("<color=orange>" + Loc.T("#KSPShipyard_HeldBelowGround", job.ShipName) + "</color>");
                     yield break;
                 }
 
@@ -281,7 +289,7 @@ namespace KSPShipyard
             res.Ok = res.PartsLost == 0;
             res.Message = string.Format(CultureInfo.InvariantCulture, "{0} part(s) on '{1}' ({2}); over {3:F1} s: speed change {4:F4} m/s, part drift {5:F4} m, parts lost {6}",
                 res.Parts.Count, vessel.vesselName, vessel.situation, res.WatchSeconds, res.MaxSpeedChange, res.MaxPartDrift, res.PartsLost);
-            ShipyardScenario.Notify("'" + job.ShipName + "' is ready on the build port. Use the port's Undock to release it.");
+            ShipyardScenario.Notify(Loc.T("#KSPShipyard_ReadyOnPort", job.ShipName));
         }
 
         private static int Depth(Part p) { int d = 0; while (p.parent != null) { p = p.parent; d++; } return d; }

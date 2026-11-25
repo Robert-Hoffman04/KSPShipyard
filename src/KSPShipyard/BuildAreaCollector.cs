@@ -77,7 +77,7 @@ namespace KSPShipyard
             int groundOnCraft = onCraft.Count - orbitalOnCraft;
 
             if (!port.IsPortFree(out var why))
-                r.Problems.Add("The build port is not free: " + why + ".");
+                r.Problems.Add(Loc.T("#KSPShipyard_PortNotFree", why));
 
             void Add(ModuleBuildMarker m)
             {
@@ -88,17 +88,16 @@ namespace KSPShipyard
             switch (r.Mode)
             {
                 case BuildMode.None:
-                    r.Problems.Add($"No build area while {vessel.situation.ToString().ToLowerInvariant().Replace('_', ' ')}: "
-                        + "orbital markers work in space, ground markers while landed or splashed.");
+                    r.Problems.Add(Loc.T("#KSPShipyard_NoAreaSituation", Vessel.GetSituationString(vessel)));
                     return r;
 
                 case BuildMode.Orbital:
                     foreach (var m in onCraft.Where(m => m.Type == MarkerType.Orbital)) Add(m);
                     r.CraftMarkers = r.Markers.Count;
                     if (groundOnCraft > 0)
-                        r.Problems.Add($"{groundOnCraft} ground marker(s) ignored: ground markers only work while landed or splashed.");
+                        r.Problems.Add(Loc.T("#KSPShipyard_GroundIgnored", groundOnCraft));
                     if (orbitalOnCraft == 0 && groundOnCraft > 0)
-                        r.Problems.Add("This craft has only ground markers; it needs orbital markers in space.");
+                        r.Problems.Add(Loc.T("#KSPShipyard_OnlyGround"));
                     r.Result = OrbitalHull.Build(r.Points);
                     break;
 
@@ -106,7 +105,7 @@ namespace KSPShipyard
                     foreach (var m in onCraft.Where(m => m.Type == MarkerType.Ground)) Add(m);
                     r.CraftMarkers = r.Markers.Count;
                     if (orbitalOnCraft > 0)
-                        r.Problems.Add($"{orbitalOnCraft} orbital marker(s) ignored: orbital markers only work in space.");
+                        r.Problems.Add(Loc.T("#KSPShipyard_OrbitalIgnored", orbitalOnCraft));
                     foreach (var v in FlightGlobals.VesselsLoaded)
                     {
                         if (v == vessel || !IsPlacedGroundMarker(v)) continue;
@@ -118,7 +117,7 @@ namespace KSPShipyard
                             else
                             {
                                 r.PlacedOutOfRange++;
-                                r.Notes.Add($"Placed marker {d:F0} m away is out of range ({s.GroundMarkerRange:F0} m).");
+                                r.Notes.Add(Loc.T("#KSPShipyard_PlacedOutOfRange", d.ToString("F0"), s.GroundMarkerRange.ToString("F0")));
                             }
                         }
                     }
@@ -130,15 +129,15 @@ namespace KSPShipyard
 
             if (!r.Result.Ok)
             {
-                string kind = r.Mode == BuildMode.Orbital ? "orbital" : "ground";
-                string need = r.Mode == BuildMode.Orbital ? "at least 4 not all in one plane" : "at least 3 not all in one line";
+                string kind = Loc.T(r.Mode == BuildMode.Orbital ? "#KSPShipyard_KindOrbital" : "#KSPShipyard_KindGround");
+                string need = Loc.T(r.Mode == BuildMode.Orbital ? "#KSPShipyard_NeedOrbital" : "#KSPShipyard_NeedGround");
                 switch (r.Result.Problem)
                 {
                     case BuildAreaProblem.TooFewPoints:
-                        r.Problems.Add($"Too few {kind} markers: {r.Markers.Count} found, need {need}.");
+                        r.Problems.Add(Loc.T("#KSPShipyard_TooFew", kind, r.Markers.Count, need));
                         break;
                     case BuildAreaProblem.Degenerate:
-                        r.Problems.Add($"Degenerate {kind} marker layout ({r.Result.Message}); need {need}.");
+                        r.Problems.Add(Loc.T("#KSPShipyard_Degenerate", kind, r.Result.Message, need));
                         break;
                     default:
                         r.Problems.Add(r.Result.Message);

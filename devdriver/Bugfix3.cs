@@ -272,8 +272,8 @@ public partial class ShipyardDevDriver
             app?.Refresh();
             string text = app != null ? app.Text : "";
             L(M + " app text: " + text.Replace("\n", " | "));
-            Check(sf > 0 && !s.Cost.Total.ContainsKey("SolidFuel") && Math.Abs(ore - (mat + 2 * sf)) < 1e-3 && !s.BlockReasons.Any(r => r.Contains("SolidFuel"))
-                && text.Contains("SolidFuel → Ore (2×)"),
+            Check(sf > 0 && !s.Cost.Total.ContainsKey("SolidFuel") && Math.Abs(ore - (mat + 2 * sf)) < 1e-3 && !s.BlockReasons.Any(r => r.Contains(ShipyardApp.ResName("SolidFuel")))
+                && text.Contains(ShipyardApp.ResName("SolidFuel") + " → Ore (2×)"),
                 M + " SolidFuel: the " + srb + "'s " + sf.ToString("F1") + " SolidFuel isn't taken; it costs " + (2 * sf).ToString("F1") + " Ore on top of " + mat.ToString("F1")
                 + " Ore material (total Ore " + ore.ToString("F1") + "), shown as 'SolidFuel → Ore (2×)'");
             Shot("bf3-hosted-srb-cost");

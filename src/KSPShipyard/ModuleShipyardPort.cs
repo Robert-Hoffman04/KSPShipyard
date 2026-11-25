@@ -178,11 +178,11 @@ namespace KSPShipyard
         public bool IsPortFree(out string reason)
         {
             var d = DockingNode;
-            if (d == null) { reason = "no docking node"; return false; }
-            if (d.otherNode != null || d.dockedPartUId != 0) { reason = "something is docked to it"; return false; }
-            if (d.referenceNode != null && d.referenceNode.attachedPart != null) { reason = "a part is attached to it"; return false; }
+            if (d == null) { reason = Loc.T("#KSPShipyard_WhyNoNode"); return false; }
+            if (d.otherNode != null || d.dockedPartUId != 0) { reason = Loc.T("#KSPShipyard_WhyDocked"); return false; }
+            if (d.referenceNode != null && d.referenceNode.attachedPart != null) { reason = Loc.T("#KSPShipyard_WhyAttached"); return false; }
             var st = d.state ?? "";
-            if (st.StartsWith("Docked") || st.StartsWith("PreAttached")) { reason = "it is " + st; return false; }
+            if (st.StartsWith("Docked") || st.StartsWith("PreAttached")) { reason = Loc.T("#KSPShipyard_WhyState", st); return false; }
             reason = null;
             return true;
         }

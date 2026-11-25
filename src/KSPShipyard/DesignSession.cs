@@ -107,20 +107,20 @@ namespace KSPShipyard
         {
             var problems = new List<string>();
             report = null;
-            if (!HighLogic.LoadedSceneIsFlight) { problems.Add("Only available in flight."); return problems; }
+            if (!HighLogic.LoadedSceneIsFlight) { problems.Add(Loc.T("#KSPShipyard_OnlyInFlight")); return problems; }
             var v = port.vessel;
-            if (v == null || v != FlightGlobals.ActiveVessel) problems.Add("The construction craft must be the active vessel.");
-            if (!port.IsPortFree(out var why)) problems.Add("The build port is not free: " + why + ".");
+            if (v == null || v != FlightGlobals.ActiveVessel) problems.Add(Loc.T("#KSPShipyard_MustBeActive"));
+            if (!port.IsPortFree(out var why)) problems.Add(Loc.T("#KSPShipyard_PortNotFree", why));
             var job = ShipyardScenario.Instance?.JobForPort(port.part.persistentId);
-            if (job != null) problems.Add($"This port already has a {job.State.ToString().ToLowerInvariant()} construction job.");
+            if (job != null) problems.Add(Loc.T("#KSPShipyard_PortHasJob", ShipyardScenario.ProgressText(job)));
             if (v != null)
             {
                 report = BuildAreaCollector.Collect(port, ShipyardConfig.Settings);
                 if (!report.Ok)
-                    problems.Add("The build area is not valid" + (report.Problems.Count > 0 ? ": " + report.Problems[0] : "."));
+                    problems.Add(report.Problems.Count > 0 ? Loc.T("#KSPShipyard_AreaInvalidBecause", report.Problems[0]) : Loc.T("#KSPShipyard_AreaInvalid"));
             }
-            if (TimeWarp.CurrentRate > 1f) problems.Add("Stop time warp first.");
-            if (EditorHost.Hosting) problems.Add("The design view is already open.");
+            if (TimeWarp.CurrentRate > 1f) problems.Add(Loc.T("#KSPShipyard_StopWarp"));
+            if (EditorHost.Hosting) problems.Add(Loc.T("#KSPShipyard_AlreadyOpen"));
             return problems;
         }
 
@@ -131,7 +131,7 @@ namespace KSPShipyard
             if (problems.Count > 0)
             {
                 foreach (var p in problems)
-                    ScreenMessages.PostScreenMessage("<color=orange>Can't design here: " + p + "</color>", 6f, ScreenMessageStyle.UPPER_CENTER);
+                    ScreenMessages.PostScreenMessage("<color=orange>" + Loc.T("#KSPShipyard_CantDesign", p) + "</color>", 6f, ScreenMessageStyle.UPPER_CENTER);
                 Log("Design craft here refused: " + string.Join(" | ", problems));
                 return false;
             }
@@ -204,9 +204,9 @@ namespace KSPShipyard
             el.switchEditorBtn.onClick.RemoveAllListeners();
             el.switchEditorBtn.onClick.AddListener(SwitchStyle);
             var tip = el.launchBtn.GetComponent<KSP.UI.TooltipTypes.TooltipController_Text>();
-            if (tip != null) tip.textString = "Begin construction";
+            if (tip != null) tip.textString = Loc.T("#KSPShipyard_BeginConstruction");
             var stip = el.switchEditorBtn.GetComponent<KSP.UI.TooltipTypes.TooltipController_Text>();
-            if (stip != null) stip.textString = EditorHost.Facility == EditorFacility.VAB ? "Design in SPH style (keeps the design)" : "Design in VAB style (keeps the design)";
+            if (stip != null) stip.textString = Loc.T(EditorHost.Facility == EditorFacility.VAB ? "#KSPShipyard_SwitchToSPH" : "#KSPShipyard_SwitchToVAB");
             // Placeholder parts carry no crew (PLAN §8); New would drop the port root.
             InputLockManager.SetControlLock(ControlTypes.EDITOR_NEW | ControlTypes.EDITOR_CREW, LockId);
             if (el.editorScreen == EditorScreen.Crew) el.SelectPanelParts();
@@ -324,16 +324,16 @@ namespace KSPShipyard
 
             Cost = ComputeCost(parts, Context);
             BlockReasons.Clear();
-            if (Volume == null) BlockReasons.Add("The build area is not valid.");
-            if (parts.Count == 0) BlockReasons.Add("Attach at least one part to the build port.");
-            if (OutsideParts.Count > 0) BlockReasons.Add($"{OutsideParts.Count} part(s) outside the build area (red).");
-            if (Context.Engineers == 0) BlockReasons.Add("No engineer aboard the construction craft.");
-            if (Cost.MaterialError != null) BlockReasons.Add("Material settings: " + Cost.MaterialError);
+            if (Volume == null) BlockReasons.Add(Loc.T("#KSPShipyard_AreaInvalid"));
+            if (parts.Count == 0) BlockReasons.Add(Loc.T("#KSPShipyard_AttachAPart"));
+            if (OutsideParts.Count > 0) BlockReasons.Add(Loc.T("#KSPShipyard_PartsOutside", OutsideParts.Count));
+            if (Context.Engineers == 0) BlockReasons.Add(Loc.T("#KSPShipyard_NoEngineer"));
+            if (Cost.MaterialError != null) BlockReasons.Add(Loc.T("#KSPShipyard_MaterialError", Cost.MaterialError));
             foreach (var kv in Cost.Total)
             {
                 Context.Available.TryGetValue(kv.Key, out double have);
                 if (kv.Value > have + JobRules.AmountEpsilon)
-                    BlockReasons.Add($"Not enough {kv.Key}: need {kv.Value:F1}, have {have:F1}.");
+                    BlockReasons.Add(Loc.T("#KSPShipyard_NotEnough", ShipyardApp.ResName(kv.Key), kv.Value.ToString("F1"), have.ToString("F1")));
             }
             // Disabled the stock way: an EDITOR_LAUNCH input lock, which EditorLogic.OnInputLocksModified turns into
             // launchBtn.interactable = false. Setting interactable directly fought that handler (it re-enables the button on
@@ -499,7 +499,7 @@ namespace KSPShipyard
             {
                 ClearRefusal();
                 refusalReasons = string.Join(" ", BlockReasons.ToArray());
-                RefusalMessage = ScreenMessages.PostScreenMessage("<color=orange>Can't begin construction: " + refusalReasons + "</color>", 6f, ScreenMessageStyle.UPPER_CENTER);
+                RefusalMessage = ScreenMessages.PostScreenMessage("<color=orange>" + Loc.T("#KSPShipyard_CantBegin", refusalReasons) + "</color>", 6f, ScreenMessageStyle.UPPER_CENTER);
                 return;
             }
             var scenario = ShipyardScenario.Instance;

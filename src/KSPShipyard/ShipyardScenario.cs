@@ -144,7 +144,7 @@ namespace KSPShipyard
             if (shortBy.Count > 0)
             {
                 Jobs.Remove(job);
-                ScreenMessages.PostScreenMessage("<color=orange>Construction cancelled: not enough " + string.Join(", ", shortBy.ToArray()) + " aboard any more.</color>", 8f, ScreenMessageStyle.UPPER_CENTER);
+                ScreenMessages.PostScreenMessage("<color=orange>" + Loc.T("#KSPShipyard_CancelledShort", string.Join(", ", shortBy.Select(ShipyardApp.ResName).ToArray())) + "</color>", 8f, ScreenMessageStyle.UPPER_CENTER);
                 Debug.LogWarning($"[{ShipyardVersion.Name}] charge failed (short of {string.Join(", ", shortBy.ToArray())}); job discarded: {job.Describe()}");
                 return false;
             }
@@ -166,7 +166,7 @@ namespace KSPShipyard
             job.State = JobState.Running;
             job.LastUT = Planetarium.GetUniversalTime();
             Debug.Log($"[{ShipyardVersion.Name}] charged: {job.Describe()}");
-            ScreenMessages.PostScreenMessage("Construction started: " + string.Join(", ", job.Ledger.Select(kv => kv.Key + " " + kv.Value.ToString("F1", CultureInfo.InvariantCulture)).ToArray()) + " taken.", 6f, ScreenMessageStyle.UPPER_CENTER);
+            ScreenMessages.PostScreenMessage(Loc.T("#KSPShipyard_Started", string.Join(", ", job.Ledger.Select(kv => ShipyardApp.ResName(kv.Key) + " " + kv.Value.ToString("F1", CultureInfo.InvariantCulture)).ToArray())), 6f, ScreenMessageStyle.UPPER_CENTER);
             return true;
         }
 
@@ -328,7 +328,7 @@ namespace KSPShipyard
                 {
                     if (++job.Missing < 2) continue;
                     Jobs.Remove(job);
-                    Note($"<color=orange>Construction of '{job.ShipName}' lost: its construction craft or build port no longer exists.</color>", true, 8f);
+                    Note("<color=orange>" + Loc.T("#KSPShipyard_JobLost", job.ShipName) + "</color>", true, 8f);
                     Debug.LogWarning($"[{ShipyardVersion.Name}] job lost (port {job.PortPartPersistentId} not found): {job.Describe()}");
                     continue;
                 }
@@ -361,7 +361,7 @@ namespace KSPShipyard
             job.WorkDone = job.WorkRequired;
             if (v != null && v.loaded && TimeWarp.CurrentRateIndex > 0) TimeWarp.SetRate(0, true);
             bool loaded = v != null && v.loaded;
-            Note($"Construction of '{job.ShipName}' complete." + (loaded ? "" : " It will appear on the build port when the construction craft is next loaded."), true, 8f);
+            Note(Loc.T(loaded ? "#KSPShipyard_Complete" : "#KSPShipyard_CompleteUnloaded", job.ShipName), true, 8f);
             Debug.Log($"[{ShipyardVersion.Name}] job complete (Ready): {job.Describe()}");
             // PLAN §10: completed with the construction craft loaded, the craft appears attached to the port (M6).
             // Ready jobs found on loading and the ground terrain hold are the full completion path (M7).
@@ -399,15 +399,42 @@ namespace KSPShipyard
             GameEvents.onPartUndockComplete.Add(OnSplit);
             GameEvents.onPartDeCoupleComplete.Add(OnSplit);
             GameEvents.onVesselCreate.Add(OnVesselCreate);
+            GameEvents.onVesselWillDestroy.Add(OnVesselGone);
+            GameEvents.onPartDie.Add(OnPartGone);
         }
+        private bool pruneDirty = true;
+        private void OnVesselGone(Vessel v) => pruneDirty = true;
+        private void OnPartGone(Part p) => pruneDirty = true;
         private void OnSplit(Part p) => namesDirty = true;
         private void OnVesselCreate(Vessel v) => namesDirty = true;
 
         private void LateUpdate()
         {
+            if (pruneDirty && HighLogic.LoadedSceneIsFlight && FlightGlobals.ready && Attached.Count > 0) { pruneDirty = false; PruneAttached(); }
             if (!namesDirty || !HighLogic.LoadedSceneIsFlight || Attached.Count == 0) return;
             namesDirty = false;
             NameReleased();
+        }
+
+        /// <summary>
+        /// Drops name entries whose root part no longer exists in any vessel, loaded or not (the craft or its root part was
+        /// destroyed before release), so the scenario doesn't keep them forever.
+        /// </summary>
+        public void PruneAttached()
+        {
+            var alive = new HashSet<uint>();
+            foreach (var v in FlightGlobals.Vessels)
+            {
+                if (v == null) continue;
+                if (v.loaded) { foreach (var p in v.parts) if (p != null && p.State != PartStates.DEAD) alive.Add(p.persistentId); }
+                else if (v.protoVessel != null) foreach (var pp in v.protoVessel.protoPartSnapshots) alive.Add(pp.persistentId);
+            }
+            foreach (var id in Attached.Keys.ToList())
+                if (!alive.Contains(id))
+                {
+                    Debug.Log($"[{ShipyardVersion.Name}] released-name entry for '{Attached[id].Key}' (root {id}) pruned: the craft no longer exists");
+                    Attached.Remove(id);
+                }
         }
 
         /// <summary>
@@ -457,15 +484,15 @@ namespace KSPShipyard
             return string.Join(" · ", amounts.Select(kv =>
             {
                 double dens = PartResourceLibrary.Instance?.GetDefinition(kv.Key)?.density ?? 0;
-                return kv.Key + " " + U(kv.Value) + " units" + (dens > 0 ? " (" + (kv.Value * dens).ToString("0.##", CultureInfo.InvariantCulture) + " t)" : "");
+                return dens > 0 ? Loc.T("#KSPShipyard_UnitsTonnes", ShipyardApp.ResName(kv.Key), U(kv.Value), (kv.Value * dens).ToString("0.##", CultureInfo.InvariantCulture)) : Loc.T("#KSPShipyard_Units", ShipyardApp.ResName(kv.Key), U(kv.Value));
             }).ToArray());
         }
 
         public bool CanCancel(ShipyardJob job, out string why)
         {
             why = null;
-            if (job.State == JobState.Ready) { why = "construction is complete"; return false; }
-            if (!Locate(job, out var v, out var part, out _) || part == null || v == null || !v.loaded) { why = "the construction craft is not loaded"; return false; }
+            if (job.State == JobState.Ready) { why = Loc.T("#KSPShipyard_WhyComplete"); return false; }
+            if (!Locate(job, out var v, out var part, out _) || part == null || v == null || !v.loaded) { why = Loc.T("#KSPShipyard_WhyNotLoaded"); return false; }
             return true;
         }
 
@@ -479,7 +506,7 @@ namespace KSPShipyard
         /// </summary>
         public void RequestCancel(ShipyardJob job)
         {
-            if (!CanCancel(job, out string why)) { Note("Can't cancel construction: " + why + "."); return; }
+            if (!CanCancel(job, out string why)) { Note(Loc.T("#KSPShipyard_CantCancel", why)); return; }
             Locate(job, out var v, out _, out _);
             var plan = JobRules.RefundSplit(job.Ledger, FreeCapacity(v));
             LastRefundPlan = plan;
@@ -489,10 +516,10 @@ namespace KSPShipyard
             Debug.Log($"[{ShipyardVersion.Name}] job: cancel needs confirmation; would lose {lost}");
             RefundDialog = PopupDialog.SpawnPopupDialog(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
                 new MultiOptionDialog("KSPShipyardRefund",
-                    "This craft can't hold everything being returned. The following will be lost:\n" + lost,
-                    "Not enough storage for the full refund", HighLogic.UISkin,
-                    new DialogGUIButton("Keep building", () => { RefundDialog = null; Note("Construction continues; nothing was refunded.", false); }, true),
-                    new DialogGUIButton("Cancel and lose the excess", () => { RefundDialog = null; DoCancel(job); }, true)),
+                    Loc.T("#KSPShipyard_RefundLostBody") + "\n" + lost,
+                    Loc.T("#KSPShipyard_RefundLostTitle"), HighLogic.UISkin,
+                    new DialogGUIButton(Loc.T("#KSPShipyard_KeepBuilding"), () => { RefundDialog = null; Note(Loc.T("#KSPShipyard_Continues"), false); }, true),
+                    new DialogGUIButton(Loc.T("#KSPShipyard_CancelLoseExcess"), () => { RefundDialog = null; DoCancel(job); }, true)),
                 false, HighLogic.UISkin);
         }
 
@@ -500,7 +527,7 @@ namespace KSPShipyard
         public void DoCancel(ShipyardJob job)
         {
             if (!Jobs.Contains(job)) return;
-            if (!CanCancel(job, out string why)) { Note("Can't cancel construction: " + why + "."); return; }
+            if (!CanCancel(job, out string why)) { Note(Loc.T("#KSPShipyard_CantCancel", why)); return; }
             Locate(job, out var v, out _, out _);
             var refunded = new Dictionary<string, double>();
             var lost = new Dictionary<string, double>();
@@ -513,8 +540,8 @@ namespace KSPShipyard
                 if (left > 0) lost[kv.Key] = left;
             }
             Jobs.Remove(job);
-            Note("Construction cancelled: " + (refunded.Count > 0 ? FormatAmounts(refunded.OrderBy(k => k.Key)) + " returned." : "nothing was charged."));
-            if (lost.Count > 0) Note("Lost (no storage): " + FormatAmounts(lost.OrderBy(k => k.Key)), false);
+            Note(refunded.Count > 0 ? Loc.T("#KSPShipyard_CancelledReturned", FormatAmounts(refunded.OrderBy(k => k.Key))) : Loc.T("#KSPShipyard_CancelledNothing"));
+            if (lost.Count > 0) Note(Loc.T("#KSPShipyard_LostNoStorage", FormatAmounts(lost.OrderBy(k => k.Key))), false);
             Debug.Log($"[{ShipyardVersion.Name}] job cancelled: refunded [{string.Join(", ", refunded.Select(k => k.Key + " " + k.Value.ToString("R", CultureInfo.InvariantCulture)).ToArray())}] lost [{string.Join(", ", lost.Select(k => k.Key + " " + k.Value.ToString("R", CultureInfo.InvariantCulture)).ToArray())}]: {job.Describe()}");
         }
 
@@ -523,6 +550,8 @@ namespace KSPShipyard
             GameEvents.onPartUndockComplete.Remove(OnSplit);
             GameEvents.onPartDeCoupleComplete.Remove(OnSplit);
             GameEvents.onVesselCreate.Remove(OnVesselCreate);
+            GameEvents.onVesselWillDestroy.Remove(OnVesselGone);
+            GameEvents.onPartDie.Remove(OnPartGone);
             DisableDialog();
         }
         private void DisableDialog() { if (RefundDialog != null) { RefundDialog.Dismiss(); RefundDialog = null; } }
@@ -532,8 +561,8 @@ namespace KSPShipyard
         {
             switch (job.State)
             {
-                case JobState.Pending: return "Pending";
-                case JobState.Ready: return "Complete";
+                case JobState.Pending: return Loc.T("#KSPShipyard_StatePending");
+                case JobState.Ready: return Loc.T("#KSPShipyard_StateComplete");
                 default: return (job.Fraction * 100).ToString("F1", CultureInfo.InvariantCulture) + "%";
             }
         }
@@ -542,25 +571,25 @@ namespace KSPShipyard
         public static string TimeLeftText(ShipyardJob job)
         {
             if (job.State == JobState.Ready) return "-";
-            if (job.State == JobState.Pending) return "charged when the craft is loaded";
-            if (job.Rate <= 0) return "paused: no engineers aboard";
+            if (job.State == JobState.Pending) return Loc.T("#KSPShipyard_ChargedWhenLoaded");
+            if (job.Rate <= 0) return Loc.T("#KSPShipyard_Paused");
             return KSPUtil.PrintTimeCompact(JobRules.EstimatedHours(job.WorkRequired, job.WorkDone, job.Rate) * 3600, false);
         }
 
         /// <summary>Part-menu line: what the job has taken (refunded in full on cancel).</summary>
         public static string ChargedText(ShipyardJob job)
-            => job.Ledger.Count > 0 ? string.Join(", ", job.Ledger.OrderBy(k => k.Key).Select(k => k.Key + " " + k.Value.ToString("F1", CultureInfo.InvariantCulture)).ToArray()) : "nothing yet";
+            => job.Ledger.Count > 0 ? string.Join(", ", job.Ledger.OrderBy(k => k.Key).Select(k => ShipyardApp.ResName(k.Key) + " " + k.Value.ToString("F1", CultureInfo.InvariantCulture)).ToArray()) : Loc.T("#KSPShipyard_NothingYet");
 
         public static string StatusText(ShipyardJob job)
         {
             switch (job.State)
             {
-                case JobState.Pending: return "Pending (charged when the craft is loaded)";
-                case JobState.Ready: return "Complete";
+                case JobState.Pending: return Loc.T("#KSPShipyard_StatePendingLong");
+                case JobState.Ready: return Loc.T("#KSPShipyard_StateComplete");
                 default:
                     string pct = (job.Fraction * 100).ToString("F1", CultureInfo.InvariantCulture) + "%";
-                    if (job.Rate <= 0) return pct + ", paused: no engineers aboard";
-                    return pct + ", " + KSPUtil.PrintTimeCompact(JobRules.EstimatedHours(job.WorkRequired, job.WorkDone, job.Rate) * 3600, false) + " left";
+                    if (job.Rate <= 0) return pct + ", " + Loc.T("#KSPShipyard_Paused");
+                    return pct + ", " + Loc.T("#KSPShipyard_TimeLeftValue", KSPUtil.PrintTimeCompact(JobRules.EstimatedHours(job.WorkRequired, job.WorkDone, job.Rate) * 3600, false));
             }
         }
     }

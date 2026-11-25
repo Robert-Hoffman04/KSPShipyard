@@ -38,7 +38,7 @@ public partial class ShipyardDevDriver
             var c = s.Cost;
             bool values = t.Contains("Parts: = " + c.PartCount) && t.Contains(c.DryMass.ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + " t")
                 && t.Contains(c.WorkHours.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + " engineer-h")
-                && c.Total.Keys.All(k => t.Contains(k)) && t.Contains("Build area:")
+                && c.Total.Keys.All(k => t.Contains(ShipyardApp.ResName(k))) && t.Contains("Build area:")
                 && (s.CanBegin ? t.Contains("Ready") : s.BlockReasons.All(r => t.Contains(r)));
             Check(values, M + " app: the panel shows the design's parts, dry mass, work, resources, area and Begin status");
             // Same frame as Engineer's Report: built from its prefab, under the launcher's app space.
@@ -394,7 +394,7 @@ public partial class ShipyardDevDriver
             Check(ShipyardScenario.RefundDialog != null && dlgText.Contains("Not enough storage for the full refund") && dlgText.Contains("Keep building") && dlgText.Contains("Cancel and lose the excess"),
                 M + " refund: the storage dialog appears with both choices");
             Check(plan != null && plan.Lost.Count == 2 && Math.Abs(plan.Lost["Ore"] - 50) < 1e-6 && Math.Abs(plan.Lost["LiquidFuel"] - 15) < 1e-6
-                && dlgText.Contains("Ore 50 units") && dlgText.Contains("LiquidFuel 15 units"),
+                && dlgText.Contains("Ore 50 units") && dlgText.Contains(ShipyardApp.ResName("LiquidFuel") + " 15 units"),
                 M + " refund: the dialog lists exactly the excess (Ore 50, LiquidFuel 15)");
             Shot("m5-6-refund-dialog");
             yield return Wait(1.5f, "screenshot");
@@ -409,7 +409,7 @@ public partial class ShipyardDevDriver
             var rl = VesselResources(vessel);
             Check(ShipyardScenario.RefundDialog == null && !sc.Jobs.Contains(jd)
                 && Math.Abs(rl["Ore"] - rf["Ore"]) < 1e-6 && Math.Abs(rl["LiquidFuel"] - (rf["LiquidFuel"] + 5)) < 1e-6 && Math.Abs(rl["LiquidFuel"] - lfMax) < 1e-6
-                && ShipyardScenario.Events.Any(e => e.Contains("Lost (no storage)") && e.Contains("LiquidFuel 15")),
+                && ShipyardScenario.Events.Any(e => e.Contains("Lost (no storage)") && e.Contains(ShipyardApp.ResName("LiquidFuel") + " 15")),
                 M + " refund: Cancel and lose the excess refunds what fits (LiquidFuel +5, tanks full), cancels, and logs the loss");
             Shot("m5-7-after-lossy-cancel");
             yield return Wait(1.5f, "screenshot");
