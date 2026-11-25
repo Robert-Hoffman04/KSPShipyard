@@ -117,66 +117,11 @@ namespace KSPShipyard
             }
         }
 
-        /// <summary>The editor animates with Time.deltaTime, which is 0 while frozen: these methods use unscaled time while hosted.</summary>
-        internal static void PatchDeltaTime(Harmony harmony)
-        {
-            var getter = AccessTools.PropertyGetter(typeof(Time), nameof(Time.deltaTime));
-            var tr = new HarmonyMethod(typeof(EditorHostPatches), nameof(DeltaTimeTranspiler));
-            var names = new List<string>();
-            // The editor's panel slides (parts list, cargo panel, ...) run as coroutines in UIPanelTransition(RTScaler); with
-            // deltaTime 0 they never finish, which left the cargo panel half-open beside the parts list.
-            var types = new List<Type> { typeof(EditorLogic), typeof(VABCamera), typeof(SPHCamera) };
-            // Audit (M4c) of the other KSP UI/animation code the hosted editor shows that runs on Time.deltaTime: panel tweens
-            // and hover slides, part icon spin on hover, part list tooltips' rotating preview, the staging list's stage and icon
-            // animations (iTween), tree views, transitions, part highlight fades and the fuel flow overlay.
-            var ui = new List<Type> { typeof(KSP.UI.UIPanelTransition), typeof(KSP.UI.UIPanelTransitionRTScaler) };
-            foreach (var n in new[] { "KSP.UI.UIPanelTweener", "KSP.UI.UIHoverSlidePanel", "KSP.UI.Screens.EditorPartIcon", "KSP.UI.UITreeView",
-                "KSP.UI.Screens.StageManager", "KSP.UI.Screens.StageGroup", "KSP.UI.Screens.StageIcon", "KSP.UI.Screens.Editor.PartListTooltip",
-                "KSP.UI.Screens.Editor.InventoryPartListTooltipController", "KSP.UI.UITransitionBase", "Highlighting.Highlighter", "FuelFlowOverlay",
-                "iTween", "TMPro.TweenRunner`1" })
-            {
-                var t = AccessTools.TypeByName(n);
-                if (t != null && !t.ContainsGenericParameters) ui.Add(t);
-                else if (t == null) Debug.LogWarning($"[{ShipyardVersion.Name}] unscaled time: type {n} not found");
-            }
-            foreach (var t in ui)
-            {
-                types.Add(t);
-                types.AddRange(t.GetNestedTypes(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public));
-            }
-            foreach (var t in types)
-                foreach (var m in AccessTools.GetDeclaredMethods(t))
-                {
-                    if (m.IsAbstract || m.ContainsGenericParameters || m.GetMethodBody() == null) continue;
-                    List<CodeInstruction> body;
-                    try { body = PatchProcessor.GetOriginalInstructions(m); }
-                    catch { continue; }
-                    if (!body.Any(ci => ci.Calls(getter))) continue;
-                    harmony.Patch(m, transpiler: tr);
-                    names.Add(t.Name + "." + m.Name);
-                }
-            Debug.Log($"[{ShipyardVersion.Name}] hosted editor: unscaled time while hosted in {string.Join(", ", names.ToArray())}");
-        }
-
-        private static IEnumerable<CodeInstruction> DeltaTimeTranspiler(IEnumerable<CodeInstruction> code, MethodBase __originalMethod)
-        {
-            var getter = AccessTools.PropertyGetter(typeof(Time), nameof(Time.deltaTime));
-            var dt = __originalMethod.DeclaringType;
-            bool panel = dt != null && (dt == typeof(KSP.UI.UIPanelTransition) || dt == typeof(KSP.UI.UIPanelTransitionRTScaler)
-                || dt.DeclaringType == typeof(KSP.UI.UIPanelTransition) || dt.DeclaringType == typeof(KSP.UI.UIPanelTransitionRTScaler));
-            var ours = AccessTools.PropertyGetter(typeof(EditorHost), panel ? nameof(EditorHost.PanelDeltaTime) : nameof(EditorHost.DeltaTime));
-            foreach (var ci in code)
-            {
-                if (ci.Calls(getter)) ci.operand = ours;
-                yield return ci;
-            }
-        }
-
         /// <summary>
         /// In stock the editor UI's opening panel moves (the cargo panel going out, the parts list coming in) happen behind the
         /// loading screen, so the first frame you see has every panel in its end state. While the hosted editor opens (no loading
-        /// screen: the live world shows), a panel transition shows its end position at once and its slide finishes on its next step
-        /// (PanelDeltaTime), with all of its completion effects.
+        /// screen: the live world shows), a panel transition shows its end position at once (its slide then has nowhere to go and
+        /// finishes with all of its completion effects).
         /// </summary>
         [HarmonyPatch(typeof(KSP.UI.UIPanelTransition), nameof(KSP.UI.UIPanelTransition.Transition), new[] { typeof(string), typeof(System.Action) })]
         private static class PanelsStartInEndState
@@ -450,7 +395,14 @@ namespace KSPShipyard
                 HighLogic.LoadedScene = GameScenes.EDITOR;
                 HighLogic.LoadedSceneIsEditor = true;
                 HighLogic.LoadedSceneIsFlight = false;
+                // Not paused, as in the VAB (Part.Update and other editor paths return at once while FlightDriver.Pause); the
+                // flight world itself stays paused and held (WorldFreeze).
+                paused = FlightDriver.Pause;
+                if (paused) pauseField?.SetValue(null, false);
             }
+
+            private static bool paused;
+            private static readonly FieldInfo pauseField = AccessTools.Field(typeof(FlightDriver), "pause");
 
             public static void Exit()
             {
@@ -458,6 +410,7 @@ namespace KSPShipyard
                 HighLogic.LoadedScene = scene;
                 HighLogic.LoadedSceneIsEditor = isEditor;
                 HighLogic.LoadedSceneIsFlight = isFlight;
+                if (paused) pauseField?.SetValue(null, true);
             }
 
             // Prefix/finalizer pairs; __state says whether this call entered the scope.
@@ -481,6 +434,24 @@ namespace KSPShipyard
 
             internal static void Finalizer(bool __state) { if (__state) Exit(); }
 
+            internal static void ModuleMessagePrefix(PartModule __instance, out bool __state)
+            {
+                __state = Hosting && __instance != null && __instance.part != null && __instance.part.vessel == null;
+                if (__state) Enter();
+            }
+
+            internal static void PauseMenuPrefix(out bool __state)
+            {
+                __state = Hosting && depth == 0 && FlightDriver.Pause && !PauseMenu.isOpen;
+                if (__state) pauseField?.SetValue(null, false);
+            }
+
+            internal static void PauseMenuFinalizer(bool __state)
+            {
+                // Display() paused the stock way inside (pause stays on); otherwise the pause flag goes back on.
+                if (__state && !FlightDriver.Pause) pauseField?.SetValue(null, true);
+            }
+
             internal static void PartStartMoveNextPrefix(object __instance, out bool __state)
             {
                 var p = partStartThis != null ? partStartThis.GetValue(__instance) as Part : null;
@@ -489,7 +460,6 @@ namespace KSPShipyard
             }
 
             private static FieldInfo partStartThis, hoverThis;
-            private static readonly MethodInfo updateMouseOver = AccessTools.Method(typeof(Part), "UpdateMouseOver");
 
             internal static void HoverMoveNextPrefix(object __instance, out bool __state)
             {
@@ -498,14 +468,6 @@ namespace KSPShipyard
                 if (__state) Enter();
             }
 
-            /// <summary>Runs in Part.Update's editor scope (PartPrefix) for design parts while the game is paused.</summary>
-            internal static void PartUpdatePausedPostfix(Part __instance)
-            {
-                if (!Hosting || !FlightDriver.Pause || __instance == null || __instance.vessel != null || updateMouseOver == null) return;
-                if (__instance.State == PartStates.DEAD || __instance.State == PartStates.PLACEMENT || __instance.State == PartStates.CARGO) return;
-                if (!HighLogic.LoadedSceneIsEditor) return;
-                updateMouseOver.Invoke(__instance, null);
-            }
             private static readonly Dictionary<System.Type, FieldInfo> appCoroutineThis = new Dictionary<System.Type, FieldInfo>();
 
             private static bool InEditorScene(Component c) => c != null && EditorHost.Scene.IsValid() && c.gameObject.scene == EditorHost.Scene;
@@ -522,16 +484,6 @@ namespace KSPShipyard
                 var v = f == null ? o as VesselDeltaV : f.GetValue(o) as VesselDeltaV;
                 // The private fields, not the (patched) Vessel/Ship getters: those would come back here.
                 return v != null && dvVessel.GetValue(v) == null && dvShip.GetValue(v) != null;
-            }
-
-            private static readonly MethodInfo dvCheckDirty = AccessTools.Method(typeof(VesselDeltaV), "CheckDirtyAndRun");
-
-            internal static void DeltaVUpdatePostfix(VesselDeltaV __instance)
-            {
-                if (!Hosting || !DesignDeltaV(__instance) || dvCheckDirty == null) return;
-                Enter();
-                try { dvCheckDirty.Invoke(__instance, null); }
-                finally { Exit(); }
             }
 
             internal static void DeltaVPrefix(object __instance, out bool __state)
@@ -595,11 +547,8 @@ namespace KSPShipyard
                     harmony.Patch(moveNext, prefix: new HarmonyMethod(typeof(EditorScope), nameof(PartStartMoveNextPrefix)), finalizer: fin);
                     names.Add("Part.Start");
                 }
-                // Hover highlight: Part.Update returns at once while FlightDriver.Pause (the hosted editor keeps the game paused),
-                // so the stock UpdateMouseOver never ran for design parts. It runs here for them, in the editor context, as in the
-                // VAB; its HandleMouseOver coroutine (the editor's highlight after end of frame) resumes in the editor context too.
-                var upd = AccessTools.Method(typeof(Part), "Update");
-                harmony.Patch(upd, postfix: new HarmonyMethod(typeof(EditorScope), nameof(PartUpdatePausedPostfix)));
+                // Hover highlight: Part.Update (not paused in the scope) runs the stock UpdateMouseOver for design parts; its
+                // HandleMouseOver coroutine (the editor's highlight after end of frame) resumes in the editor context too.
                 var hmo = AccessTools.Method(typeof(Part), "HandleMouseOver");
                 var hmoNext = hmo != null ? AccessTools.EnumeratorMoveNext(hmo) : null;
                 if (hmoNext != null)
@@ -609,6 +558,30 @@ namespace KSPShipyard
                     names.Add("Part.HandleMouseOver");
                 }
                 PatchAll(typeof(PartModule), nameof(ModuleAwakePrefix), m => m.Name == "Awake");
+                // Every part module's own Unity messages (Update, FixedUpdate, LateUpdate: Unity calls them, not Part) on design
+                // parts run in the editor context, not paused, as in the VAB (deploy animations finish their state machines
+                // there: solar panels, legs, antennas, ModuleAnimateGeneric, mods' modules alike).
+                var unityMsgs = new HashSet<string> { "Update", "FixedUpdate", "LateUpdate" };
+                int modTypes = 0;
+                foreach (var la in AssemblyLoader.loadedAssemblies)
+                {
+                    System.Type[] ts;
+                    try { ts = la.assembly.GetTypes(); } catch (ReflectionTypeLoadException e) { ts = e.Types.Where(x => x != null).ToArray(); } catch { continue; }
+                    foreach (var t in ts)
+                    {
+                        if (t == null || !typeof(PartModule).IsAssignableFrom(t) || t.ContainsGenericParameters) continue;
+                        foreach (var m in AccessTools.GetDeclaredMethods(t))
+                        {
+                            if (m.IsStatic || m.IsAbstract || m.GetParameters().Length != 0 || !unityMsgs.Contains(m.Name) || m.GetMethodBody() == null) continue;
+                            try { harmony.Patch(m, prefix: new HarmonyMethod(typeof(EditorScope), nameof(ModuleMessagePrefix)), finalizer: fin); modTypes++; }
+                            catch (System.Exception e) { Debug.LogWarning($"[{ShipyardVersion.Name}] editor scope: {t.Name}.{m.Name} not patched: {e.Message}"); }
+                        }
+                    }
+                }
+                names.Add("part module Update/FixedUpdate/LateUpdate (" + modTypes + ")");
+                // The pause menu (Escape) reads FlightDriver.Pause to decide whether Escape opens it: while hosted it opens as from
+                // the stock editor (the world stays paused and held either way).
+                harmony.Patch(AccessTools.Method(typeof(PauseMenu), "Update"), prefix: new HarmonyMethod(typeof(EditorScope), nameof(PauseMenuPrefix)), finalizer: new HarmonyMethod(typeof(EditorScope), nameof(PauseMenuFinalizer)));
                 // Part action windows: everything they do while hosted is for design parts (flight is locked). That includes every
                 // menu item type (stock and mods: variant selector, B9 subtype selector, TweakScale's scale edit, buttons...), so
                 // field and event callbacks run with the editor context the modules expect.
@@ -666,9 +639,6 @@ namespace KSPShipyard
                         harmony.Patch(mn, prefix: new HarmonyMethod(typeof(EditorScope), nameof(DeltaVCoroutinePrefix)), finalizer: fin);
                     }
                 }
-                // The editor runs the design's delta-V calculation from FixedUpdate, which never comes while the game is frozen
-                // (timeScale 0); while hosted it runs from Update instead, as flight's own does when paused.
-                harmony.Patch(AccessTools.Method(typeof(VesselDeltaV), "Update"), postfix: new HarmonyMethod(typeof(EditorScope), nameof(DeltaVUpdatePostfix)));
                 Debug.Log($"[{ShipyardVersion.Name}] editor scope patched: {string.Join(", ", names.ToArray())}");
             }
         }
@@ -701,6 +671,9 @@ namespace KSPShipyard
             private static bool Prefix(bool pauseState)
             {
                 if (!Hosting || EditorHost.Restoring || pauseState) return true;
+                // The pause menu closing: the world stays paused, but the stock pause lock its Display() set goes again, or the
+                // editor's controls would stay locked.
+                InputLockManager.RemoveControlLock("gamePause");
                 Debug.LogWarning($"[{ShipyardVersion.Name}] hosted editor: blocked FlightDriver.SetPause(false) while the editor is open");
                 return false;
             }

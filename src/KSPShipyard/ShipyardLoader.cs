@@ -24,7 +24,6 @@ namespace KSPShipyard
                 try { harmony.CreateClassProcessor(t).Patch(); }
                 catch (System.Exception e) { Debug.LogError($"[{Geometry.ShipyardVersion.Name}] Harmony patch class {t.FullName} failed: {e.Message}"); }
             }
-            EditorHostPatches.PatchDeltaTime(harmony);
             EditorHostPatches.EditorScope.Patch(harmony);
             EditorHostPatches.PatchAsteroidSpawner(harmony);
             UnityEngine.SceneManagement.SceneManager.sceneLoaded += EditorHost.SceneLoaded;

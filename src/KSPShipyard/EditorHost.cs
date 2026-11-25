@@ -16,7 +16,7 @@ namespace KSPShipyard
     /// The editor Unity scene is loaded additively into flight. Everything in it that isn't the build tool is kept from
     /// starting (see <see cref="EditorHostPatches"/>): EditorDriver's startup (save reload, scenery, launch sites), the
     /// addons KSP would start for the scene, duplicate singletons, the editor's own cameras, audio listener and lights.
-    /// The game stays paused (FlightDriver.Pause, Time.timeScale 0) throughout. The flight cameras keep rendering the
+    /// The game stays paused (FlightDriver.Pause) and the flight world held still (WorldFreeze) throughout, while the editor runs on normal time as in the VAB. The flight cameras keep rendering the
     /// live world (so every visual mod sees an unchanged flight scene); they are posed from the editor camera, which
     /// orbits the build port in a frame at the port. Closing unloads the scene and restores every global captured here.
     /// </summary>
@@ -29,7 +29,7 @@ namespace KSPShipyard
         /// and so do tweakables (the editor's part menus check TWEAKABLES before a button or slider acts; flight's part menus
         /// can't open while hosted: only design parts open part menus, see EditorHostPatches).</summary>
         public const ControlTypes FlightLock = (ControlTypes.ALL_SHIP_CONTROLS | ControlTypes.ACTIONS_ALL | ControlTypes.STAGING
-            | ControlTypes.TIMEWARP | ControlTypes.QUICKSAVE | ControlTypes.QUICKLOAD | ControlTypes.PAUSE | ControlTypes.VESSEL_SWITCHING
+            | ControlTypes.TIMEWARP | ControlTypes.QUICKSAVE | ControlTypes.QUICKLOAD | ControlTypes.VESSEL_SWITCHING
             | ControlTypes.CAMERAMODES | ControlTypes.MAP | ControlTypes.TARGETING | ControlTypes.EVA_INPUT | ControlTypes.FLIGHTUIMODE
             | ControlTypes.WARPTO_LOCK | ControlTypes.MANNODE_ADDEDIT | ControlTypes.MANNODE_DELETE)
             & ~(ControlTypes.TWEAKABLES | ControlTypes.TWEAKABLES_FULLONLY | ControlTypes.TWEAKABLES_ANYCONTROL) & ~EditorControls;
@@ -40,12 +40,14 @@ namespace KSPShipyard
             | ControlTypes.EDITOR_SAVE | ControlTypes.EDITOR_LOAD | ControlTypes.EDITOR_EXIT | ControlTypes.EDITOR_NEW | ControlTypes.EDITOR_LAUNCH
             | ControlTypes.EDITOR_PAD_PICK_PLACE | ControlTypes.EDITOR_PAD_PICK_COPY | ControlTypes.EDITOR_GIZMO_TOOLS | ControlTypes.EDITOR_ROOT_REFLOW
             | ControlTypes.EDITOR_SYM_SNAP_UI | ControlTypes.EDITOR_EDIT_STAGES | ControlTypes.EDITOR_EDIT_NAME_FIELDS | ControlTypes.EDITOR_UNDO_REDO
-            | ControlTypes.EDITOR_MODE_SWITCH | ControlTypes.APPLAUNCHER_BUTTONS;
+            | ControlTypes.EDITOR_MODE_SWITCH | ControlTypes.APPLAUNCHER_BUTTONS | ControlTypes.PAUSE;
 
         /// <summary>From the moment the editor scene is requested until it is fully unloaded.</summary>
         public static bool Hosting { get; private set; }
         /// <summary>The editor is up and usable.</summary>
         public static bool Ready { get; private set; }
+        /// <summary>The flight world is frozen (for checks): paused, physics off, UT held, loaded vessels' scripts off.</summary>
+        public static bool WorldFrozen => FlightDriver.Pause && WorldFreeze.Holding;
         /// <summary>Closing: our own restore calls (unpause etc.) are let through the guards.</summary>
         internal static bool Restoring { get; private set; }
 
@@ -327,7 +329,11 @@ namespace KSPShipyard
                 saved.hadGamePauseLock = InputLockManager.lockStack.TryGetValue("gamePause", out saved.gamePauseMask);
                 InputLockManager.RemoveControlLock("gamePause");
                 InputLockManager.SetControlLock(FlightLock, LockId);
-                Log($"frozen: FlightDriver.Pause {FlightDriver.Pause} timeScale {Time.timeScale}; 'gamePause' lock swapped for '{LockId}'");
+                // The editor runs on normal time, as in the VAB (animations, coroutines, FixedUpdate, tweens); the flight world
+                // is held still by WorldFreeze instead of timeScale 0.
+                WorldFreeze.Freeze();
+                Time.timeScale = 1f;
+                Log($"frozen: FlightDriver.Pause {FlightDriver.Pause}, world held (physics off, UT held, vessels' scripts off), editor timeScale {Time.timeScale}; 'gamePause' lock swapped for '{LockId}'");
 
                 // The frame the editor works in.
                 var frameGo = new GameObject("KSPShipyard editor frame");
@@ -416,7 +422,31 @@ namespace KSPShipyard
                 if (vab != null) { vab.minHeight = -40f; vab.maxHeight = 60f; }
                 if (sph != null) { sph.minHeight = -40f; sph.maxHeight = 60f; }
                 if (FlightCamera.fetch != null) FlightCamera.fetch.enabled = false;
+                // The editor's gizmo camera (markerCam: the offset/rotate gizmos' layer, drawn over the scene with a depth clear,
+                // and the camera Unity's mouse events reach the gizmo handles through) keeps rendering, as in the VAB.
+                markerCam = null;
+                foreach (var c in FindObjectsOfType<Camera>())
+                    if (c.name == "markerCam" && c.gameObject.scene == Scene) markerCam = c;
+                if (markerCam == null && ec != null)
+                    foreach (var c in ec.GetComponentsInChildren<Camera>(true)) if (c.name == "markerCam") markerCam = c;
+                // Flight's own gizmo camera (EVA construction's markerCam, same layers) would draw the gizmo layer a second time
+                // from its own pose: it is off while the editor's renders in its place, so the camera set matches flight's.
+                hiddenMarkerCams.Clear();
+                foreach (var c in FindObjectsOfType<Camera>())
+                    if (c.enabled && c.name == "markerCam" && c.gameObject.scene != Scene && c != markerCam) { c.enabled = false; hiddenMarkerCams.Add(c); }
+                if (markerCam != null)
+                {
+                    markerCam.enabled = true;
+                    Suppressed.Remove("camera markerCam");
+                    float top = float.MinValue;
+                    if (FlightCamera.fetch != null) foreach (var c in FlightCamera.fetch.cameras) if (c != null) top = Mathf.Max(top, c.depth);
+                    if (top != float.MinValue && markerCam.depth <= top) markerCam.depth = top + 1;
+                    Log($"editor gizmo camera '{markerCam.name}' renders (layers 0x{markerCam.cullingMask:X}, depth {markerCam.depth}, parent {(markerCam.transform.parent != null ? markerCam.transform.parent.name : "-")})");
+                }
+                else Debug.LogWarning($"[{ShipyardVersion.Name}] hosted editor: the editor's gizmo camera (markerCam) was not found");
             }
+            private Camera markerCam;
+            internal static readonly List<Camera> hiddenMarkerCams = new List<Camera>();
 
             private static readonly FieldInfo vabDistance = AccessTools.Field(typeof(VABCamera), "distance");
             private static readonly FieldInfo sphDistance = AccessTools.Field(typeof(SPHCamera), "distance");
@@ -507,15 +537,17 @@ namespace KSPShipyard
                 if (!Hosting) return;
                 if (!Restoring && !closing && saved != null && saved.uiHidden && Time.unscaledTime >= nextUiHide) { nextUiHide = Time.unscaledTime + 0.2f; HideFlightUi(saved, false); }
                 // Freeze guard: nothing may unfreeze the game while the editor is hosted.
-                if (!Restoring && (Time.timeScale != 0f || !FlightDriver.Pause))
+                if (!Restoring)
                 {
-                    if (Time.realtimeSinceStartup > nextFreezeLog)
+                    string broken = WorldFreeze.Reassert();
+                    if (!FlightDriver.Pause) { broken += "pause was off; "; AccessTools.Field(typeof(FlightDriver), "pause")?.SetValue(null, true); }
+                    // The editor's clock: something pausing the stock way again (timeScale 0) would stop the editor's animations.
+                    if (Time.timeScale != 1f) { Log($"timeScale {Time.timeScale} -> 1 (the editor runs on normal time; the world stays held)"); Time.timeScale = 1f; }
+                    if (broken != null && Time.realtimeSinceStartup > nextFreezeLog)
                     {
                         nextFreezeLog = Time.realtimeSinceStartup + 5;
-                        Debug.LogError($"[{ShipyardVersion.Name}] hosted editor: freeze broken (timeScale {Time.timeScale}, pause {FlightDriver.Pause}); re-freezing");
+                        Debug.LogError($"[{ShipyardVersion.Name}] hosted editor: freeze broken ({broken}); re-frozen");
                     }
-                    Time.timeScale = 0f;
-                    if (!FlightDriver.Pause) AccessTools.Field(typeof(FlightDriver), "pause")?.SetValue(null, true);
                 }
                 // The flight cameras render; they take the editor camera's pose (after VABCamera/SPHCamera.Update).
                 if (Ready && editorCam != null && FlightCamera.fetch != null)
@@ -525,6 +557,11 @@ namespace KSPShipyard
                     editorCam.fieldOfView = fc.mainCamera.fieldOfView;
                     editorCam.nearClipPlane = fc.mainCamera.nearClipPlane;
                     editorCam.farClipPlane = fc.mainCamera.farClipPlane;
+                    if (markerCam != null)
+                    {
+                        if (markerCam.transform.parent != editorCam.transform) markerCam.transform.SetPositionAndRotation(editorCam.transform.position, editorCam.transform.rotation);
+                        markerCam.fieldOfView = fc.mainCamera.fieldOfView;
+                    }
                 }
             }
 
@@ -682,6 +719,10 @@ namespace KSPShipyard
                     if (!InputLockManager.lockStack.ContainsKey(kv.Key) && kv.Key != "gamePause") { InputLockManager.SetControlLock((ControlTypes)kv.Value, kv.Key); back.Add(kv.Key); }
                 report.Append("input locks removed [").Append(string.Join(", ", extra.ToArray())).Append("] re-added [").Append(string.Join(", ", back.ToArray())).Append("]; ");
 
+                report.Append(WorldFreeze.Thaw()).Append("; ");
+                foreach (var c in Runner.hiddenMarkerCams) if (c != null) c.enabled = true;
+                Runner.hiddenMarkerCams.Clear();
+                Time.timeScale = 0f;   // paused the stock way again before the pause state goes back to how it was
                 // Pause: as it was. If we paused, unpausing restores timeScale through TimeWarp; otherwise the pause lock comes back.
                 if (s.weePaused && KeepPausedOnClose)
                 {
@@ -715,6 +756,7 @@ namespace KSPShipyard
                     Application.logMessageReceived -= OnLog;
                     IconLighting.Disable();
                     Hosting = false; Ready = false; Port = null;
+                    WorldFreeze.Thaw();
                     if (saved != null)
                     {
                         EditorDriver.StartupBehaviour = saved.editorStartup;
@@ -1003,10 +1045,6 @@ namespace KSPShipyard
             }
         }
 
-        /// <summary>Unscaled while hosted, capped like Time.deltaTime (Time.maximumDeltaTime) so a scene-load hitch doesn't finish
-        /// the editor's panel slides in one frame.</summary>
-        /// <summary>Panel transitions (UIPanelTransition): finish in one step while the editor opens (see PanelsStartInEndState).</summary>
-        internal static float PanelDeltaTime => Opening ? 1e6f : DeltaTime;
 
         /// <summary>The hosted editor is opening: from the request until a few frames after it is ready.</summary>
         public static bool Opening => Hosting && runner != null && !runner.closing && (!Ready || Time.frameCount <= readyFrame + 5);
@@ -1014,6 +1052,5 @@ namespace KSPShipyard
         /// <summary>Panel transitions started while opening (for checks).</summary>
         public static readonly List<string> OpeningPanelMoves = new List<string>();
 
-        internal static float DeltaTime => Hosting ? Mathf.Min(Time.unscaledDeltaTime, Mathf.Min(Time.maximumDeltaTime, 1f / 30f)) : Time.deltaTime;
     }
 }

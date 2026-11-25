@@ -300,7 +300,7 @@ public partial class ShipyardDevDriver
             port.DesignCraftHere();
             yield return WaitReady(M + " open");
             var el = EditorLogic.fetch;
-            Check(Time.timeScale == 0f && FlightDriver.Pause, M + ": frozen while open");
+            Check(EditorHost.WorldFrozen, M + ": frozen while open");
             RootCheck(M, port);
             Check(el.ship.parts.Count == 1, M + ": the design starts with the root only (" + el.ship.parts.Count + ")");
             UiCheck(M + " open");
@@ -437,7 +437,7 @@ public partial class ShipyardDevDriver
             bool sawUnfrozen = false;
             while (DesignSession.Instance == null || DesignSession.Instance == oldSession || !EditorHost.Ready)
             {
-                if (Time.timeScale != 0f || !FlightDriver.Pause) sawUnfrozen = true;
+                if (!EditorHost.WorldFrozen) sawUnfrozen = true;
                 if (Time.realtimeSinceStartup - ts0 > 60) throw new TimeoutException("the style switch did not reopen");
                 yield return null;
             }
@@ -449,7 +449,7 @@ public partial class ShipyardDevDriver
             Check(EditorHost.Facility == EditorFacility.SPH && port.designInSPH && EditorCamera.Instance.GetComponent<SPHCamera>().enabled,
                 M + ": the VAB/SPH switch sets the port's style to SPH and reopens with SPH controls");
             Check(namesNow.SequenceEqual(namesBefore), M + ": the design is kept across the style switch (" + namesNow.Count + " parts)");
-            Check(Time.timeScale == 0f && FlightDriver.Pause, M + ": still frozen after the switch");
+            Check(EditorHost.WorldFrozen, M + ": still frozen after the switch");
             RootCheck(M + " after switch", port);
             UiCheck(M + " after switch");
             yield return PanelCheck(M + " after switch");
@@ -511,7 +511,7 @@ public partial class ShipyardDevDriver
             Application.logMessageReceived += HostLogHook;
             port = Port(); vessel = port.vessel; el = EditorLogic.fetch;
             var namesLoaded = el.ship.parts.Select(p => p.partInfo.name).OrderBy(n => n).ToList();
-            Check(Time.timeScale == 0f && FlightDriver.Pause, M + " load: the game is frozen again after loading");
+            Check(EditorHost.WorldFrozen, M + " load: the game is frozen again after loading");
             Check(namesLoaded.SequenceEqual(namesBefore), M + " load: the design view reopened with the design (" + namesLoaded.Count + " parts: " + string.Join(", ", namesLoaded.ToArray()) + ")");
             Check(EditorHost.Facility == EditorFacility.SPH, M + " load: reopened in the saved style (SPH)");
             RootCheck(M + " load", port);

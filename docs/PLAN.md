@@ -83,8 +83,15 @@ flight. There is no editor scene, no VAB/SPH building, and no captured or copied
   - **Scene checks:** KSP and mod code that branches on `HighLogic.LoadedScene` /
     `LoadedSceneIsEditor` is handled with targeted patches, so the build tool behaves as in the
     VAB while the flight scene keeps running underneath. Visual mods keep seeing the flight scene.
-  - **Freeze:** `FlightDriver.SetPause(true, false)` while the design view is open. Time and
-    physics must stay frozen throughout.
+  - **Freeze (user-directed general time fix):** the game is paused the stock way
+    (`FlightDriver.SetPause(true, false)`), but the editor runs on normal time (`Time.timeScale` 1),
+    as in the VAB, so part animations, coroutines, `FixedUpdate`, tweens and the UI behave as stock.
+    The flight world is held still by other means: Unity physics simulation off, `Planetarium`
+    paused (UT and the bodies stop), and every script, animation and particle system on the
+    loaded vessels disabled or paused, plus Krakensbane, FloatingOrigin and OrbitPhysicsManager.
+    The build tool's code (design parts and their modules, part menus, `EditorLogic`, editor apps)
+    sees the editor scene and an unpaused game. Universal time, vessels, physics, resource flow and
+    engines must stay frozen throughout.
   - **Spike lessons:** a naive additive load (branch `spike/live-world-design-view`,
     `docs/live-world-spike.md`) let `EditorDriver` reload the save, load the VAB, unpause physics
     and start duplicate instances. Those are the specific things the host has to block.

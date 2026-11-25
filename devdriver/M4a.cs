@@ -118,7 +118,7 @@ public partial class ShipyardDevDriver
             LogMemory(tag + " open");
 
             // ---- freeze and scene checks ----
-            Check(Time.timeScale == 0f && FlightDriver.Pause, tag + ": frozen while open (timeScale " + Time.timeScale + ", pause " + FlightDriver.Pause + ")");
+            Check(EditorHost.WorldFrozen, tag + ": frozen while open (timeScale " + Time.timeScale + ", pause " + FlightDriver.Pause + ")");
             Check(HighLogic.LoadedScene == GameScenes.FLIGHT && HighLogic.LoadedSceneIsFlight && !HighLogic.LoadedSceneIsEditor, tag + ": still the flight scene for everyone (LoadedScene " + HighLogic.LoadedScene + ")");
             Check(ReferenceEquals(game, HighLogic.CurrentGame), tag + ": no save reload (same Game object)");
             bool scenery = false;
@@ -178,7 +178,7 @@ public partial class ShipyardDevDriver
                 Check(sel != null || el.ship.parts.Count > 0, tag + ": a part picked from the part list is taken by the editor (held " + (sel != null) + ", ship parts " + el.ship.parts.Count + ")");
                 Shot("m4a-1-part-picked");
                 yield return Wait(1.5f, "screenshot");
-                Check(Time.timeScale == 0f && FlightDriver.Pause, tag + ": still frozen after picking a part");
+                Check(EditorHost.WorldFrozen, tag + ": still frozen after picking a part");
             }
             Check(EditorHost.Problems.Count == 0, tag + ": no duplicate-instance, scene or exception lines while open (" + EditorHost.Problems.Count + ")");
             foreach (var p in EditorHost.Problems) L("  host problem: " + p);

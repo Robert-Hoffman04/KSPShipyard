@@ -1,4 +1,5 @@
 using KSP.Localization;
+using KSPShipyard.Geometry;
 using UnityEngine;
 
 namespace KSPShipyard
@@ -93,9 +94,38 @@ namespace KSPShipyard
         }
 
         // "Design craft here" is shown only when the port is free and its build area is valid (checked once a second).
+        private Part attachedCraft;
+
+        /// <summary>
+        /// Staging of a craft on the port: while attached, the vessel's next stage covers the craft's stages (as stock docking
+        /// merges them); once released, the craft's next stage is the top of the staging list the editor showed, as for a craft
+        /// launched from the VAB. (Couple and Undock leave a stage number taken from the construction craft, which made the
+        /// first spacebar press skip the craft's first stage.)
+        /// </summary>
+        private void WatchStaging()
+        {
+            var ap = DockingNode != null && DockingNode.referenceNode != null ? DockingNode.referenceNode.attachedPart : null;
+            if (ap != null && ap.vessel == vessel) { if (ap != attachedCraft) { attachedCraft = ap; FixNextStage(vessel); } return; }
+            if (attachedCraft == null) return;
+            var released = attachedCraft.vessel;
+            attachedCraft = null;
+            if (released != null && released != vessel) FixNextStage(released);
+        }
+
+        private static void FixNextStage(Vessel v)
+        {
+            if (v.parts.Count == 0) return;
+            int top = -1;
+            foreach (var p in v.parts) if (p.inverseStage > top) top = p.inverseStage;
+            if (v.currentStage > top) return;
+            Debug.Log($"[{ShipyardVersion.Name}] staging: '{v.vesselName}' next stage {v.currentStage} -> {top + 1} (the top of its staging list)");
+            v.currentStage = top + 1;
+        }
+
         public void Update()
         {
             if (!HighLogic.LoadedSceneIsFlight || vessel == null) return;
+            WatchStaging();
             if (Time.unscaledTime < nextDesignCheck) return;
             nextDesignCheck = Time.unscaledTime + 1f;
             var job = Job;
