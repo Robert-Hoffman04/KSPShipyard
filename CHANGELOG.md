@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+
+- Design parts no longer show Waterfall plumes (for example the Near Future Launch Vehicles Orca): part modules' `Start` now runs in the editor context like their other Unity messages, so Waterfall (and any effect mod keyed on the scene) behaves as in the stock VAB.
+- Flight-scene IMGUI (Kerbal Engineer's flight windows and any other flight addon's `OnGUI`) is not drawn while the editor is hosted, and comes back when it closes.
+- Offset and rotate gizmos in Absolute mode follow the port frame (the same axes as the camera and WASDQE); Local mode still follows the part.
+
 ## 0.1.1
 
 - One *Build Marker* part replaces the two marker parts. It is a copy of the stock Work Lamp (Stand) model

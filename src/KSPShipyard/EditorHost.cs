@@ -338,6 +338,7 @@ namespace KSPShipyard
                 readyFrame = int.MaxValue - 100;
                 Hosting = true;
                 Ready = false;
+                FlightGui.Scan();
                 Application.logMessageReceived += OnLog;
                 Log($"opening ({Facility}) on port {Port.part.partInfo.name} of '{Port.vessel.vesselName}'; timeScale {saved.timeScale} pause {saved.pause}; "
                     + $"{saved.locks.Count} input lock(s), {saved.flightRoots.Count} flight scene root(s), {saved.canvases.Count} UI canvas(es)");
@@ -554,9 +555,11 @@ namespace KSPShipyard
                 Log($"design root {root.partInfo.name} placed on the real port at {t.position} rot {t.rotation.eulerAngles}; ship parts {EditorLogic.fetch.ship.parts.Count}");
             }
 
+            private float nextFlightGuiScan;
             private void Update()
             {
                 if (!Hosting) return;
+                if (!Restoring && Time.unscaledTime >= nextFlightGuiScan) { nextFlightGuiScan = Time.unscaledTime + 1f; FlightGui.Scan(); }
                 if (!Restoring && !closing && saved != null && saved.uiHidden && Time.unscaledTime >= nextUiHide) { nextUiHide = Time.unscaledTime + 0.2f; HideFlightUi(saved, false); }
                 // Freeze guard: nothing may unfreeze the game while the editor is hosted.
                 if (!Restoring)

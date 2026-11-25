@@ -8,6 +8,7 @@ using HarmonyLib;
 using KSPShipyard.Geometry;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using EditorGizmos;
 
 namespace KSPShipyard
 {
@@ -561,7 +562,7 @@ namespace KSPShipyard
                 // Every part module's own Unity messages (Update, FixedUpdate, LateUpdate: Unity calls them, not Part) on design
                 // parts run in the editor context, not paused, as in the VAB (deploy animations finish their state machines
                 // there: solar panels, legs, antennas, ModuleAnimateGeneric, mods' modules alike).
-                var unityMsgs = new HashSet<string> { "Update", "FixedUpdate", "LateUpdate" };
+                var unityMsgs = new HashSet<string> { "Start", "OnDestroy", "Update", "FixedUpdate", "LateUpdate" };
                 int modTypes = 0;
                 foreach (var la in AssemblyLoader.loadedAssemblies)
                 {
@@ -642,6 +643,34 @@ namespace KSPShipyard
                 Debug.Log($"[{ShipyardVersion.Name}] editor scope patched: {string.Join(", ", names.ToArray())}");
             }
         }
+
+        /// <summary>
+        /// Absolute (world) gizmo mode: the editor's world axes are the port frame while hosted (the same frame WASDQE and the
+        /// camera use), so the gizmo's axes follow it instead of the flight scene's world axes. Local mode follows the part.
+        /// </summary>
+        internal static void AlignWorldGizmo(Component g, Space space)
+        {
+            if (Hosting && g != null && space == Space.World && EditorHost.Frame != null && g.transform.rotation != EditorHost.Frame.rotation)
+                g.transform.rotation = EditorHost.Frame.rotation;
+        }
+
+        [HarmonyPatch(typeof(GizmoOffset), nameof(GizmoOffset.Attach))]
+        private static class OffsetAttach { private static void Postfix(GizmoOffset __result) => AlignWorldGizmo(__result, __result != null ? __result.CoordSpace : Space.Self); }
+
+        [HarmonyPatch(typeof(GizmoOffset), nameof(GizmoOffset.SetCoordSystem))]
+        private static class OffsetCoord { private static void Postfix(GizmoOffset __instance) => AlignWorldGizmo(__instance, __instance.CoordSpace); }
+
+        [HarmonyPatch(typeof(GizmoOffset), "Update")]
+        private static class OffsetUpdate { private static void Postfix(GizmoOffset __instance) => AlignWorldGizmo(__instance, __instance.CoordSpace); }
+
+        [HarmonyPatch(typeof(GizmoRotate), nameof(GizmoRotate.Attach))]
+        private static class RotateAttach { private static void Postfix(GizmoRotate __result) => AlignWorldGizmo(__result, __result != null ? __result.CoordSpace : Space.Self); }
+
+        [HarmonyPatch(typeof(GizmoRotate), nameof(GizmoRotate.SetCoordSystem))]
+        private static class RotateCoord { private static void Postfix(GizmoRotate __instance) => AlignWorldGizmo(__instance, __instance.CoordSpace); }
+
+        [HarmonyPatch(typeof(GizmoRotate), "Update")]
+        private static class RotateUpdate { private static void Postfix(GizmoRotate __instance) => AlignWorldGizmo(__instance, __instance.CoordSpace); }
 
         /// <summary>
         /// Kopernicus's asteroid spawner runs on real time (WaitForSecondsRealtime), so it would keep spawning and removing

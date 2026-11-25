@@ -669,9 +669,14 @@ public partial class ShipyardDevDriver
             var port = Port();
             yield return PickAndAttach(TankName, h => StackOn(h, EditorLogic.RootPart, port.DockingNode.referenceNode.id), 0, made);
             var tank = made[0];
-            yield return PickAndAttach(LegName, h => SurfaceOn(h, tank, tank.transform.right), 0, made);
+            // The leg and the panel go on the two tank sides that face the camera best (a bigger docking port model, e.g.
+            // ReStock's, or the tank itself can otherwise hide them from the mouse's ray).
+            var toCamera = FlightCamera.fetch.mainCamera.transform.position - tank.transform.position;
+            var sides = new[] { tank.transform.right, -tank.transform.right, tank.transform.forward, -tank.transform.forward }
+                .OrderByDescending(d => Vector3.Dot(d, toCamera)).ToArray();
+            yield return PickAndAttach(LegName, h => SurfaceOn(h, tank, sides[0]), 0, made);
             leg = made[0];
-            yield return PickAndAttach(PanelName, h => SurfaceOn(h, tank, -tank.transform.right), 0, made);
+            yield return PickAndAttach(PanelName, h => SurfaceOn(h, tank, sides[1]), 0, made);
             panel = made[0];
             // The world stays frozen while the editor animates: UT, the yard's pose and resources.
             double ut0 = Planetarium.GetUniversalTime();
