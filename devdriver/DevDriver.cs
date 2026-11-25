@@ -32,8 +32,12 @@ public partial class ShipyardDevDriver : MonoBehaviour
     partial class Runner : MonoBehaviour
     {
         const string Save = "shipyard-dev-test";
-        const string OrbitalMarker = "KSPShipyard.OrbitalMarker";
-        const string GroundMarker = "KSPShipyard.GroundMarker";
+        // The marker part (one part, two B9PartSwitch variant sets). Test craft use "part|markerType|stand" (see BuildCraft).
+        const string MarkerPart = "KSPShipyard.Marker";
+        const string OrbitalMarker = MarkerPart + "|Orbital|LampOnly";   // orbital beacons: lamp head only, mounted on a beam
+        const string GroundMarker = MarkerPart + "|Ground|WithStand";    // ground stakes: the full stand
+        const string LegacyGroundMarker = "KSPShipyard.GroundMarker";
+        const string LegacyOrbitalMarker = "KSPShipyard.OrbitalMarker";
 
         // Runs the script so that any exception ends it with a FAIL line, and always ends with done or FAIL.
         // Afterwards keeps logging a heartbeat: KSP.log is buffered, and the final line otherwise may not reach the
@@ -507,7 +511,7 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 surface = b.GetWorldSurfacePosition(b.GetLatitude(target), b.GetLongitude(target), b.TerrainAltitude(b.GetLatitude(target), b.GetLongitude(target)));
             double lat = b.GetLatitude(surface), lon = b.GetLongitude(surface), alt = b.GetAltitude(surface) + 0.1;
 
-            var parts = new[] { ProtoVessel.CreatePartNode(GroundMarker, ShipConstruction.GetUniqueFlightID(HighLogic.CurrentGame.flightState)) };
+            var parts = new[] { ProtoVessel.CreatePartNode(MarkerPart, ShipConstruction.GetUniqueFlightID(HighLogic.CurrentGame.flightState)) };
             var node = ProtoVessel.CreateVesselNode("Ground marker " + bearingDeg, VesselType.DroppedPart, new Orbit(near.orbit), 0, parts);
             var worldRot = Quaternion.LookRotation((Vector3)up, (Vector3)north);   // attach face (-Z) down
             var srfRot = Quaternion.Inverse(b.bodyTransform.rotation) * worldRot;
@@ -565,6 +569,11 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 }
             }
             Part(sb, dock, root + new Vector3(0, 1.86f, 0), Quaternion.identity, new Vector3(0, 1.86f, 0), 0, new List<string>(), new[] { "bottom," + tank }, null);
+            var markerSpec = marker.Split('|');
+            marker = markerSpec[0];
+            string markerModules = markerSpec.Length < 3 ? null :
+                "\tMODULE\n\t{\n\t\tname = ModuleB9PartSwitch\n\t\tmoduleID = KSPShipyardMarkerType\n\t\tcurrentSubtype = " + markerSpec[1] + "\n\t}\n"
+                + "\tMODULE\n\t{\n\t\tname = ModuleB9PartSwitch\n\t\tmoduleID = KSPShipyardMarkerStand\n\t\tcurrentSubtype = " + markerSpec[2] + "\n\t}\n";
             for (int i = 0; i < markers.Length; i++)
             {
                 float a = markers[i].angle * Mathf.Deg2Rad, e = markers[i].elev * Mathf.Deg2Rad;
@@ -577,12 +586,12 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 Part(sb, beamId, root + beamPos, beamRot, beamPos, 1, new List<string> { marker + "_" + (10 + i) }, new string[0], "srfAttach," + tank);
                 var markerPos = attach + dir * (2 * beamHalf);
                 Part(sb, marker + "_" + (10 + i), root + markerPos, Quaternion.LookRotation(dir, Vector3.up), markerPos - beamPos, 1,
-                    new List<string>(), new string[0], "srfAttach," + beamId);
+                    new List<string>(), new string[0], "srfAttach," + beamId, markerModules);
             }
             return sb.ToString();
         }
 
-        static void Part(StringBuilder sb, string id, Vector3 pos, Quaternion rot, Vector3 attPos0, int attm, List<string> links, string[] attN, string srfN)
+        static void Part(StringBuilder sb, string id, Vector3 pos, Quaternion rot, Vector3 attPos0, int attm, List<string> links, string[] attN, string srfN, string modules = null)
         {
             sb.Append("PART\n{\n\tpart = ").Append(id).Append("\n\tpartName = Part\n\tpersistentId = ").Append(1000 + Math.Abs(id.GetHashCode() % 100000))
               .Append("\n\tpos = ").Append(V(pos)).Append("\n\tattPos = 0,0,0\n\tattPos0 = ").Append(V(attPos0))
@@ -592,7 +601,9 @@ public partial class ShipyardDevDriver : MonoBehaviour
             foreach (var l in links) sb.Append("\tlink = ").Append(l).Append('\n');
             foreach (var n in attN) sb.Append("\tattN = ").Append(n).Append('\n');
             if (srfN != null) sb.Append("\tsrfN = ").Append(srfN).Append('\n');
-            sb.Append("\tEVENTS\n\t{\n\t}\n\tACTIONS\n\t{\n\t}\n\tPARTDATA\n\t{\n\t}\n}\n");
+            sb.Append("\tEVENTS\n\t{\n\t}\n\tACTIONS\n\t{\n\t}\n\tPARTDATA\n\t{\n\t}\n");
+            if (modules != null) sb.Append(modules);
+            sb.Append("}\n");
         }
 
         // ---- part action windows ----

@@ -1,6 +1,18 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.1
+
+- One *Build Marker* part replaces the two marker parts. It is a copy of the stock Work Lamp (Stand) model
+  and textures inside the mod, so nothing depends on Squad's files: with ReStock (which removes the stock
+  models the old markers were built from) the old markers failed to compile and did not appear.
+- Variant set A (Ground or Orbital) sets the marker type and the light colour (orange or cyan); variant set
+  B (With legs and post, or Without: lamp head only) toggles the stand. Both use B9PartSwitch (two modules,
+  different moduleIDs), which is now a required dependency.
+- `KSPShipyard_GroundMarker` and `KSPShipyard_OrbitalMarker` stay as hidden parts fixed to their type, so
+  saved craft and vessels still load.
+- A unit test fails if a part config references a model or texture outside GameData/KSPShipyard.
+
+## 0.1.0
 
 First feature-complete version (milestones M0 to M8 of docs/PLAN.md).
 

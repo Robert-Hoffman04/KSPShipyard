@@ -8,7 +8,7 @@ launcher instance. Every change is checked in game before it is reported as work
 ```
 export PATH=$HOME/.dotnet:$PATH DOTNET_ROOT=$HOME/.dotnet
 dotnet build KSPShipyard.sln
-dotnet test          # geometry (hulls, prisms, containment), JobRules, localisation keys
+dotnet test          # geometry (hulls, prisms, containment), JobRules, localisation keys, part asset paths
 ```
 
 `LocalizationTests` fails if any `#KSPShipyard_...` key used in the code or the part configs is missing
@@ -23,7 +23,10 @@ from `Localization/en-us.cfg`, or defined twice.
   (`# DEV DRIVER DISABLED for manual play ...`). Uncomment it before an automated run and comment it
   out again afterwards, keeping the TOML valid.
 
-Mods (Harmony2, ModuleManager, CRP, B9PartSwitch, TweakScale, KSPCF, visual mods) are installed only
+`PartAssetTests` fails if any part config uses a model or texture path outside `KSPShipyard/`, or a model's
+textures aren't copied into the mod.
+
+Mods (ReStock, Harmony2, ModuleManager, CRP, B9PartSwitch, TweakScale, KSPCF, visual mods) are installed only
 through the launcher's CKAN. The game's writable files are in `state/root-upper` (KSP.log, saves,
 `shipyard-shots`).
 

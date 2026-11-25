@@ -17,7 +17,8 @@
     },
     "depends": [
         { "name": "Harmony2" },
-        { "name": "ModuleManager" }
+        { "name": "ModuleManager" },
+        { "name": "B9PartSwitch" }
     ],
     "recommends": [],
     "suggests": [
@@ -25,7 +26,6 @@
         { "name": "ExtraplanetaryLaunchpads" }
     ],
     "supports": [
-        { "name": "B9PartSwitch" },
         { "name": "TweakScale" },
         { "name": "KSPCommunityFixes" }
     ],

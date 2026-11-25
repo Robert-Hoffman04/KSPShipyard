@@ -114,7 +114,7 @@ KSPShipyard/
   src/KSPShipyard/                 net472 plugin (Assembly-CSharp, UnityEngine, Harmony)
   tests/KSPShipyard.Geometry.Tests/  net8 xunit, `dotnet test`
   GameData/KSPShipyard/
-    Parts/OrbitalMarker/, Parts/GroundMarker/
+    Parts/Marker/                  the one marker part, the Work Lamp (Stand) model copy and its textures
     Patches/                       MM: ModuleShipyardPort on every ModuleDockingNode part
     Localization/en-us.cfg
     KSPShipyard.cfg                KSPSHIPYARD_SETTINGS
@@ -132,7 +132,7 @@ KSPShipyard/
 | Component | Kind | Responsibility |
 |---|---|---|
 | `ModuleShipyardPort` | PartModule, added by MM to every part with `ModuleDockingNode` | Right-click actions: *Design craft here*, *Show build area*, *Job status*, *Cancel construction*. Checks that the port is free. Disables docking on the port while a job is active. |
-| `ModuleBuildMarker` | PartModule (`markerType = Orbital` or `Ground`) | Provides the marker point (the `markerPoint` transform, falling back to the part position). Ground markers are also cargo parts (`ModuleCargoPart`), so kerbals can carry them on EVA and place them on the terrain. |
+| `ModuleBuildMarker` | PartModule (`markerType = Orbital` or `Ground`, or the active subtype of the B9PartSwitch module named by `switchModuleID`; it also sets the ModuleLight colour) | Provides the marker point (the `markerPoint` transform, falling back to the part position). Ground markers are also cargo parts (`ModuleCargoPart`), so kerbals can carry them on EVA and place them on the terrain. |
 | `BuildVolume` | Geometry library | `OrbitalHull` (3D quickhull) and `GroundPrism` (2D monotone-chain hull, base height and top height). Provides `Contains(point, tolerance)`, a mesh for drawing, and degeneracy checks. |
 | `ConstructionContext` | Data for one design session (in flight) | Construction vessel and build port, mode, the build volume, available resources and engineers. |
 | `EditorHost` + `DesignSession` | Flight-scene design view (route per §3) | Freezes the game, provides the editing tools and placeholder parts on the build port, runs the area check, shows the cost panel, and handles Begin and Exit in place. |
@@ -165,8 +165,15 @@ KSPShipyard/
     (default 250 m) of the build port.
   - Markers on the craft and on the ground combine into one hull.
   - At least 3 non-collinear markers.
-- **Appearance:** tiny surface-attach parts with a coloured light (orbital: cyan, ground:
-  orange).
+- **Appearance (user decision, 2026-11-25):** one marker part, `KSPShipyard_Marker`, built from a copy of
+  the stock Work Lamp (Stand) model (`light_07` and its textures) kept inside GameData/KSPShipyard, so it
+  does not depend on Squad's files (ReStock removes the stock meshes the first markers were built from).
+  Two independent B9PartSwitch variant sets (two `ModuleB9PartSwitch` modules, since stock
+  `ModulePartVariants` allows one set): Ground (orange light) / Orbital (cyan light), setting
+  `markerType` and the light colour; and With legs and post / Without (lamp head only), toggling the
+  stand mesh. B9PartSwitch is a required dependency. The old part names `KSPShipyard_GroundMarker` and
+  `KSPShipyard_OrbitalMarker` remain as hidden parts (`TechHidden`, category none) fixed to their type.
+  A unit test fails if a part config references a model or texture outside GameData/KSPShipyard.
 - **Show build area** draws the hull or prism in flight and lists any problems: too few
   markers, degenerate layout, or a marker type that doesn't match the vessel's situation.
 
