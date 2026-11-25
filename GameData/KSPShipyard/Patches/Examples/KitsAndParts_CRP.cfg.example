@@ -1,0 +1,19 @@
+// Example (inactive until renamed to .cfg): two materials from CRP. 0.8 t of MaterialKits and 0.2 t of
+// SpecializedParts per tonne of dry mass.
+@KSPSHIPYARD_SETTINGS:NEEDS[CommunityResourcePack]:AFTER[KSPShipyard]
+{
+	@MATERIAL:HAS[#resource[Ore]]
+	{
+		@resource = MaterialKits
+		@tonnesPerTonne = 0.8
+	}
+	MATERIAL
+	{
+		resource = SpecializedParts
+		tonnesPerTonne = 0.2
+	}
+	@SUBSTITUTE:HAS[#resource[SolidFuel]]
+	{
+		@payWith = MaterialKits
+	}
+}

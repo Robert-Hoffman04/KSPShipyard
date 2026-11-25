@@ -315,6 +315,7 @@ public partial class ShipyardDevDriver
             Check(!probeBefore && fleaShown && all.Count > 0 && all.All(ResearchAndDevelopment.PartTechAvailable),
                 M + ": the part list holds only researched parts (Stayputnik unresearched: shown " + probeBefore + "; Flea from the start node: shown " + fleaShown + "; " + all.Count + " icons, all researched " + all.All(ResearchAndDevelopment.PartTechAvailable) + ")");
             Shot("m7-5-career-start-parts");
+            yield return M8CareerSweep(M);
             yield return Wait(1, "shot");
             yield return OsClick(ScreenCenter(el.exitBtn.gameObject), false);
             yield return WaitClosed(M + " exit");

@@ -1,0 +1,22 @@
+# Changelog
+
+## 0.1.0 (unreleased)
+
+First feature-complete version (milestones M0 to M8 of docs/PLAN.md).
+
+- Orbital and ground build markers; the build area is their convex hull (orbit) or a prism over their
+  2D hull (landed). Ground markers can be carried on EVA and planted in the ground.
+- *Design craft here* on any free docking port opens KSP's own VAB/SPH editor in place in the frozen
+  flight scene, rooted on the real port, with the area check (red parts), a Shipyard app with the cost,
+  work and time, and Begin construction / Exit.
+- Jobs: charged at Begin (Ore per tonne of dry mass by default, plus every contained resource; SolidFuel
+  paid with Ore), built by the engineers aboard over game time, shown in the port's part menu,
+  cancellable with a full refund.
+- Completion: the craft appears attached to the port (on load if the construction craft was unloaded),
+  held if it would start below the terrain; the port's stock Undock releases it with the design's name.
+- Career: only researched parts in the design view's part list, unpurchased parts greyed as in the
+  stock editor.
+- M8 polish: marker models composited from stock meshes (surveyor stake and hull beacon), every
+  player-facing string localised (Localization/en-us.cfg), example ModuleManager patches for other
+  materials (CRP MaterialKits, EL RocketParts; inactive until renamed), KSP-AVC version file and CKAN
+  metadata, released-name entries pruned for destroyed craft, the ground check ignores buildings.

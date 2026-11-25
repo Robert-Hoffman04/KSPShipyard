@@ -1,0 +1,13 @@
+// Example (inactive until renamed to .cfg): build with CRP MaterialKits instead of Ore.
+@KSPSHIPYARD_SETTINGS:NEEDS[CommunityResourcePack]:AFTER[KSPShipyard]
+{
+	@MATERIAL:HAS[#resource[Ore]]
+	{
+		@resource = MaterialKits
+		@tonnesPerTonne = 1
+	}
+	@SUBSTITUTE:HAS[#resource[SolidFuel]]
+	{
+		@payWith = MaterialKits
+	}
+}

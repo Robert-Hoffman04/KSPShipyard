@@ -1,0 +1,13 @@
+// Example (inactive until renamed to .cfg): build with Extraplanetary Launchpads RocketParts instead of Ore.
+@KSPSHIPYARD_SETTINGS:NEEDS[ExtraplanetaryLaunchpads]:AFTER[KSPShipyard]
+{
+	@MATERIAL:HAS[#resource[Ore]]
+	{
+		@resource = RocketParts
+		@tonnesPerTonne = 1
+	}
+	@SUBSTITUTE:HAS[#resource[SolidFuel]]
+	{
+		@payWith = RocketParts
+	}
+}

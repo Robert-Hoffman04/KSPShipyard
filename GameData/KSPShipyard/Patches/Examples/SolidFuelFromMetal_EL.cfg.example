@@ -1,0 +1,10 @@
+// Example (inactive until renamed to .cfg): contained SolidFuel is paid for with EL Metal (1 unit each)
+// instead of 2 units of Ore. The structural material stays as it is.
+@KSPSHIPYARD_SETTINGS:NEEDS[ExtraplanetaryLaunchpads]:AFTER[KSPShipyard]
+{
+	@SUBSTITUTE:HAS[#resource[SolidFuel]]
+	{
+		@payWith = Metal
+		@factor = 1
+	}
+}

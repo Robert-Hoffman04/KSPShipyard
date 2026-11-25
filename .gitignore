@@ -10,3 +10,4 @@ GameData/KSPShipyard/Plugins/*.pdb
 ref-decomp/
 deploy/
 runs/
+dist/

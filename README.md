@@ -12,6 +12,33 @@ Cancelling refunds everything in full (if storage is too full, it warns you what
 Status: in development. M6 is done: a finished job spawns the craft attached node to node to the build port in the stock PreAttached state (landed and in orbit, 200 parts, no kick), it stays attached through save/load, and the port's stock Undock entry releases it cleanly. M5 is done: jobs are charged at Begin and progress with the engineers aboard over game time (time warp, unloaded, other scenes), survive save/load, show as status lines in the port's part menu (progress, time left, charged), block the port from docking, and cancel with a full refund (with a confirmation when storage is too full); the design view's information is a Shipyard app in KSP's launcher with a stock checkbox to show or hide the build volume, opening and closing with the other launcher apps like stock. Verified in game: full M4a/M4b/M4c/M5/M6 run, 423 checks, 0 failed. Bug-fix pass after M6: no flight panels (the port's Show build area only draws the outline), the editor opens from the flight camera's view with its UI swapped in without blank frames, part-list icons pick parts on real clicks, and flight parts open no part menus in the design view. Bug-fix pass 3: the cargo panel is closed from the first frame, parts from the list and WASDQE rotate relative to the port as in the VAB, part icons are lit like stock, dropped loose parts can be picked up again, and SolidFuel costs 2× its units in Ore (configurable `SUBSTITUTE` nodes). Verified in game: full run, 460 checks, 0 failed. Bug-fix pass 4: closing the design view leaves no trace in the stock editor or the flight reverts (Space Center → VAB/SPH, Revert to Launch and Revert to VAB/SPH bring back the player's own craft), the stock Save button writes only the design (the port proxy dropped, the first part on the port as root), hovered design parts highlight green like stock, and a disabled Begin button holds still under the cursor. Verified in game: full run, 469 checks, 0 failed. Bug-fix pass 5: the editor runs on normal time while the flight world is held still (part animations, gizmos, staging, Escape menu as in the VAB), and the design view renders the world exactly as flight does (volumetric clouds, scattering, reflections; pixel-checked against flight from the same pose). Verified in game: full run, 487 checks, 0 failed. M7 is done: a job that finishes while the construction craft is unloaded is placed on the port the next time it loads (landed and in orbit), a design that would start below the ground is held with a message (the job stays complete), the port can't dock during the job, the released craft takes the design's name and a type from its own parts, and in career games the design view's part list shows only researched parts as the stock editor does (jobs cost resources, never funds). Verified in game, including a new career game end to end with real input: full run, 533 checks, 0 failed. Next: M8. [docs/PLAN.md](docs/PLAN.md) is the approved specification (read-only).
 [docs/investigation.md](docs/investigation.md) covers the KSP internals it relies on.
 
+## Playing
+
+Requires KSP 1.12, Harmony 2 and ModuleManager. Install `GameData/KSPShipyard` into your GameData.
+
+1. **Markers.** Both are in the *Utility* category.
+   - *Orbital Build Marker* (cyan beacon): mount at least four on the construction craft, not all in
+     one plane. In orbit, the volume they enclose is the build area.
+   - *Ground Build Marker* (orange stake): mount at least three on the craft, or carry them on EVA
+     (they are cargo parts) and plant them in the ground within 250 m of the craft. While landed, the
+     area they outline, from the lowest marker upwards, is the build area.
+2. **The construction craft** needs a free docking port (the build port), an engineer aboard, and
+   the materials: Ore (1 t per tonne of the new craft's dry mass) plus every resource the design
+   contains. Right-click the port and use *Show build area* to check the markers.
+3. **Design.** Right-click the port and choose *Design craft here*. KSP's own VAB/SPH editor opens in
+   place, with the port as the root of the design. Build as in the VAB. Parts outside the area turn
+   red. The *Shipyard* button in the app launcher (bottom right) shows the cost, the work, the time
+   with the engineers aboard, and anything blocking construction. *Design view: VAB/SPH style* on
+   the port picks the editor controls.
+4. **Build.** *Launch* begins construction: the resources are taken and the game resumes (*Exit*
+   leaves without a job). The engineers build over game time, also while you're elsewhere. The port's
+   part menu shows the progress, and *Cancel construction* refunds everything.
+5. **Release.** When the job completes, the craft appears attached to the build port. Use the port's
+   stock *Undock* to release it. It takes the design's name.
+
+Other construction materials: see `GameData/KSPShipyard/Patches/Examples` (CRP MaterialKits, EL
+RocketParts; inactive until renamed to `.cfg`). Settings are in `GameData/KSPShipyard/KSPShipyard.cfg`.
+
 ## Build and deploy
 
 ```
@@ -21,6 +48,10 @@ tools/deploy.sh                # Release build, then copies GameData/KSPShipyard
                                # and the test-only dev driver to deploy/GameData/KSPShipyardDev
 tools/launch-test.sh --wait '\[KSPShipyardDev\] (done|FAIL)'   # scripted in-game run, screenshots in runs/<time>/shots
 ```
+
+`tools/package.sh` builds the release zip (`dist/KSPShipyard-<version>.zip`, no dev driver). CKAN metadata:
+`KSPShipyard.netkan` and `GameData/KSPShipyard/KSPShipyard.version` (not published; see the TODOs in them and in
+`LICENSE`). Testing: [docs/TESTING.md](docs/TESTING.md).
 
 `devdriver/` is a test-only addon (never shipped): it creates a sandbox save, launches generated test
 craft, runs the hosted-editor checks (M4a open/close cycles, M4b designing on the port) and takes
