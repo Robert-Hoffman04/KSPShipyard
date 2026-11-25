@@ -45,6 +45,27 @@ namespace KSPShipyard
         /// <summary>From the moment the editor scene is requested until it is fully unloaded.</summary>
         public static bool Hosting { get; private set; }
         /// <summary>The editor is up and usable.</summary>
+        /// <summary>
+        /// Career and science games: the part list filters the stock editor gets from ResearchAndDevelopment.Start, which runs
+        /// only when R&amp;D starts in the editor scene (in the hosted editor it started in flight). The same filters, from R&amp;D's
+        /// own predicates: unresearched parts hidden, unpurchased parts greyed out.
+        /// </summary>
+        private static void TechFilters()
+        {
+            var rd = ResearchAndDevelopment.Instance;
+            var list = KSP.UI.Screens.EditorPartList.Instance;
+            if (rd == null || list == null) return;
+            var tech = HarmonyLib.AccessTools.Method(typeof(ResearchAndDevelopment), "partTechAvailable");
+            var bought = HarmonyLib.AccessTools.Method(typeof(ResearchAndDevelopment), "partModelPurchased");
+            if (tech == null || bought == null) { Log("tech filters: R&D predicates not found"); return; }
+            var t = (System.Func<AvailablePart, bool>)System.Delegate.CreateDelegate(typeof(System.Func<AvailablePart, bool>), rd, tech);
+            var b = (System.Func<AvailablePart, bool>)System.Delegate.CreateDelegate(typeof(System.Func<AvailablePart, bool>), rd, bought);
+            list.ExcludeFilters.AddFilter(new EditorPartListFilter<AvailablePart>("unresearchedPartTech", t));
+            list.GreyoutFilters.AddFilter(new EditorPartListFilter<AvailablePart>("unpurchasedParts", b, KSP.Localization.Localizer.Format("#autoLOC_6002378")));
+            list.Refresh();
+            Log("tech filters: unresearched parts hidden, unpurchased parts greyed (as the stock editor in " + HighLogic.CurrentGame.Mode + ")");
+        }
+
         public static bool Ready { get; private set; }
         /// <summary>The flight world is frozen (for checks): paused, physics off, UT held, loaded vessels' scripts off.</summary>
         public static bool WorldFrozen => FlightDriver.Pause && WorldFreeze.Holding;
@@ -387,6 +408,7 @@ namespace KSPShipyard
                 if (Ready)
                 {
                     readyFrame = Time.frameCount;
+                    TechFilters();
                     PlaceRoot();
                     PoseFromFlightCamera();
                     var session = new GameObject("KSPShipyard design session");

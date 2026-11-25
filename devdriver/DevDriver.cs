@@ -170,6 +170,12 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 while (bf5.MoveNext()) yield return bf5.Current;
             }
             else L("bug-fix 5 checks skipped (shipyard-dev-skip-bugfix5)");
+            if (!Flag("shipyard-dev-skip-m7"))
+            {
+                var m7 = M7(yardCraft, orbitalYardCraft);
+                while (m7.MoveNext()) yield return m7.Current;
+            }
+            else L("M7 skipped (shipyard-dev-skip-m7)");
         }
 
         static bool Flag(string name) => File.Exists(Path.Combine(KSPUtil.ApplicationRootPath, name));
@@ -519,7 +525,7 @@ public partial class ShipyardDevDriver : MonoBehaviour
         /// Rockomax X200-32 tank (root) with a Clamp-O-Tron on top. Each marker sits at the outer end of a 3.2 m I-beam
         /// surface-attached to the tank at (angle, height), tilted up by elev degrees, so the area is larger than the tank.
         /// </summary>
-        static string BuildCraft(string name, string marker, (float angle, float y, float elev)[] markers, bool crewAndOre = false)
+        static string BuildCraft(string name, string marker, (float angle, float y, float elev)[] markers, bool crewAndOre = false, string orePart = "RadialOreTank", float oreRadius = 1.45f)
         {
             var root = new Vector3(0, 10, 0);
             const string tank = "Rockomax32.BW_1", dock = "dockingPort2_2";
@@ -529,18 +535,28 @@ public partial class ShipyardDevDriver : MonoBehaviour
               .Append("steamPublishedFileId = 0\npersistentId = 1\nrot = 0,0,0,1\nmissionFlag = Squad/Flags/default\nvesselType = Ship\n");
             var tankLinks = new List<string> { dock };
             for (int i = 0; i < markers.Length; i++) tankLinks.Add("structuralIBeam2_" + (20 + i));
-            const string pod = "mk1pod.v2_30", ore = "RadialOreTank_31";
-            if (crewAndOre) { tankLinks.Add(pod); tankLinks.Add(ore); }
+            const string pod = "mk1pod.v2_30"; string ore = orePart + "_31";
+            bool stackedOre = orePart == "LargeTank";   // a 2.5 m tank goes under the pod (on the side it would tip the craft)
+            if (crewAndOre) { tankLinks.Add(pod); if (!stackedOre) tankLinks.Add(ore); }
             Part(sb, tank, root, Quaternion.identity, Vector3.zero, 0, tankLinks,
                 crewAndOre ? new[] { "top," + dock, "bottom," + pod } : new[] { "top," + dock }, null);
             if (crewAndOre)
             {
                 // Mk1 pod (for an engineer) under the tank, radial Ore tank on the tank's side between two marker beams.
                 var podPos = new Vector3(0, -1.86f - 0.6423756f, 0);
-                Part(sb, pod, root + podPos, Quaternion.identity, podPos, 0, new List<string>(), new[] { "top," + tank }, null);
+                Part(sb, pod, root + podPos, Quaternion.identity, podPos, 0, stackedOre ? new List<string> { ore } : new List<string>(),
+                    stackedOre ? new[] { "top," + tank, "bottom," + ore } : new[] { "top," + tank }, null);
+                if (stackedOre)
+                {
+                    var oreStack = podPos + new Vector3(0, -0.4050379f - 0.9f, 0);
+                    Part(sb, ore, root + oreStack, Quaternion.identity, oreStack - podPos, 0, new List<string>(), new[] { "top," + pod }, null);
+                }
+                else
+                {
                 var radial = new Vector3(Mathf.Cos(60 * Mathf.Deg2Rad), 0, Mathf.Sin(60 * Mathf.Deg2Rad));
-                var orePos = radial * 1.45f;
+                var orePos = radial * oreRadius;
                 Part(sb, ore, root + orePos, Quaternion.LookRotation(-radial, Vector3.up), orePos, 1, new List<string>(), new string[0], "srfAttach," + tank);
+                }
             }
             Part(sb, dock, root + new Vector3(0, 1.86f, 0), Quaternion.identity, new Vector3(0, 1.86f, 0), 0, new List<string>(), new[] { "bottom," + tank }, null);
             for (int i = 0; i < markers.Length; i++)

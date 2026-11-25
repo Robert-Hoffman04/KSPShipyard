@@ -32,6 +32,32 @@ namespace KSPShipyard
             public float MaxPartDrift;
             public int PartsLost;
             public float WatchSeconds;
+            /// <summary>The ground check found a part below the terrain (PLAN §10 step 8).</summary>
+            public bool HeldByTerrain;
+        }
+
+        /// <summary>
+        /// PLAN §10 step 8: a downward raycast onto the terrain (local scenery) from above every part. A hit means the surface is
+        /// above the part's centre: more than the ground tolerance below it, the part is below the terrain.
+        /// </summary>
+        public static bool BelowTerrain(IEnumerable<Part> parts, CelestialBody body, out Part worst, out double depth)
+        {
+            worst = null; depth = 0;
+            const float above = 500f;
+            int mask = 1 << 15;
+            double tol = ShipyardConfig.Settings.GroundTolerance;
+            foreach (var p in parts)
+            {
+                if (p == null) continue;
+                var c = p.transform.position;
+                var up = (c - (Vector3)body.position).normalized;
+                if (!Physics.Raycast(c + up * above, -up, out var hit, above, mask, QueryTriggerInteraction.Ignore)) continue;
+                double d = above - hit.distance;
+                if (d > tol && d > depth) { depth = d; worst = p; }
+            }
+            if (worst != null) Log(string.Format(CultureInfo.InvariantCulture, "ground check: {0} is {1:F2} m below the terrain", worst.partInfo.name, depth));
+            else Log("ground check: every part is above the terrain");
+            return worst != null;
         }
 
         public static bool Busy { get; private set; }
@@ -131,6 +157,8 @@ namespace KSPShipyard
             }
             Busy = false;
             if (!res.Ok && string.IsNullOrEmpty(res.Message)) res.Message = "failed";
+            // Not placed (terrain hold or an error): the job stays Ready and is tried again the next time the craft loads.
+            if (res.Vessel == null && ShipyardScenario.Instance != null && ShipyardScenario.Instance.Jobs.Contains(job)) job.Held = true;
             Log((res.Ok ? "done: " : "FAILED: ") + res.Message);
         }
 
@@ -174,6 +202,16 @@ namespace KSPShipyard
                 }
                 Place();
 
+                // 8. Ground mode: no part may start below the terrain (checked before anything joins the construction vessel).
+                if (wasLanded && BelowTerrain(ship.parts, vessel.mainBody, out var deep, out double depth))
+                {
+                    res.Message = string.Format(CultureInfo.InvariantCulture, "held: {0} would be {1:F1} m below the terrain", deep.partInfo.title, depth);
+                    res.HeldByTerrain = true;
+                    foreach (var p in ship.parts) if (p != null) UnityEngine.Object.Destroy(p.gameObject);
+                    ShipyardScenario.Notify("<color=orange>Can't place '" + job.ShipName + "' yet: part of it would be below the ground. The job stays complete and is placed the next time the construction craft loads.</color>");
+                    yield break;
+                }
+
                 // 5. A vessel, with the construction vessel's orbit or landed state.
                 var orbit = new Orbit(vessel.orbit);
                 var crew = VesselCrewManifest.FromConfigNode(node);
@@ -208,6 +246,7 @@ namespace KSPShipyard
                 Log($"port state {dn.state} / fsm {dn.fsm.currentStateName}" + (otherDn != null ? $"; the craft's port {otherDn.fsm.currentStateName}" : ""));
 
                 ShipyardScenario.Instance.Jobs.Remove(job);
+                ShipyardScenario.Instance.Attached[root.persistentId] = new KeyValuePair<string, uint>(job.ShipName, portPart.persistentId);
                 res.Vessel = vessel;
                 res.Root = root;
             }

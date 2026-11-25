@@ -33,6 +33,12 @@ namespace KSPShipyard
         public int Engineers;
         /// <summary>Consecutive progress steps that could not find the build port anywhere.</summary>
         internal int Missing;
+        /// <summary>PLAN §10 step 8: the spawn was held (a part below the terrain, or the placement failed); retried the next time
+        /// the construction craft loads (not saved).</summary>
+        public bool Held;
+        /// <summary>Since when (unscaled time) the construction craft has been loaded and unpacked, for the Ready-on-load spawn.</summary>
+        internal float UnpackedSince = -1;
+        internal string LastWhy;
 
         public double Fraction => JobRules.Fraction(WorkDone, WorkRequired);
 
@@ -195,6 +201,9 @@ namespace KSPShipyard
                     + (HighLogic.LoadedSceneIsFlight ? "; reopening it" : "; not in flight, dropped"));
             }
             foreach (var n in node.GetNodes("JOB")) Jobs.Add(ShipyardJob.Load(n));
+            Attached.Clear();
+            foreach (var n in node.GetNodes("ATTACHED"))
+                if (uint.TryParse(n.GetValue("root"), out uint r) && uint.TryParse(n.GetValue("port"), out uint pp)) Attached[r] = new KeyValuePair<string, uint>(n.GetValue("name") ?? "", pp);
             var c = node.GetNode(ConstructionContext.NodeName);
             SavedContext = c != null ? ConstructionContext.Load(c) : null;
             Debug.Log($"[{ShipyardVersion.Name}] scenario loaded in {HighLogic.LoadedScene}: {Jobs.Count} job(s)"
@@ -206,6 +215,7 @@ namespace KSPShipyard
         {
             node.AddValue("showAreaInEditor", ShowAreaInEditor);
             foreach (var j in Jobs) j.Save(node.AddNode("JOB"));
+            foreach (var kv in Attached) { var n = node.AddNode("ATTACHED"); n.AddValue("root", kv.Key); n.AddValue("name", kv.Value.Key); n.AddValue("port", kv.Value.Value); }
             var ctx = ConstructionContext.Current;
             if (ctx != null) ctx.Save(node.AddNode(ConstructionContext.NodeName));
             // Saving while the design view is open (PLAN §3): the design and an "open" flag.
@@ -333,6 +343,7 @@ namespace KSPShipyard
                     if (part != null && !Charge(job)) continue;
                     continue;
                 }
+                if (job.State == JobState.Ready) { job.LastUT = ut; ReadyStep(job, v, part); continue; }
                 if (job.State != JobState.Running) { job.LastUT = ut; continue; }
                 var levels = EngineerLevels(v, pv);
                 job.Engineers = levels.Count;
@@ -349,12 +360,81 @@ namespace KSPShipyard
             job.State = JobState.Ready;
             job.WorkDone = job.WorkRequired;
             if (v != null && v.loaded && TimeWarp.CurrentRateIndex > 0) TimeWarp.SetRate(0, true);
-            Note($"Construction of '{job.ShipName}' complete.", true, 8f);
+            bool loaded = v != null && v.loaded;
+            Note($"Construction of '{job.ShipName}' complete." + (loaded ? "" : " It will appear on the build port when the construction craft is next loaded."), true, 8f);
             Debug.Log($"[{ShipyardVersion.Name}] job complete (Ready): {job.Describe()}");
             // PLAN §10: completed with the construction craft loaded, the craft appears attached to the port (M6).
             // Ready jobs found on loading and the ground terrain hold are the full completion path (M7).
             if (ShipyardSpawner.CanSpawn(job, out _, out string why)) StartCoroutine(ShipyardSpawner.Spawn(job));
             else Debug.Log($"[{ShipyardVersion.Name}] job {job.Id}: craft not placed now ({why})");
+        }
+
+        /// <summary>
+        /// PLAN §9.3 Ready-on-load: a Ready job spawns as soon as its construction craft is loaded, unpacked and settled (2 s),
+        /// the same way as a job completed while loaded (§10). A held spawn waits until the craft is loaded again.
+        /// </summary>
+        private void ReadyStep(ShipyardJob job, Vessel v, Part part)
+        {
+            if (!HighLogic.LoadedSceneIsFlight || part == null || v == null || !v.loaded) { job.Held = false; job.UnpackedSince = -1; return; }
+            if (v.packed) { job.UnpackedSince = -1; return; }
+            if (job.UnpackedSince < 0) { job.UnpackedSince = Time.unscaledTime; return; }
+            if (job.Held || ShipyardSpawner.Busy || Time.unscaledTime - job.UnpackedSince < 2f) return;
+            if (ShipyardSpawner.CanSpawn(job, out _, out string why))
+            {
+                Debug.Log($"[{ShipyardVersion.Name}] job {job.Id}: Ready on load; placing the craft on the build port");
+                StartCoroutine(ShipyardSpawner.Spawn(job));
+                job.LastWhy = null;
+            }
+            else if (why != job.LastWhy) { job.LastWhy = why; Debug.Log($"[{ShipyardVersion.Name}] job {job.Id}: Ready, not placed yet ({why})"); }
+        }
+
+        // ---------------- released craft names (stock VesselNaming is not used: it would rename the construction craft while attached)
+
+        /// <summary>Root parts of spawned craft still on their port: root persistentId -> (design name, port persistentId).</summary>
+        public readonly Dictionary<uint, KeyValuePair<string, uint>> Attached = new Dictionary<uint, KeyValuePair<string, uint>>();
+        private bool namesDirty;
+
+        private void OnEnable()
+        {
+            GameEvents.onPartUndockComplete.Add(OnSplit);
+            GameEvents.onPartDeCoupleComplete.Add(OnSplit);
+            GameEvents.onVesselCreate.Add(OnVesselCreate);
+        }
+        private void OnSplit(Part p) => namesDirty = true;
+        private void OnVesselCreate(Vessel v) => namesDirty = true;
+
+        private void LateUpdate()
+        {
+            if (!namesDirty || !HighLogic.LoadedSceneIsFlight || Attached.Count == 0) return;
+            namesDirty = false;
+            NameReleased();
+        }
+
+        /// <summary>
+        /// A released craft (its root no longer on the construction vessel's port) takes the design's name, and its type from its
+        /// own parts as stock gives a launched craft (Vessel.FindDefaultVesselType: a command part makes it a ship or probe).
+        /// </summary>
+        public void NameReleased()
+        {
+            foreach (var kv in Attached.ToList())
+            {
+                Vessel rv = null; Part root = null;
+                foreach (var v in FlightGlobals.VesselsLoaded)
+                {
+                    root = v.parts.FirstOrDefault(p => p != null && p.persistentId == kv.Key);
+                    if (root != null) { rv = v; break; }
+                }
+                if (rv == null || rv.parts.Any(p => p.persistentId == kv.Value.Value)) continue;
+                string from = rv.vesselName;
+                var t0 = rv.vesselType;
+                rv.vesselType = VesselType.Debris;
+                rv.vesselType = rv.FindDefaultVesselType();
+                rv.vesselName = kv.Value.Key;
+                if (rv.protoVessel != null) { rv.protoVessel.vesselName = rv.vesselName; rv.protoVessel.vesselType = rv.vesselType; }
+                Attached.Remove(kv.Key);
+                GameEvents.onVesselRename.Fire(new GameEvents.HostedFromToAction<Vessel, string>(rv, from, rv.vesselName));
+                Debug.Log($"[{ShipyardVersion.Name}] released craft '{from}' ({t0}) named '{rv.vesselName}' ({rv.vesselType})");
+            }
         }
 
         // ---------------- cancel (PLAN §9.2)
@@ -438,7 +518,14 @@ namespace KSPShipyard
             Debug.Log($"[{ShipyardVersion.Name}] job cancelled: refunded [{string.Join(", ", refunded.Select(k => k.Key + " " + k.Value.ToString("R", CultureInfo.InvariantCulture)).ToArray())}] lost [{string.Join(", ", lost.Select(k => k.Key + " " + k.Value.ToString("R", CultureInfo.InvariantCulture)).ToArray())}]: {job.Describe()}");
         }
 
-        private void OnDisable() { if (RefundDialog != null) { RefundDialog.Dismiss(); RefundDialog = null; } }
+        private void OnDisable()
+        {
+            GameEvents.onPartUndockComplete.Remove(OnSplit);
+            GameEvents.onPartDeCoupleComplete.Remove(OnSplit);
+            GameEvents.onVesselCreate.Remove(OnVesselCreate);
+            DisableDialog();
+        }
+        private void DisableDialog() { if (RefundDialog != null) { RefundDialog.Dismiss(); RefundDialog = null; } }
 
         /// <summary>Part-menu line: progress (percent, or the state).</summary>
         public static string ProgressText(ShipyardJob job)
