@@ -192,6 +192,16 @@ KSPShipyard/
   stand mesh. B9PartSwitch is a required dependency. The old part names `KSPShipyard_GroundMarker` and
   `KSPShipyard_OrbitalMarker` remain as hidden parts (`TechHidden`, category none) fixed to their type.
   A unit test fails if a part config references a model or texture outside GameData/KSPShipyard.
+- **Markers on the stock work lamps (design change approved by the user, 2026-11-26, 0.1.11; replaces the
+  Appearance decision above):** no marker parts of our own. A ModuleManager patch
+  (`@PART[groundLight1|groundLight2]:HAS[!MODULE[ModuleBuildMarker]]:FOR[KSPShipyard]`) adds `ModuleBuildMarker` to
+  the stock Work Lamp - Small and Work Lamp - Stand and lets them surface-attach. The type is a persistent KSPField
+  cycle (`UI_ChooseOption`) in the part menu, editor and flight: None (default, a normal lamp), Ground, Orbital or
+  Flood (with Scan Volume). No light colour cue (the stock lamp's colour picker stays the player's). The legs/lamp-head
+  variant set and the copied `light_07` model and textures are removed; B9PartSwitch is no longer required. The old
+  names `KSPShipyard_Marker`, `KSPShipyard_GroundMarker` and `KSPShipyard_OrbitalMarker` stay as hidden clones of the
+  (stock or ReStock-restyled, ReStock patching first in `000_ReStock`) stand lamp, keeping their saved type. The unit
+  test now requires that the mod ships no models or textures and names no asset path.
 - **Flood marker (design change approved by the user, 2026-11-25, 0.1.7):** a third value of the Marker
   type variant set, Flood (green light), on the construction craft only. Placed inside an enclosed space
   on the craft (a cargo bay, a fairing, a box built from parts), the whole space is the build area, without

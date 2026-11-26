@@ -32,10 +32,13 @@ public partial class ShipyardDevDriver : MonoBehaviour
     partial class Runner : MonoBehaviour
     {
         const string Save = "shipyard-dev-test";
-        // The marker part (one part, two B9PartSwitch variant sets). Test craft use "part|markerType|stand" (see BuildCraft).
-        const string MarkerPart = "KSPShipyard.Marker";
-        const string OrbitalMarker = MarkerPart + "|Orbital|LampOnly";   // orbital beacons: lamp head only, mounted on a beam
-        const string GroundMarker = MarkerPart + "|Ground|WithStand";    // ground stakes: the full stand
+        // The markers are the stock work lamps with KSPShipyard's Marker type setting. Test craft use "part|markerType" (see BuildCraft).
+        const string MarkerPart = "groundLight1";        // Work Lamp - Small
+        const string StandLampPart = "groundLight2";     // Work Lamp - Stand
+        const string OldMarkerPart = "KSPShipyard.Marker";  // the hidden 0.1.x marker part, still loading for old craft
+        const string OrbitalMarker = MarkerPart + "|Orbital";      // orbital beacons: the small lamp, mounted on a beam
+        const string GroundMarker = StandLampPart + "|Ground";     // ground stakes: the stand lamp
+        static string MarkerModule(string type) => "\tMODULE\n\t{\n\t\tname = ModuleLight\n\t\tisOn = False\n\t}\n" + "\tMODULE\n\t{\n\t\tname = ModuleBuildMarker\n\t\tmarkerType = " + type + "\n\t}\n";
         const string LegacyGroundMarker = "KSPShipyard.GroundMarker";
         const string LegacyOrbitalMarker = "KSPShipyard.OrbitalMarker";
 
@@ -230,6 +233,15 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 while (bf13.MoveNext()) yield return bf13.Current;
             }
             else L("bug-fix 13 checks skipped (shipyard-dev-skip-bugfix13)");
+            if (!Flag("shipyard-dev-skip-bugfix14"))
+            {
+                string lampCraft = Path.Combine(shipDir, "ShipyardTestLamp.craft"), oldCraft = Path.Combine(shipDir, "ShipyardTestOldMarkers.craft");
+                File.WriteAllText(lampCraft, LampCraft("ShipyardTestLamp"));
+                File.WriteAllText(oldCraft, OldMarkerCraft("ShipyardTestOldMarkers"));
+                var bf14 = Bugfix14(lampCraft, oldCraft);
+                while (bf14.MoveNext()) yield return bf14.Current;
+            }
+            else L("bug-fix 14 checks skipped (shipyard-dev-skip-bugfix14)");
             if (!Flag("shipyard-dev-skip-m7"))
             {
                 var m7 = M7(yardCraft, orbitalYardCraft);
@@ -567,9 +579,13 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 surface = b.GetWorldSurfacePosition(b.GetLatitude(target), b.GetLongitude(target), b.TerrainAltitude(b.GetLatitude(target), b.GetLongitude(target)));
             double lat = b.GetLatitude(surface), lon = b.GetLongitude(surface), alt = b.GetAltitude(surface) + 0.1;
 
-            var parts = new[] { ProtoVessel.CreatePartNode(MarkerPart, ShipConstruction.GetUniqueFlightID(HighLogic.CurrentGame.flightState)) };
+            var parts = new[] { ProtoVessel.CreatePartNode(StandLampPart, ShipConstruction.GetUniqueFlightID(HighLogic.CurrentGame.flightState)) };
+            var mn = System.Linq.Enumerable.FirstOrDefault(parts[0].GetNodes("MODULE"), n => n.GetValue("name") == "ModuleBuildMarker");
+            if (mn == null) { mn = parts[0].AddNode("MODULE"); mn.AddValue("name", "ModuleBuildMarker"); mn.AddValue("isEnabled", "True"); }
+            mn.SetValue("markerType", "Ground", true);
+            L("placed marker part node modules: " + parts[0].GetNodes("MODULE").Length);
             var node = ProtoVessel.CreateVesselNode("Ground marker " + bearingDeg, VesselType.DroppedPart, new Orbit(near.orbit), 0, parts);
-            var worldRot = Quaternion.LookRotation((Vector3)up, (Vector3)north);   // attach face (-Z) down
+            var worldRot = Quaternion.LookRotation((Vector3)north, (Vector3)up);   // the stand upright (part +Y up)
             var srfRot = Quaternion.Inverse(b.bodyTransform.rotation) * worldRot;
             node.SetValue("sit", Vessel.Situations.LANDED.ToString());
             node.SetValue("landed", "True");
@@ -627,9 +643,7 @@ public partial class ShipyardDevDriver : MonoBehaviour
             Part(sb, dock, root + new Vector3(0, 1.86f, 0), Quaternion.identity, new Vector3(0, 1.86f, 0), 0, new List<string>(), new[] { "bottom," + tank }, null);
             var markerSpec = marker.Split('|');
             marker = markerSpec[0];
-            string markerModules = markerSpec.Length < 3 ? null :
-                "\tMODULE\n\t{\n\t\tname = ModuleB9PartSwitch\n\t\tmoduleID = KSPShipyardMarkerType\n\t\tcurrentSubtype = " + markerSpec[1] + "\n\t}\n"
-                + "\tMODULE\n\t{\n\t\tname = ModuleB9PartSwitch\n\t\tmoduleID = KSPShipyardMarkerStand\n\t\tcurrentSubtype = " + markerSpec[2] + "\n\t}\n";
+            string markerModules = markerSpec.Length < 2 ? null : MarkerModule(markerSpec[1]);
             for (int i = 0; i < markers.Length; i++)
             {
                 float a = markers[i].angle * Mathf.Deg2Rad, e = markers[i].elev * Mathf.Deg2Rad;
@@ -641,7 +655,7 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 var beamPos = attach + dir * beamHalf;
                 Part(sb, beamId, root + beamPos, beamRot, beamPos, 1, new List<string> { marker + "_" + (10 + i) }, new string[0], "srfAttach," + tank);
                 var markerPos = attach + dir * (2 * beamHalf);
-                Part(sb, marker + "_" + (10 + i), root + markerPos, Quaternion.LookRotation(dir, Vector3.up), markerPos - beamPos, 1,
+                Part(sb, marker + "_" + (10 + i), root + markerPos, Quaternion.FromToRotation(Vector3.up, dir), markerPos - beamPos, 1,
                     new List<string>(), new string[0], "srfAttach," + beamId, markerModules);
             }
             return sb.ToString();

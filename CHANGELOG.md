@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.11
+
+- The markers are now the stock EVA work lamps (`groundLight1` *Work Lamp - Small*, `groundLight2` *Work Lamp -
+  Stand*), patched by ModuleManager with a **Marker type** setting in the part menu: None (default, a normal lamp),
+  Ground, Orbital or Flood. Flood keeps **Scan Volume**. The lamps can now also be surface-attached to a craft.
+- The *Build Marker* part, its copied Work Lamp model and textures, and the legs / lamp-head-only variant set are
+  gone. The marker type no longer recolours the light: the lamp's own colour picker is the player's.
+- Old craft and saves keep loading: `KSPShipyard_Marker`, `KSPShipyard_GroundMarker` and `KSPShipyard_OrbitalMarker`
+  are hidden copies of the (stock or ReStock) stand lamp, keeping their saved type and marking as before.
+- B9PartSwitch is no longer required (still supported).
+
 ## 0.1.10
 
 - Flood marker: new part-menu button **Scan Volume** (flight and VAB/SPH). It fills the marker's space once and stores

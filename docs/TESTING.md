@@ -23,8 +23,8 @@ from `Localization/en-us.cfg`, or defined twice.
   (`# DEV DRIVER DISABLED for manual play ...`). Uncomment it before an automated run and comment it
   out again afterwards, keeping the TOML valid.
 
-`PartAssetTests` fails if any part config uses a model or texture path outside `KSPShipyard/`, or a model's
-textures aren't copied into the mod.
+`PartAssetTests` fails if the mod ships any model or texture or names an asset path (the markers are the stock
+work lamps patched by ModuleManager), or if the lamp patch or the hidden old marker names go missing.
 
 Mods (ReStock, Harmony2, ModuleManager, CRP, B9PartSwitch, TweakScale, KSPCF, visual mods) are installed only
 through the launcher's CKAN. The game's writable files are in `state/root-upper` (KSP.log, saves,

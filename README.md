@@ -14,17 +14,17 @@ Status: in development. M6 is done: a finished job spawns the craft attached nod
 
 ## Playing
 
-Requires KSP 1.12, Harmony 2, ModuleManager and B9PartSwitch. Install `GameData/KSPShipyard` into your GameData.
+Requires KSP 1.12, Harmony 2 and ModuleManager. Install `GameData/KSPShipyard` into your GameData.
 
-1. **Markers.** One part, the *Build Marker* (*Utility* category, available from the start): a copy of
-   the stock Work Lamp (Stand), kept inside this mod so it works with visual mods that replace stock models.
-   Two independent variant sets (B9PartSwitch) in the part's menu or the editor's variant selector:
-   - *Marker type*: **Ground** (orange light), **Orbital** (cyan light) or **Flood** (green light).
-   - *Stand*: **With legs and post** or **Without (lamp head only)**, for mounting on a hull.
+1. **Markers.** The markers are the stock EVA work lamps, *Work Lamp - Small* and *Work Lamp - Stand* (*Cargo*
+   category), which this mod gives a **Marker type** setting in the part menu (in the VAB/SPH and in flight):
+   **None** (the default: a normal lamp), **Ground**, **Orbital** or **Flood**. The lamps keep their own model, light
+   and colour picker, so they look like whatever your game has (stock, or ReStock's lamps). They can be
+   surface-attached to a craft as well as carried in an inventory. In career they come with Space Exploration, as in stock.
 
    Orbital markers: mount at least four on the construction craft, not all in one plane. In orbit, the
    volume they enclose is the build area. Ground markers: mount at least three on the craft, or carry them
-   on EVA (they are cargo parts) and plant them in the ground within 250 m of the craft. While landed,
+   on EVA (in a kerbal's inventory, set to Ground) and plant them in the ground within 250 m of the craft. While landed,
    the area they outline, from the lowest marker upwards, is the build area. Flood markers: put one inside an
    enclosed space on the craft that the build port opens into (a cargo bay with its doors shut, a fairing, a box built
    from parts), on its floor or on a wall, then click **Scan Volume** in its part menu (in flight or in the VAB/SPH).
@@ -33,9 +33,9 @@ Requires KSP 1.12, Harmony 2, ModuleManager and B9PartSwitch. Install `GameData/
    Nothing is rescanned by itself: after changing the craft (opening doors, adding parts), scan again to update the
    area. A Flood marker that was never scanned blocks construction. If the last scan found the space open somewhere
    (or larger than 40 m across), *Show build area* draws the way out in red with a red ball at the opening, and nothing
-   can be built until it is closed and scanned again. The old part names
-   (`KSPShipyard_GroundMarker`, `KSPShipyard_OrbitalMarker`) still load as hidden parts, so earlier craft
-   and vessels keep working.
+   can be built until it is closed and scanned again. The old marker parts
+   (`KSPShipyard_Marker`, `KSPShipyard_GroundMarker`, `KSPShipyard_OrbitalMarker`) still load as hidden parts that
+   use the stand lamp's model, keep their type and still mark, so earlier craft and vessels keep working.
 2. **The construction craft** needs a free docking port (the build port), an engineer aboard, and
    the materials: Ore (1 t per tonne of the new craft's dry mass) plus every resource the design
    contains. Right-click the port and use *Show build area* to check the markers, in flight or already in the VAB/SPH

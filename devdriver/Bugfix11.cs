@@ -14,7 +14,7 @@ public partial class ShipyardDevDriver
 {
     partial class Runner
     {
-        const string FloodMarker = MarkerPart + "|Flood|LampOnly";
+        const string FloodMarker = MarkerPart + "|Flood";
         const string BayName = "ServiceBay.250.v2", BayId = "ServiceBay.250.v2_50", CapId = "Rockomax8BW_51";
         const string SmallTank = "fuelTankSmallFlat", LongTank = "fuelTank", RcsName = "RCSBlock.v2";
 
@@ -26,7 +26,7 @@ public partial class ShipyardDevDriver
         static string FloodYardCraft(string name, bool onWall = false)
         {
             var root = new Vector3(0, 10, 0);
-            const string tank = "Rockomax32.BW_1", dock = "dockingPort2_2", pod = "mk1pod.v2_30", ore = "RadialOreTank_31", marker = "KSPShipyard.Marker_10";
+            const string tank = "Rockomax32.BW_1", dock = "dockingPort2_2", pod = "mk1pod.v2_30", ore = "RadialOreTank_31", marker = MarkerPart + "_10";
             var sb = new StringBuilder();
             sb.Append("ship = ").Append(name).Append("\nversion = 1.12.5\ndescription = KSPShipyard flood test craft\ntype = VAB\nsize = 9,6,9\n")
               .Append("steamPublishedFileId = 0\npersistentId = 1\nrot = 0,0,0,1\nmissionFlag = Squad/Flags/default\nvesselType = Ship\n");
@@ -47,9 +47,8 @@ public partial class ShipyardDevDriver
             // the lamp is in the space above the port, not in the pocket between the tank top and the floor.
             // onWall: on the bay's inside wall (its doors) at mid height, pointing in across the bay.
             var mPos = onWall ? bayPos + new Vector3(1.15f, 0, 0) : bayPos + new Vector3(0.85f, -0.55f, 0);
-            Part(sb, marker, root + mPos, onWall ? Quaternion.LookRotation(-Vector3.right, Vector3.up) : Quaternion.LookRotation(Vector3.up, Vector3.forward), mPos - bayPos, 1, new List<string>(), new string[0], "srfAttach," + BayId,
-                "\tMODULE\n\t{\n\t\tname = ModuleB9PartSwitch\n\t\tmoduleID = KSPShipyardMarkerType\n\t\tcurrentSubtype = " + spec[1] + "\n\t}\n"
-                + "\tMODULE\n\t{\n\t\tname = ModuleB9PartSwitch\n\t\tmoduleID = KSPShipyardMarkerStand\n\t\tcurrentSubtype = " + spec[2] + "\n\t}\n");
+            Part(sb, marker, root + mPos, onWall ? Quaternion.FromToRotation(Vector3.up, -Vector3.right) : Quaternion.identity, mPos - bayPos, 1, new List<string>(), new string[0], "srfAttach," + BayId,
+                MarkerModule(spec[1]));
             return sb.ToString();
         }
 
@@ -132,9 +131,7 @@ public partial class ShipyardDevDriver
             yield return Wait(3, "craft loaded");
             var eport = el.ship.parts.Select(p => p.FindModuleImplementing<ModuleShipyardPort>()).FirstOrDefault(m => m != null);
             var mk = el.ship.parts.Select(p => p.FindModuleImplementing<ModuleBuildMarker>()).FirstOrDefault(m => m != null);
-            Check(mk != null && mk.Type == MarkerType.Flood && mk.markerTypeDisplay == "Flood", M + " marker: the third Marker type variant is Flood (" + (mk != null ? mk.Type + ", shown '" + mk.markerTypeDisplay + "'" : "no marker") + ")");
-            var light = mk != null ? mk.part.FindModuleImplementing<ModuleLight>() : null;
-            Check(light != null && light.lightG > 0.9f && light.lightR < 0.5f && light.lightB < 0.5f, M + " marker: the Flood marker's light is green (" + (light != null ? light.lightR + "," + light.lightG + "," + light.lightB : "-") + ")");
+            Check(mk != null && mk.Type == MarkerType.Flood && mk.markerType == "Flood", M + " marker: the Marker type setting is Flood (" + (mk != null ? mk.Type + ", shown '" + mk.markerType + "'" : "no marker") + ")");
             if (eport == null) { Check(false, M + " stock VAB: the flood craft has a build port"); yield break; }
             DumpColliders(M + " vab", el.ship.parts, eport);
             // Valid: the port is inside the closed bay (no click reaches it), so the preview is shown the way its menu entry does.

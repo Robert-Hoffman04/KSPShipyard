@@ -79,19 +79,21 @@ public partial class ShipyardDevDriver
             var keys = Regex.Matches(File.ReadAllText(locFile), @"^\s*(#KSPShipyard_\w+)\s*=", RegexOptions.Multiline).Cast<Match>().Select(m => m.Groups[1].Value).ToList();
             var unresolved = keys.Where(k => { var v = Localizer.Format(k); return string.IsNullOrEmpty(v) || v == k || v.StartsWith("#"); }).ToList();
             Check(keys.Count > 100 && unresolved.Count == 0, M + ": all " + keys.Count + " KSPShipyard keys are loaded by the Localizer and resolve (unresolved: " + string.Join(", ", unresolved.ToArray()) + ")");
-            var markerParts = new[] { MarkerPart }.Select(PartLoader.getPartInfoByName).ToList();
+            var markerParts = new[] { MarkerPart, StandLampPart }.Select(PartLoader.getPartInfoByName).ToList();
             Check(markerParts.All(p => p != null && !Unresolved(p.title) && !Unresolved(p.description) && !Unresolved(p.manufacturer) && !Unresolved(p.tags)
-                    && p.moduleInfos.All(mi => !Unresolved(mi.info) && !Unresolved(mi.moduleName))),
-                M + ": marker part titles, descriptions, manufacturer, tags and module info are localised (" + string.Join(" / ", markerParts.Select(p => p?.title).ToArray()) + ")");
-            // The old part names still load, as hidden parts fixed to their type (no B9PartSwitch modules, nothing in the part list).
-            foreach (var legacy in new[] { LegacyGroundMarker, LegacyOrbitalMarker })
+                    && p.moduleInfos.All(mi => !Unresolved(mi.info) && !Unresolved(mi.moduleName))
+                    && p.partPrefab.FindModuleImplementing<ModuleBuildMarker>() is ModuleBuildMarker pm && pm.Type == MarkerType.None && p.partPrefab.attachRules.srfAttach),
+                M + ": both work lamps carry the marker module (default None), surface-attach, localised (" + string.Join(" / ", markerParts.Select(p => p?.title).ToArray()) + ")");
+            // The old part names still load, as hidden parts fixed to their type, with the stock lamp's model (no copied files, no B9PartSwitch).
+            foreach (var legacy in new[] { OldMarkerPart, LegacyGroundMarker, LegacyOrbitalMarker })
             {
                 var li = PartLoader.getPartInfoByName(legacy);
                 var lm = li?.partPrefab?.FindModuleImplementing<ModuleBuildMarker>();
-                var expect = legacy == LegacyGroundMarker ? MarkerType.Ground : MarkerType.Orbital;
-                Check(li != null && li.TechHidden && li.category == PartCategories.none && lm != null && lm.Type == expect
+                var expect = legacy == LegacyOrbitalMarker ? MarkerType.Orbital : MarkerType.Ground;
+                int meshes = li?.partPrefab != null ? li.partPrefab.GetComponentsInChildren<MeshRenderer>(true).Length : 0;
+                Check(li != null && li.TechHidden && li.category == PartCategories.none && lm != null && lm.Type == expect && meshes > 0
                     && li.partPrefab.Modules.OfType<PartModule>().All(pm => pm.moduleName != "ModuleB9PartSwitch"),
-                    M + ": old part name " + legacy + " loads hidden, fixed to " + expect + " (" + (li == null ? "missing" : "hidden " + li.TechHidden + " category " + li.category) + ")");
+                    M + ": old part name " + legacy + " loads hidden, fixed to " + expect + " with the lamp model (" + (li == null ? "missing" : "hidden " + li.TechHidden + " category " + li.category + ", " + meshes + " meshes") + ")");
             }
             var portInfos = PartLoader.LoadedPartsList.Where(p => p.partPrefab != null && p.partPrefab.FindModuleImplementing<ModuleShipyardPort>() != null).ToList();
             Check(portInfos.Count > 0 && portInfos.All(p => p.moduleInfos.All(mi => !Unresolved(mi.info))), M + ": the build port module info is localised on " + portInfos.Count + " docking ports");
@@ -112,10 +114,9 @@ public partial class ShipyardDevDriver
             yield return FocusKsp();
             var gotIt = FindObjectsOfType<TMPro.TextMeshProUGUI>().FirstOrDefault(t => t.isActiveAndEnabled && t.text != null && t.text.Contains("Got it"));
             if (gotIt != null) { var btn = gotIt.GetComponentInParent<UnityEngine.UI.Button>(); ClickUi(btn != null ? btn.gameObject : gotIt.gameObject); yield return Wait(2, "dialog"); }
-            yield return Search("marker");
+            yield return Search("lamp");
             var icons = Icons().Select(i => i.partInfo.name).ToList();
-            Check(icons.Contains(MarkerPart) && !icons.Contains(LegacyGroundMarker) && !icons.Contains(LegacyOrbitalMarker), M + " VAB: the marker is in the part list, the old names are not (search 'marker': " + string.Join(", ", icons.ToArray()) + ")");
-            Check(markerParts.All(p => p.category == PartCategories.Utility), M + " VAB: the marker is in the Utility category");
+            Check(icons.Contains(MarkerPart) && icons.Contains(StandLampPart) && !icons.Any(n => n.StartsWith("KSPShipyard")), M + " VAB: the work lamps are in the part list, the old marker names are not (search 'lamp': " + string.Join(", ", icons.ToArray()) + ")");
             LocSweep(M + " VAB part list");
             foreach (var craft in new[] { orbitalYardCraft, yardCraft })
             {
@@ -125,56 +126,18 @@ public partial class ShipyardDevDriver
                 var markers = ship.parts.Where(p => p.FindModuleImplementing<ModuleBuildMarker>() != null).ToList();
                 bool orbital = craft == orbitalYardCraft;
                 string kind = orbital ? "orbital" : "ground";
-                // Model: the Work Lamp (Stand) copy, colliders, the light lit in the marker colour; the stand follows the variant set B.
+                // Model: the stock (or restyled) lamp, colliders and its light; the type comes from the saved setting.
                 var m0 = markers.FirstOrDefault();
                 int renderers = m0 != null ? m0.GetComponentsInChildren<MeshRenderer>(false).Length : 0;
                 int colliders = m0 != null ? m0.GetComponentsInChildren<Collider>(false).Count(c => !c.isTrigger) : 0;
                 var light = m0 != null ? m0.GetComponentsInChildren<Light>(true).FirstOrDefault() : null;
                 var b = m0 != null ? PartGeometryUtil.MergeBounds(m0.GetRendererBounds(), m0.transform) : new Bounds();
-                var stand = m0 != null ? m0.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "stand_07") : null;
-                var bm = m0 != null ? m0.FindModuleImplementing<ModuleBuildMarker>() : null;
-                var wantCol = orbital ? new Color(0.2f, 0.9f, 1f) : new Color(1f, 0.55f, 0.1f);
-                bool colOk = light != null && Mathf.Abs(light.color.r - wantCol.r) + Mathf.Abs(light.color.g - wantCol.g) + Mathf.Abs(light.color.b - wantCol.b) < 0.05f;
-                Check(markers.Count >= 3 && renderers >= 1 && colliders >= 1 && light != null && b.size.magnitude > 0.1f && b.size.magnitude < 2f
-                    && stand != null && stand.gameObject.activeSelf == !orbital && bm != null && bm.Type == (orbital ? MarkerType.Orbital : MarkerType.Ground) && colOk,
-                    M + " VAB: " + markers.Count + " " + kind + " markers load from the saved variants (" + renderers + " meshes, " + colliders + " colliders, stand "
-                    + (stand != null ? stand.gameObject.activeSelf.ToString() : "missing") + ", type " + (bm != null ? bm.Type.ToString() : "-") + ", light "
-                    + (light != null ? light.color.ToString() : "none") + ", size " + b.size.ToString("F2") + " m)");
+                var want = orbital ? MarkerType.Orbital : MarkerType.Ground;
+                Check(markers.Count >= 3 && markers.All(p => p.FindModuleImplementing<ModuleBuildMarker>().Type == want) && renderers >= 1 && colliders >= 1 && light != null
+                    && b.size.magnitude > 0.1f && b.size.magnitude < 3f,
+                    M + " VAB: " + markers.Count + " " + kind + " lamp markers load with their saved type (" + m0?.partInfo.name + ", " + renderers + " meshes, " + colliders + " colliders, size " + b.size.ToString("F2") + " m)");
                 Shot("m8-1-vab-" + kind + "-markers");
                 yield return CloseShot("m8-1b-vab-" + kind + "-marker-close", m0, EditorLogic.fetch.editorCamera, Vector3.up, orbital ? 0.9f : 1.3f);
-            }
-            // Both variant sets switch independently (B9PartSwitch moduleIDs), the type and the light colour following the first set.
-            {
-                var sp = EditorLogic.fetch.ship.parts.FirstOrDefault(p => p.FindModuleImplementing<ModuleBuildMarker>() != null);
-                var sw = sp.Modules.OfType<PartModule>().Where(pm => pm.moduleName == "ModuleB9PartSwitch").ToList();
-                string Id(PartModule pm) => Traverse.Create(pm).Field("moduleID").GetValue<string>();
-                var typeSw = sw.FirstOrDefault(pm => Id(pm) == "KSPShipyardMarkerType");
-                var standSw = sw.FirstOrDefault(pm => Id(pm) == "KSPShipyardMarkerStand");
-                Check(sw.Count == 2 && typeSw != null && standSw != null, M + " VAB: the marker has two B9PartSwitch modules with different moduleIDs (" + string.Join(", ", sw.Select(Id).ToArray()) + ")");
-                if (typeSw != null && standSw != null)
-                {
-                    var mk = sp.FindModuleImplementing<ModuleBuildMarker>();
-                    var lt = sp.GetComponentsInChildren<Light>(true).FirstOrDefault();
-                    var standT = sp.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "stand_07");
-                    foreach (var tr in sp.GetComponentsInChildren<Transform>(true)) L("  marker transform " + GoPath(tr) + " active " + tr.gameObject.activeSelf + " mesh " + (tr.GetComponent<MeshRenderer>() != null) + " collider " + (tr.GetComponent<Collider>() != null));
-                    int combo = 0;
-                    foreach (var tname in new[] { "Ground", "Orbital" })
-                        foreach (var sname in new[] { "WithStand", "LampOnly" })
-                        {
-                            Traverse.Create(typeSw).Method("SwitchSubtype", new[] { typeof(string) }).GetValue(tname);
-                            Traverse.Create(standSw).Method("SwitchSubtype", new[] { typeof(string) }).GetValue(sname);
-                            yield return Wait(1, "variant");
-                            bool og = tname == "Orbital";
-                            var want = og ? new Color(0.2f, 0.9f, 1f) : new Color(1f, 0.55f, 0.1f);
-                            bool ok = mk.Type == (og ? MarkerType.Orbital : MarkerType.Ground) && standT != null && standT.gameObject.activeSelf == (sname == "WithStand")
-                                && Mathf.Abs(lt.color.r - want.r) + Mathf.Abs(lt.color.g - want.g) + Mathf.Abs(lt.color.b - want.b) < 0.05f;
-                            Check(ok, M + " VAB variants: " + tname + " + " + sname + " (type " + mk.Type + ", stand " + (standT != null && standT.gameObject.activeSelf) + ", light " + lt.color + ")");
-                            Shot("m8-1c-vab-variant-" + tname.ToLowerInvariant() + "-" + sname.ToLowerInvariant());
-                            if (combo++ == 0) yield return CloseShot("m8-1d-vab-variant-close-" + tname.ToLowerInvariant() + "-" + sname.ToLowerInvariant(), sp, EditorLogic.fetch.editorCamera, Vector3.up, 1.3f);
-                        }
-                    Traverse.Create(typeSw).Method("SwitchSubtype", new[] { typeof(string) }).GetValue("Ground");
-                    Traverse.Create(standSw).Method("SwitchSubtype", new[] { typeof(string) }).GetValue("WithStand");
-                }
             }
             // The marker's part menu in the stock editor (resolved field names).
             var anyMarker = EditorLogic.fetch.ship.parts.FirstOrDefault(p => p.FindModuleImplementing<ModuleBuildMarker>() != null);
