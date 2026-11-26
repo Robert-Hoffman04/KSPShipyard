@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace KSPShipyard
 {
-    public enum MarkerType { Orbital, Ground }
+    public enum MarkerType { Orbital, Ground, Flood }
 
     /// <summary>A build-area marker. Its point is the <c>markerPoint</c> transform, or the part position.</summary>
     public class ModuleBuildMarker : PartModule
@@ -21,6 +21,7 @@ namespace KSPShipyard
 
         [KSPField] public float groundR = 1f, groundG = 0.55f, groundB = 0.1f;
         [KSPField] public float orbitalR = 0.2f, orbitalG = 0.9f, orbitalB = 1f;
+        [KSPField] public float floodR = 0.35f, floodG = 1f, floodB = 0.35f;
 
         [KSPField]
         public string markerTransformName = "markerPoint";
@@ -44,7 +45,8 @@ namespace KSPShipyard
         }
 
         static MarkerType Parse(string s) =>
-            string.Equals(s, "Ground", StringComparison.OrdinalIgnoreCase) ? MarkerType.Ground : MarkerType.Orbital;
+            string.Equals(s, "Ground", StringComparison.OrdinalIgnoreCase) ? MarkerType.Ground
+            : string.Equals(s, "Flood", StringComparison.OrdinalIgnoreCase) ? MarkerType.Flood : MarkerType.Orbital;
 
         /// <summary>Name of the active subtype of the switch module, read by reflection (B9PartSwitch is not referenced).</summary>
         string SubtypeName()
@@ -84,10 +86,9 @@ namespace KSPShipyard
             if (string.IsNullOrEmpty(switchModuleID)) { appliedType = t; return; }
             var light = part.FindModuleImplementing<ModuleLight>();
             if (light == null) { appliedType = t; return; }
-            bool g = t == MarkerType.Ground;
-            light.lightR = g ? groundR : orbitalR;
-            light.lightG = g ? groundG : orbitalG;
-            light.lightB = g ? groundB : orbitalB;
+            light.lightR = t == MarkerType.Ground ? groundR : t == MarkerType.Flood ? floodR : orbitalR;
+            light.lightG = t == MarkerType.Ground ? groundG : t == MarkerType.Flood ? floodG : orbitalG;
+            light.lightB = t == MarkerType.Ground ? groundB : t == MarkerType.Flood ? floodB : orbitalB;
             if (!modulesStarted) return; // ModuleLight reads the fields when it starts; retry next frame
             appliedType = t;
             // ModuleLight applies its colour fields to the lights and the lamp's emission in this handler.
@@ -96,7 +97,7 @@ namespace KSPShipyard
         }
 
         public static string TypeName(MarkerType t) =>
-            Localizer.Format(t == MarkerType.Ground ? "#KSPShipyard_MarkerType_Ground" : "#KSPShipyard_MarkerType_Orbital");
+            Localizer.Format(t == MarkerType.Ground ? "#KSPShipyard_MarkerType_Ground" : t == MarkerType.Flood ? "#KSPShipyard_MarkerType_Flood" : "#KSPShipyard_MarkerType_Orbital");
 
         public override string GetInfo() => Localizer.Format("#KSPShipyard_MarkerInfo", TypeName(Type));
     }

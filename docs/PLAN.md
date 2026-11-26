@@ -162,6 +162,16 @@ KSPShipyard/
   with or affect the construction craft or the world.
 - **Closing:** Exit and Begin both close the design view in place, restoring input, the camera
   and the frozen state. Nothing persists except a Pending job, and only after Begin.
+- **Build direction (design change approved by the user, 2026-11-25, 0.1.7):** the build port's part
+  menu (flight and stock editor) has *Build direction: along the port / sideways (90°)*, a two-state
+  toggle persisted per port next to *Design view: VAB/SPH style*. Along the port (the default) the design
+  frame is the port frame, the editor's up along the port's outward axis. Sideways, the design frame is
+  the port frame turned exactly 90° about its X axis: the editor's up is square to the port's axis, which
+  lies horizontal (along the editor's −Z), "building sideways from the port". No other angles. Parts from
+  the list, WASDQE rotation, the gizmos, symmetry and the camera follow the design frame (new parts and
+  root-relative symmetry read the root's orientation turned with the frame). The build area and its
+  containment test stay in the port frame. The design is stored relative to the port, so the finished
+  craft is placed attached exactly as designed in either direction.
 
 ## 7. Build areas
 
@@ -182,6 +192,26 @@ KSPShipyard/
   stand mesh. B9PartSwitch is a required dependency. The old part names `KSPShipyard_GroundMarker` and
   `KSPShipyard_OrbitalMarker` remain as hidden parts (`TechHidden`, category none) fixed to their type.
   A unit test fails if a part config references a model or texture outside GameData/KSPShipyard.
+- **Flood marker (design change approved by the user, 2026-11-25, 0.1.7):** a third value of the Marker
+  type variant set, Flood (green light), on the construction craft only. Placed inside an enclosed space
+  on the craft (a cargo bay, a fairing, a box built from parts), the whole space is the build area, without
+  wrapping it in markers. It works landed and in orbit; with Flood markers on the craft, its ground and
+  orbital markers are ignored (noted).
+  - The space is found from the craft's own colliders (non-trigger, active, the markers' own left out), in
+    the port frame: each collider marks the voxels (`floodVoxelSize`, default 0.2 m) it comes within half a
+    voxel diagonal plus `floodGapClose` (default 0.05 m) of, then the free voxels connected (6-neighbour) to
+    the marker are filled, within a cube of `floodMaxSize` (default 40 m) around it. Several Flood markers:
+    the union of their spaces.
+  - **Leaks are not guessed:** if the fill reaches the side of that cube (an opening, or a space larger than
+    allowed) the area is not valid. The way out from the marker is drawn red in the outline with a red ball
+    at the opening (the last voxel of the way out still walled on at least 4 sides), and the reason blocks
+    construction ("not closed: it leaks out at the red ball"). A marker inside a part, or a port that doesn't
+    open into the space, is not valid either.
+  - The fill is recomputed only when the craft changes (a key of every part's pose relative to the port,
+    its variant and animation state, quantised), on a worker thread: nothing is computed per frame.
+  - Drawn as the outline of the filled space (the voxel surface's turning edges, one mesh), in flight, in the
+    stock editor preview and in the design view, whose red out-of-area check tests parts against the filled
+    voxels within `floodTolerance` (default 0.3 m).
 - **Show build area** draws the hull or prism in flight and lists any problems: too few
   markers, degenerate layout, or a marker type that doesn't match the vessel's situation.
 - **Preview in the stock VAB/SPH (design change approved by the user, 2026-11-25):** the port's
@@ -370,6 +400,7 @@ a separate vessel held by a temporary fixed joint, released with a *Release* act
 
 `groundBuildHeight`, `groundTolerance`, `orbitalTolerance`, `groundMarkerRange`,
 `workBaseHours`, `workHoursPerTonne`, `workHoursPerPart`, `engineerRate`,
+`floodMaxSize`, `floodVoxelSize`, `floodGapClose`, `floodTolerance` (§7.1),
 and `MATERIAL` and `SUBSTITUTE` nodes (§9.1).
 
 ## 12. Compatibility and risks

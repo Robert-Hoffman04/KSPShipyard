@@ -23,6 +23,11 @@ namespace KSPShipyard
 
         public bool DesignInSPH => designInSPH;
 
+        /// <summary>Build orientation (PLAN §6.3): false builds along the port's axis (the editor's up is the port's axis), true
+        /// sideways, the design frame turned 90° so the port's axis lies horizontal in the design view.</summary>
+        [KSPField(isPersistant = true)]
+        public bool buildSideways;
+
         /// <summary>The construction job on this port, shown as stock part-menu status lines (PLAN §9): progress, time left, charged.</summary>
         [KSPField(guiActive = false, guiName = "#KSPShipyard_Construction")]
         public string jobStatus = "";
@@ -94,6 +99,14 @@ namespace KSPShipyard
         public void ToggleDesignStyle()
         {
             designInSPH = !designInSPH;
+            UpdateEvents();
+        }
+
+        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiActiveEditor = true, guiName = "#KSPShipyard_BuildAxial")]
+        public void ToggleBuildOrientation()
+        {
+            buildSideways = !buildSideways;
+            Debug.Log($"[{ShipyardVersion.Name}] port {part.partInfo.name}: build direction {(buildSideways ? "sideways" : "along the port")}");
             UpdateEvents();
         }
 
@@ -181,6 +194,7 @@ namespace KSPShipyard
             Fields[nameof(jobTimeLeft)].guiActive = job != null;
             Fields[nameof(jobCharged)].guiActive = job != null;
             Events[nameof(CancelConstruction)].active = job != null && job.State != JobState.Ready;
+            Events[nameof(ToggleBuildOrientation)].guiName = Localizer.Format(buildSideways ? "#KSPShipyard_BuildSideways" : "#KSPShipyard_BuildAxial");
             Events[nameof(ToggleDesignStyle)].guiName = Localizer.Format(designInSPH ? "#KSPShipyard_DesignStyleSPH" : "#KSPShipyard_DesignStyleVAB");
         }
 
@@ -224,6 +238,16 @@ namespace KSPShipyard
             if (fwd.sqrMagnitude < 1e-6f) fwd = Vector3.ProjectOnPlane(part.transform.right, up);
             rotation = Quaternion.LookRotation(fwd.normalized, up);
         }
+
+        /// <summary>The design view's frame: the port frame, turned 90° about its X axis when building sideways (the editor's up is
+        /// then the port frame's +Z, and the port's axis points along the editor's -Z).</summary>
+        public void GetDesignFrame(out Vector3 position, out Quaternion rotation)
+        {
+            GetFrame(out position, out rotation);
+            if (buildSideways) rotation = rotation * SidewaysTurn;
+        }
+
+        public static readonly Quaternion SidewaysTurn = Quaternion.AngleAxis(90f, Vector3.right);
 
         public override string GetInfo() => Localizer.Format("#KSPShipyard_PortInfo");
 

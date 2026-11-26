@@ -401,8 +401,9 @@ namespace KSPShipyard
                 // The frame the editor works in.
                 var frameGo = new GameObject("KSPShipyard editor frame");
                 Frame = frameGo.transform;
-                Port.GetFrame(out var fp, out var fr);
+                Port.GetDesignFrame(out var fp, out var fr);
                 Frame.SetPositionAndRotation(fp, fr);
+                Log("design frame: " + (Port.buildSideways ? "sideways (the port's axis horizontal)" : "along the port's axis") + $", up {Frame.up}");
 
                 // EditorDriver's statics: the editor starts from a craft file, KSP's own load path. It holds the design root (a copy
                 // of the port part) and, when reopening, the design; the root is then placed exactly on the real port.

@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace KSPShipyard
 {
-    public enum BuildMode { None, Orbital, Ground }
+    public enum BuildMode { None, Orbital, Ground, Flood }
 
     /// <summary>The build area of one port right now: markers that count, the volume, and any problems.</summary>
     public sealed class BuildAreaReport
@@ -20,6 +20,12 @@ namespace KSPShipyard
         /// <summary>Gravity up in the port frame (ground mode).</summary>
         public Vec3 Up;
         public BuildVolumeResult Result;
+        /// <summary>Flood mode: the filled space and where it leaks.</summary>
+        public FloodOutcome Flood;
+
+        /// <summary>Changes when what is drawn changes (marker points, or a new flood result).</summary>
+        public string VisualKey => Mode + ":" + string.Join(";", Points.Select(p => $"{p.X:F2},{p.Y:F2},{p.Z:F2}").ToArray())
+            + (Flood != null ? ":flood" + Flood.Version : "") + ":" + (Ok ? "ok" : "no");
         public readonly List<string> Problems = new List<string>();
         public readonly List<string> Notes = new List<string>();
 
@@ -31,7 +37,9 @@ namespace KSPShipyard
                 : !Result.Ok ? Result.Problem.ToString()
                 : Result.Volume is OrbitalHull oh ? $"hull {oh.Hull.Vertices.Count} vertices {oh.Hull.FaceCount} faces"
                 : Result.Volume is GroundPrism gp ? $"prism {gp.Polygon.Count}-gon base {gp.BaseHeight:F2} m top {gp.TopHeight:F0} m"
+                : Result.Volume is FloodVolume ? "flood " + Flood?.Describe()
                 : "?";
+            if (Result != null && !Result.Ok && Flood != null) vol = "flood " + Flood.Describe();
             return $"mode={Mode} markers={Markers.Count} (craft {CraftMarkers}, placed {PlacedMarkers}, placed out of range {PlacedOutOfRange}) "
                 + $"volume={vol} problems=[{string.Join(" | ", Problems)}] notes=[{string.Join(" | ", Notes)}]";
         }
@@ -74,7 +82,8 @@ namespace KSPShipyard
             var r = new BuildAreaReport { Mode = mode };
             port.GetFrame(out r.FramePosition, out r.FrameRotation);
             var toLocal = Matrix4x4.TRS(r.FramePosition, r.FrameRotation, Vector3.one).inverse;
-            var type = mode == BuildMode.Ground ? MarkerType.Ground : MarkerType.Orbital;
+            var type = mode == BuildMode.Ground ? MarkerType.Ground : mode == BuildMode.Flood ? MarkerType.Flood : MarkerType.Orbital;
+            var parts = craft.Where(p => p != null).ToList();
             foreach (var m in craft.Where(p => p != null).SelectMany(p => p.FindModulesImplementing<ModuleBuildMarker>()))
                 if (m.Type == type)
                 {
@@ -82,13 +91,41 @@ namespace KSPShipyard
                     r.Points.Add(ToVec3(toLocal.MultiplyPoint3x4(m.WorldPoint)));
                 }
             r.CraftMarkers = r.Markers.Count;
-            if (mode == BuildMode.Ground)
+            if (mode == BuildMode.Flood)
+            {
+                if (r.Markers.Count == 0) { r.Result = BuildVolumeResult.Failure(BuildAreaProblem.TooFewPoints, "no flood marker"); return r; }
+                // Its own cache entry: the stock editor's craft, not the flight vessel's.
+                r.Flood = FloodArea.Get(~port.part.GetInstanceID(), parts, r.Markers, toLocal, s);
+                r.Result = r.Flood.Result;
+            }
+            else if (mode == BuildMode.Ground)
             {
                 r.Up = ToVec3(toLocal.MultiplyVector(Vector3.up).normalized);
                 r.Result = GroundPrism.Build(r.Points, r.Up, s.GroundTolerance, s.GroundBuildHeight);
             }
             else r.Result = OrbitalHull.Build(r.Points);
             return r;
+        }
+
+        /// <summary>Why the report's area is not valid, for the player.</summary>
+        public static string ProblemText(BuildAreaReport r, ShipyardSettings s)
+        {
+            switch (r.Result.Problem)
+            {
+                case BuildAreaProblem.Leak: return Loc.T("#KSPShipyard_FloodLeak", s.FloodMaxSize.ToString("F0"));
+                case BuildAreaProblem.Blocked: return Loc.T("#KSPShipyard_FloodBlocked");
+                case BuildAreaProblem.Pending: return Loc.T("#KSPShipyard_FloodPending");
+                case BuildAreaProblem.PortOutside: return Loc.T("#KSPShipyard_FloodPortOutside");
+            }
+            if (r.Mode == BuildMode.Flood) return r.Result.Message;
+            string kind = Loc.T(r.Mode == BuildMode.Orbital ? "#KSPShipyard_KindOrbital" : "#KSPShipyard_KindGround");
+            string need = Loc.T(r.Mode == BuildMode.Orbital ? "#KSPShipyard_NeedOrbital" : "#KSPShipyard_NeedGround");
+            switch (r.Result.Problem)
+            {
+                case BuildAreaProblem.TooFewPoints: return Loc.T("#KSPShipyard_TooFew", kind, r.Markers.Count, need);
+                case BuildAreaProblem.Degenerate: return Loc.T("#KSPShipyard_Degenerate", kind, r.Result.Message, need);
+                default: return r.Result.Message;
+            }
         }
 
         public static BuildAreaReport Collect(ModuleShipyardPort port, ShipyardSettings s)
@@ -101,7 +138,10 @@ namespace KSPShipyard
 
             var onCraft = vessel.parts.SelectMany(p => p.FindModulesImplementing<ModuleBuildMarker>()).ToList();
             int orbitalOnCraft = onCraft.Count(m => m.Type == MarkerType.Orbital);
-            int groundOnCraft = onCraft.Count - orbitalOnCraft;
+            int floodOnCraft = onCraft.Count(m => m.Type == MarkerType.Flood);
+            int groundOnCraft = onCraft.Count - orbitalOnCraft - floodOnCraft;
+            // Flood markers on the craft make the area wherever there is one (landed or in space); other markers are ignored.
+            if (r.Mode != BuildMode.None && floodOnCraft > 0) r.Mode = BuildMode.Flood;
 
             if (!port.IsPortFree(out var why))
                 r.Problems.Add(Loc.T("#KSPShipyard_PortNotFree", why));
@@ -117,6 +157,15 @@ namespace KSPShipyard
                 case BuildMode.None:
                     r.Problems.Add(Loc.T("#KSPShipyard_NoAreaSituation", Vessel.GetSituationString(vessel)));
                     return r;
+
+                case BuildMode.Flood:
+                    foreach (var m in onCraft.Where(m => m.Type == MarkerType.Flood)) Add(m);
+                    r.CraftMarkers = r.Markers.Count;
+                    if (orbitalOnCraft + groundOnCraft > 0)
+                        r.Notes.Add(Loc.T("#KSPShipyard_FloodOthersIgnored", orbitalOnCraft + groundOnCraft));
+                    r.Flood = FloodArea.Get(port.part.GetInstanceID(), vessel.parts, r.Markers, toLocal, s);
+                    r.Result = r.Flood.Result;
+                    break;
 
                 case BuildMode.Orbital:
                     foreach (var m in onCraft.Where(m => m.Type == MarkerType.Orbital)) Add(m);
@@ -154,23 +203,7 @@ namespace KSPShipyard
                     break;
             }
 
-            if (!r.Result.Ok)
-            {
-                string kind = Loc.T(r.Mode == BuildMode.Orbital ? "#KSPShipyard_KindOrbital" : "#KSPShipyard_KindGround");
-                string need = Loc.T(r.Mode == BuildMode.Orbital ? "#KSPShipyard_NeedOrbital" : "#KSPShipyard_NeedGround");
-                switch (r.Result.Problem)
-                {
-                    case BuildAreaProblem.TooFewPoints:
-                        r.Problems.Add(Loc.T("#KSPShipyard_TooFew", kind, r.Markers.Count, need));
-                        break;
-                    case BuildAreaProblem.Degenerate:
-                        r.Problems.Add(Loc.T("#KSPShipyard_Degenerate", kind, r.Result.Message, need));
-                        break;
-                    default:
-                        r.Problems.Add(r.Result.Message);
-                        break;
-                }
-            }
+            if (!r.Result.Ok) r.Problems.Add(ProblemText(r, ShipyardConfig.Settings));
             return r;
         }
     }

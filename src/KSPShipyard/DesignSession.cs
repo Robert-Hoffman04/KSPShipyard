@@ -226,7 +226,7 @@ namespace KSPShipyard
             if (el.editorScreen == EditorScreen.Crew) el.SelectPanelParts();
 
             areaVisual = BuildAreaVisual.Create("KSPShipyard design build area", Context.Mode, Context.Points, Volume,
-                BuildAreaVisual.GroundDisplayHeight, 0.07f);
+                BuildAreaVisual.GroundDisplayHeight, 0.07f, report.Flood);
             PlaceArea();
             SetAreaVisible(ShipyardScenario.Instance == null || ShipyardScenario.Instance.ShowAreaInEditor);
             GameEvents.onHideUI.Add(OnHideUI);

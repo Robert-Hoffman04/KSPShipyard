@@ -83,19 +83,19 @@ namespace KSPShipyard
             nextRefresh = Time.unscaledTime + RefreshInterval;
             var el = EditorLogic.fetch;
             var parts = el != null && el.ship != null ? el.ship.parts : new List<Part>();
+            bool wasPending = Reports.Any(r => r.Flood != null && r.Flood.Pending);
             Reports.Clear();
-            foreach (var mode in new[] { BuildMode.Orbital, BuildMode.Ground })
+            foreach (var mode in new[] { BuildMode.Orbital, BuildMode.Ground, BuildMode.Flood })
             {
                 var r = BuildAreaCollector.CollectEditor(ShownPort, parts, mode, ShipyardConfig.Settings);
                 if (r.Markers.Count == 0) continue;
-                if (!r.Ok)
-                {
-                    string kind = Loc.T(mode == BuildMode.Orbital ? "#KSPShipyard_KindOrbital" : "#KSPShipyard_KindGround");
-                    string need = Loc.T(mode == BuildMode.Orbital ? "#KSPShipyard_NeedOrbital" : "#KSPShipyard_NeedGround");
-                    r.Problems.Add(r.Result.Problem == BuildAreaProblem.TooFewPoints ? Loc.T("#KSPShipyard_TooFew", kind, r.Markers.Count, need)
-                        : r.Result.Problem == BuildAreaProblem.Degenerate ? Loc.T("#KSPShipyard_Degenerate", kind, r.Result.Message, need) : r.Result.Message);
-                }
+                if (!r.Ok) r.Problems.Add(BuildAreaCollector.ProblemText(r, ShipyardConfig.Settings));
                 Reports.Add(r);
+            }
+            if (wasPending && !Reports.Any(r => r.Flood != null && r.Flood.Pending))
+            {
+                var probs = Reports.Where(r => !r.Ok).SelectMany(r => r.Problems).ToList();
+                if (probs.Count > 0) ScreenMessages.PostScreenMessage(string.Join("\n", probs.ToArray()), 5f, ScreenMessageStyle.UPPER_CENTER);
             }
             var summary = string.Join(" / ", Reports.Select(r => r.Summary()).ToArray());
             if (summary != lastLogged)
@@ -103,14 +103,14 @@ namespace KSPShipyard
                 lastLogged = summary;
                 Debug.Log($"[{ShipyardVersion.Name}] editor build area of {ShownPort.part.partInfo.name}: {(Reports.Count == 0 ? "no markers on the craft" : summary)}");
             }
-            var key = string.Join("|", Reports.Select(r => r.Mode + ":" + string.Join(";", r.Points.Select(p => $"{p.X:F2},{p.Y:F2},{p.Z:F2}").ToArray())).ToArray());
+            var key = string.Join("|", Reports.Select(r => r.VisualKey).ToArray());
             if (key != lastKey)
             {
                 lastKey = key;
                 ClearVisuals();
                 foreach (var r in Reports)
                 {
-                    var go = BuildAreaVisual.Create("KSPShipyard editor build area " + r.Mode, r.Mode, r.Points, r.Ok ? r.Result.Volume : null);
+                    var go = BuildAreaVisual.Create("KSPShipyard editor build area " + r.Mode, r.Mode, r.Points, r.Ok ? r.Result.Volume : r.Flood?.Volume, flood: r.Flood);
                     go.transform.SetParent(ShownPort.part.transform, false);
                     Visuals.Add(go);
                 }

@@ -17,10 +17,12 @@ namespace KSPShipyard
 
         public static readonly Color OrbitalColor = new Color(0.2f, 0.9f, 1f);
         public static readonly Color GroundColor = new Color(1f, 0.55f, 0.1f);
+        public static readonly Color FloodColor = new Color(0.35f, 1f, 0.35f);
+        public static readonly Color LeakColor = new Color(1f, 0.1f, 0.05f);
 
         private static Material faceMat, lineMat;
 
-        public static Color ColorFor(BuildMode m) => m == BuildMode.Ground ? GroundColor : OrbitalColor;
+        public static Color ColorFor(BuildMode m) => m == BuildMode.Ground ? GroundColor : m == BuildMode.Flood ? FloodColor : OrbitalColor;
 
         private static Shader FindShader(params string[] names)
         {
@@ -48,11 +50,12 @@ namespace KSPShipyard
         /// The caller positions it and destroys it with <see cref="Destroy"/>.
         /// </summary>
         public static GameObject Create(string name, BuildMode mode, IReadOnlyList<Vec3> points, BuildVolume volume,
-            double displayHeight = GroundDisplayHeight, float faceAlpha = 0.16f)
+            double displayHeight = GroundDisplayHeight, float faceAlpha = 0.16f, FloodOutcome flood = null)
         {
             Color c = ColorFor(mode);
             EnsureMaterials();
             var root = new GameObject(name);
+            if (mode == BuildMode.Flood) { CreateFlood(root, c, points, volume as FloodVolume, flood); return root; }
 
             foreach (var p in points)
             {
@@ -107,6 +110,73 @@ namespace KSPShipyard
                 lr.receiveShadows = false;
             }
             return root;
+        }
+
+        /// <summary>Flood area: the outline of the filled space (its voxel surface's turning edges) as one mesh of thin crossed
+        /// strips; a leak as a red line from the marker out through the opening, with a red ball at the opening.</summary>
+        private static void CreateFlood(GameObject root, Color c, IReadOnlyList<Vec3> points, FloodVolume volume, FloodOutcome flood)
+        {
+            foreach (var p in points) Ball(root, BuildAreaCollector.ToVector3(p), 0.35f, c);
+            var segs = new List<KeyValuePair<Vector3, Vector3>>();
+            if (volume != null)
+                foreach (var r in volume.Regions)
+                    foreach (var e in r.FeatureEdges()) segs.Add(new KeyValuePair<Vector3, Vector3>(BuildAreaCollector.ToVector3(e.Key), BuildAreaCollector.ToVector3(e.Value)));
+            if (segs.Count > 0) Strips(root, "outline", segs, 0.05f, new Color(c.r, c.g, c.b, 0.95f));
+            if (flood == null) return;
+            var leak = new List<KeyValuePair<Vector3, Vector3>>();
+            foreach (var path in flood.LeakPaths)
+                for (int i = 0; i + 1 < path.Count; i++) leak.Add(new KeyValuePair<Vector3, Vector3>(BuildAreaCollector.ToVector3(path[i]), BuildAreaCollector.ToVector3(path[i + 1])));
+            if (leak.Count > 0) Strips(root, "leak path", leak, 0.08f, new Color(LeakColor.r, LeakColor.g, LeakColor.b, 0.95f));
+            foreach (var p in flood.LeakPoints) Ball(root, BuildAreaCollector.ToVector3(p), 0.7f, LeakColor).name = "leak";
+        }
+
+        private static GameObject Ball(GameObject root, Vector3 at, float size, Color c)
+        {
+            var s = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            Object.Destroy(s.GetComponent<Collider>());
+            s.name = "marker";
+            s.transform.SetParent(root.transform, false);
+            s.transform.localPosition = at;
+            s.transform.localScale = Vector3.one * size;
+            var mr = s.GetComponent<MeshRenderer>();
+            mr.sharedMaterial = lineMat;
+            SetVertexColors(s.GetComponent<MeshFilter>().mesh, new Color(c.r, c.g, c.b, 0.9f));
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+            return s;
+        }
+
+        /// <summary>Line segments as one mesh: two crossed thin quads per segment (visible from any side).</summary>
+        private static void Strips(GameObject root, string name, List<KeyValuePair<Vector3, Vector3>> segs, float width, Color c)
+        {
+            var v = new List<Vector3>(segs.Count * 8);
+            var t = new List<int>(segs.Count * 12);
+            foreach (var s in segs)
+            {
+                var d = s.Value - s.Key;
+                if (d.sqrMagnitude < 1e-8f) continue;
+                var p1 = Vector3.Cross(d, Mathf.Abs(d.normalized.y) < 0.9f ? Vector3.up : Vector3.right).normalized * (width / 2);
+                var p2 = Vector3.Cross(d, p1).normalized * (width / 2);
+                foreach (var p in new[] { p1, p2 })
+                {
+                    int b = v.Count;
+                    v.Add(s.Key - p); v.Add(s.Key + p); v.Add(s.Value + p); v.Add(s.Value - p);
+                    t.Add(b); t.Add(b + 1); t.Add(b + 2); t.Add(b); t.Add(b + 2); t.Add(b + 3);
+                }
+            }
+            var mesh = new Mesh { name = MeshName };
+            if (v.Count > 65000) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            mesh.SetVertices(v);
+            mesh.SetTriangles(t, 0);
+            SetVertexColors(mesh, c);
+            mesh.RecalculateBounds();
+            var go = new GameObject(name);
+            go.transform.SetParent(root.transform, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = lineMat;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
         }
 
         public static void Destroy(GameObject root)

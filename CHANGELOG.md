@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.7
+
+- New marker type **Flood** (a third value of the Build Marker's *Marker type*, green light). Placed inside an enclosed
+  space on the construction craft (a cargo bay with its doors shut, a fairing, a box built from parts) that the build
+  port opens into, the whole space is the build area, landed or in orbit, without wrapping it in markers. The space is
+  filled on a voxel grid from the craft's own colliders, only when the craft changes and on a worker thread. If it
+  leaks (an opening, or larger than `floodMaxSize`), the area is not valid: the way out is drawn red with a red ball at
+  the opening and the reason blocks construction. Shown by *Show build area* in flight and in the stock VAB/SPH, and
+  used by the design view's red out-of-area check. Settings: `floodMaxSize`, `floodVoxelSize`, `floodGapClose`,
+  `floodTolerance`.
+- New build port option **Build direction: along the port / sideways (90°)**, saved per port next to *Design view:
+  VAB/SPH style*. Sideways turns the design view's frame 90° so the port's axis lies horizontal: parts from the list,
+  WASDQE, the gizmos, symmetry and the camera follow it, and the finished craft is placed exactly as designed.
+- Test tooling: BF11 suite (`devdriver/Bugfix11.cs`).
+
 ## 0.1.6
 
 - The build port's copy in the design view takes parts only on its docking node: its other nodes are gone and surface

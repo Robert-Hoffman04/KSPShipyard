@@ -401,6 +401,52 @@ namespace KSPShipyard
         }
 
         /// <summary>VAB/SPH style is per port (PLAN §6): switching keeps the design and reopens in the other style.</summary>
+        /// <summary>
+        /// Building sideways (PLAN §6.3): stock orients new parts from the list (SpawnPart, SetIconAsPart, SpawnConstruct) by the
+        /// root part's rotation and makes mirror and world-axis radial symmetry around the root's axes. The root is the build port,
+        /// whose axis is the editor's up only when building along it; while the frame is turned, these reads of the root's
+        /// transform get a stand-in with the root's position and the root's rotation turned the same way as the frame, so new
+        /// parts and symmetry follow the design frame as they follow the port frame when building along the port.
+        /// </summary>
+        [HarmonyPatch]
+        private static class RootFrameReads
+        {
+            private static IEnumerable<MethodBase> TargetMethods()
+            {
+                foreach (var n in new[] { "SpawnPart", "SetIconAsPart", "SpawnConstruct", "UpdateSymmetry", "UpdateChildMirrorSymmetry" })
+                {
+                    var m = AccessTools.Method(typeof(EditorLogic), n);
+                    if (m != null) yield return m;
+                }
+            }
+
+            private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code, MethodBase original)
+            {
+                var root = AccessTools.Field(typeof(EditorLogic), "rootPart");
+                var getT = AccessTools.PropertyGetter(typeof(Component), nameof(Component.transform));
+                var helper = AccessTools.Method(typeof(RootFrameReads), nameof(RootTransform));
+                var list = code.ToList();
+                int n = 0;
+                for (int i = 1; i < list.Count; i++)
+                    if (list[i - 1].LoadsField(root) && list[i].Calls(getT)) { list[i] = new CodeInstruction(OpCodes.Call, helper).MoveLabelsFrom(list[i]); n++; }
+                Debug.Log($"[{ShipyardVersion.Name}] design frame: {n} root transform read(s) in EditorLogic.{original.Name} follow the frame");
+                return list;
+            }
+
+            private static GameObject standIn;
+
+            internal static Transform RootTransform(Part root)
+            {
+                var t = root.transform;
+                var port = EditorHost.Port;
+                if (!Hosting || port == null || !port.buildSideways || EditorHost.Frame == null) return t;
+                if (standIn == null) { standIn = new GameObject("KSPShipyard root frame") { hideFlags = HideFlags.HideAndDontSave }; UnityEngine.Object.DontDestroyOnLoad(standIn); }
+                port.GetFrame(out _, out var fr);
+                standIn.transform.SetPositionAndRotation(t.position, EditorHost.Frame.rotation * Quaternion.Inverse(fr) * t.rotation);
+                return standIn.transform;
+            }
+        }
+
         [HarmonyPatch(typeof(EditorLogic), nameof(EditorLogic.SwitchEditor))]
         private static class SwitchStyle
         {

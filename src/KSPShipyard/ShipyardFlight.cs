@@ -101,7 +101,11 @@ namespace KSPShipyard
         public void Refresh()
         {
             nextRefresh = Time.unscaledTime + RefreshInterval;
+            bool wasPending = Report != null && Report.Flood != null && Report.Flood.Pending;
             Report = BuildAreaCollector.Collect(ShownPort, ShipyardConfig.Settings);
+            // A Flood area computed after Show: its problem gets the message Show would have posted.
+            if (wasPending && !Report.Ok && !(Report.Flood != null && Report.Flood.Pending) && Report.Problems.Count > 0)
+                ScreenMessages.PostScreenMessage(string.Join("\n", Report.Problems), 5f, ScreenMessageStyle.UPPER_CENTER);
             var summary = Report.Summary();
             if (summary != lastLogged)
             {
@@ -116,8 +120,8 @@ namespace KSPShipyard
         private string GeometryKey()
         {
             var r = Report;
-            if (!r.Ok) return "fail" + r.Markers.Count;
-            return r.Mode + ":" + string.Join(";", r.Points.Select(p => $"{p.X:F2},{p.Y:F2},{p.Z:F2}"));
+            if (!r.Ok && r.Flood == null) return "fail" + r.Markers.Count;
+            return r.VisualKey;
         }
 
         private void UpdateVisuals()
@@ -140,7 +144,7 @@ namespace KSPShipyard
         {
             ClearMeshes();
             var r = Report;
-            root = BuildAreaVisual.Create("KSPShipyard BuildArea", r.Mode, r.Points, r.Ok ? r.Result.Volume : null);
+            root = BuildAreaVisual.Create("KSPShipyard BuildArea", r.Mode, r.Points, r.Ok ? r.Result.Volume : r.Flood?.Volume, flood: r.Flood);
             root.transform.SetParent(ShownPort.part.transform, false);
             root.transform.SetPositionAndRotation(r.FramePosition, r.FrameRotation);
         }
@@ -150,7 +154,7 @@ namespace KSPShipyard
             var want = new HashSet<Part>(Report.Markers.Select(m => m.part));
             foreach (var p in highlighted.ToList())
                 if (p == null || !want.Contains(p)) { Unhighlight(p); highlighted.Remove(p); }
-            Color c = Report.Mode == BuildMode.Ground ? GroundColor : OrbitalColor;
+            Color c = BuildAreaVisual.ColorFor(Report.Mode);
             foreach (var p in want)
             {
                 if (highlighted.Contains(p)) continue;

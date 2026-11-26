@@ -31,6 +31,14 @@ namespace KSPShipyard.Geometry
         public double WorkHoursPerTonne = 5;
         public double WorkHoursPerPart = 0.5;
         public double EngineerRate = 1;
+        /// <summary>Flood marker: edge (m) of the cube around the marker its space must fit in (a leak beyond).</summary>
+        public double FloodMaxSize = 40;
+        /// <summary>Flood marker: voxel edge (m) of the fill.</summary>
+        public double FloodVoxelSize = 0.2;
+        /// <summary>Flood marker: colliders count this much (m) larger, closing hairline seams between parts.</summary>
+        public double FloodGapClose = 0.05;
+        /// <summary>Flood marker: containment tolerance (m) of design parts against the filled space.</summary>
+        public double FloodTolerance = 0.3;
         public List<MaterialSpec> Materials = new List<MaterialSpec>
         {
             new MaterialSpec { Resource = "Ore", TonnesPerTonne = 1 },

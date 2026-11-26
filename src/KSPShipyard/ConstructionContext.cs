@@ -43,7 +43,9 @@ namespace KSPShipyard
         public List<Vec3> Points = new List<Vec3>();
         /// <summary>Gravity up in the port frame (ground mode).</summary>
         public Vec3 Up = Vec3.UnitY;
-        public double OrbitalTolerance, GroundTolerance, GroundBuildHeight;
+        public double OrbitalTolerance, GroundTolerance, GroundBuildHeight, FloodTolerance;
+        /// <summary>Flood mode: the filled space captured from flight (not saved; recomputed when the design view reopens).</summary>
+        public BuildVolume FloodVolume;
         /// <summary>The port frame relative to the port part's transform (so the proxy root can be placed by it).</summary>
         public Vector3 FrameLocalPosition;
         public Quaternion FrameLocalRotation = Quaternion.identity;
@@ -55,11 +57,12 @@ namespace KSPShipyard
 
         public int Engineers => EngineerLevels.Count;
 
-        public double Tolerance => Mode == BuildMode.Ground ? GroundTolerance : OrbitalTolerance;
+        public double Tolerance => Mode == BuildMode.Ground ? GroundTolerance : Mode == BuildMode.Flood ? FloodTolerance : OrbitalTolerance;
 
         /// <summary>The build volume from the stored inputs (same as the flight build area at capture time).</summary>
         public BuildVolumeResult BuildVolume() =>
-            Mode == BuildMode.Ground
+            Mode == BuildMode.Flood ? (FloodVolume != null ? BuildVolumeResult.Success(FloodVolume) : BuildVolumeResult.Failure(BuildAreaProblem.Pending, "flood area not captured"))
+            : Mode == BuildMode.Ground
                 ? GroundPrism.Build(Points, Up, GroundTolerance, GroundBuildHeight)
                 : OrbitalHull.Build(Points);
 
@@ -83,6 +86,8 @@ namespace KSPShipyard
                 OrbitalTolerance = s.OrbitalTolerance,
                 GroundTolerance = s.GroundTolerance,
                 GroundBuildHeight = s.GroundBuildHeight,
+                FloodTolerance = s.FloodTolerance,
+                FloodVolume = report.Mode == BuildMode.Flood && report.Ok ? report.Result.Volume : null,
                 FrameLocalPosition = p.transform.InverseTransformPoint(report.FramePosition),
                 FrameLocalRotation = Quaternion.Inverse(p.transform.rotation) * report.FrameRotation,
                 CapturedUT = Planetarium.GetUniversalTime(),

@@ -13,6 +13,14 @@ namespace KSPShipyard.Geometry
         Degenerate,
         /// <summary>An input such as the up vector is unusable.</summary>
         InvalidInput,
+        /// <summary>Flood marker: the space around it is open, or larger than the max size.</summary>
+        Leak,
+        /// <summary>Flood marker: no free space at the marker (it sits inside a part).</summary>
+        Blocked,
+        /// <summary>Flood marker: the space is still being computed.</summary>
+        Pending,
+        /// <summary>Flood marker: the build port does not open into the space.</summary>
+        PortOutside,
     }
 
     /// <summary>Outward plane: n·p - Offset is the signed distance (positive outside).</summary>

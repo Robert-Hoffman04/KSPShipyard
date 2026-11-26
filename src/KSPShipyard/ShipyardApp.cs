@@ -162,7 +162,7 @@ namespace KSPShipyard
             var s = DesignSession.Instance;
             if (s == null || s.Cost == null || s.Context == null || rows.Count == 0) return;
             var c = s.Cost; var ctx = s.Context;
-            Set("craft", Loc.T("#KSPShipyard_App_Craft"), ctx.VesselName + "\n" + Grey(Loc.T(ctx.Mode == BuildMode.Ground ? "#KSPShipyard_App_GroundArea" : "#KSPShipyard_App_OrbitalArea")));
+            Set("craft", Loc.T("#KSPShipyard_App_Craft"), ctx.VesselName + "\n" + Grey(Loc.T(ctx.Mode == BuildMode.Ground ? "#KSPShipyard_App_GroundArea" : ctx.Mode == BuildMode.Flood ? "#KSPShipyard_App_FloodArea" : "#KSPShipyard_App_OrbitalArea")));
             Set("parts", Loc.T("#KSPShipyard_App_Parts"), c.PartCount.ToString());
             Set("mass", Loc.T("#KSPShipyard_App_DryMass"), Loc.T("#KSPShipyard_App_Tonnes", N(c.DryMass, "F3")));
             Set("work", Loc.T("#KSPShipyard_App_Work"), Loc.T("#KSPShipyard_App_EngineerHours", N(c.WorkHours)));

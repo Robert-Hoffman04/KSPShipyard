@@ -28,7 +28,7 @@ namespace KSPShipyard
                 Debug.LogWarning($"[{ShipyardVersion.Name}] {nodes.Length} {NodeName} nodes found; using the first");
             Apply(nodes[0], s);
             Debug.Log($"[{ShipyardVersion.Name}] settings: groundBuildHeight={s.GroundBuildHeight} groundTolerance={s.GroundTolerance} "
-                + $"orbitalTolerance={s.OrbitalTolerance} groundMarkerRange={s.GroundMarkerRange} materials={s.Materials.Count} "
+                + $"orbitalTolerance={s.OrbitalTolerance} groundMarkerRange={s.GroundMarkerRange} flood max {s.FloodMaxSize} voxel {s.FloodVoxelSize} gap {s.FloodGapClose} tolerance {s.FloodTolerance} materials={s.Materials.Count} "
                 + $"ignoreHiddenResources={s.IgnoreHiddenResources} ignoreIntakeResources={s.IgnoreIntakeResources} ignored=[{string.Join(", ", s.IgnoredResources.ToArray())}]");
             return s;
         }
@@ -43,6 +43,10 @@ namespace KSPShipyard
             Read(n, "workHoursPerTonne", ref s.WorkHoursPerTonne);
             Read(n, "workHoursPerPart", ref s.WorkHoursPerPart);
             Read(n, "engineerRate", ref s.EngineerRate);
+            Read(n, "floodMaxSize", ref s.FloodMaxSize);
+            Read(n, "floodVoxelSize", ref s.FloodVoxelSize);
+            Read(n, "floodGapClose", ref s.FloodGapClose);
+            Read(n, "floodTolerance", ref s.FloodTolerance);
 
             var mats = n.GetNodes("MATERIAL");
             if (mats.Length > 0)
