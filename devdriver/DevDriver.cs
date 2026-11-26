@@ -79,6 +79,14 @@ public partial class ShipyardDevDriver : MonoBehaviour
 
         IEnumerator Script()
         {
+            var repro = ReproSpec();
+            if (repro != null)
+            {
+                SceneManager.sceneLoaded += OnSceneLoaded;
+                var r = Repro(repro);
+                while (r.MoveNext()) yield return r.Current;
+                yield break;
+            }
             yield return new WaitForSeconds(5);
             L("creating sandbox game " + Save);
             HighLogic.SaveFolder = Save;

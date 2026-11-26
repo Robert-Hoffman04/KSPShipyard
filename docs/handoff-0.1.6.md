@@ -9,6 +9,63 @@ Two user reports against 0.1.5:
 State: code for both is written and builds (`dotnet build`, `dotnet test` 51/51), **not yet tested in game**. The WIP
 commit is on `main`; nothing is deployed, packaged or imported. Version is still 0.1.5.
 
+## Session 2 (21:05-21:45): reproduced in with-mod; cause narrowed to KSPCF AutoStrutDrift
+
+Reproduced 100 % with the user's own save in with-mod (driver suite `devdriver/Bugfix10.cs`, run by the flag file
+`shipyard-dev-repro` in with-mod's `state-v2/root-upper`, content `shipyard-repro|persistent|Elektron.craft|truss-circular-docking-01`;
+the save copy is `saves/shipyard-repro/`, reset from `saves/default/Test Base On Minimuss.sfs` before every run). Tooling in the
+session scratchpad: `launch-withmod.sh` (launch-test.sh for with-mod, watchdog matched to with-mod) and `redeploy.sh`
+(deploy + package + disable/remove-mod/import/enable 0.1.6 + reset the save). To fit the 7000 MB watchdog, with-mod's
+`settings.cfg` was set to TEXTURE_QUALITY 1 and 1920x1200 during runs (original saved as `withmod-settings.cfg.orig`; restored
+at the end of the session). Runs: `runs/20261125-211101` .. `runs/20261125-2132*`.
+
+Results (every run identical): speed change 2.0 m/s at +0.01 s, base root moved 34-81 m and turned 93-180 deg, the base
+broke into 86 parts at +8 s. Ruled out by the logs:
+- suspect 1 (collisions): `collision ignores ...: 887 overlapping pairs, 0 not ignored`;
+- suspect 2 (base moved on rails): `before unpacking: root moved 0.000 m`; no servos above the port;
+- variants: `ModulePartVariants.UpdatePartPosition` moves nothing (0.000 m) during the spawn;
+- every part's pristine pose (vessel + orgPos) equals its real pose, rigidbodies in sync, and **every joint has 0 error right
+  before the first physics step** (`poses ... unpacked`, `joints unpacked`).
+
+What happens: in the **first physics step** after the unpack the two ReStock engine plates (root `restock-engineplate-125-2`
+and mid-craft `EnginePlate5` with its physicsless batteries) are put 3 m / 11.9 m away, both to the same point ~3 m below
+the root's place (port frame y -1.6), with rigidbody velocity 0 (a position set, not physics). The same step creates
+the **autostrut** joints (`fuelTank.long -> truss-circular-docking-01`, `rutherford-vac -> fuelTank.long`; joint count 50 -> 48).
+with-mod runs **KSPCommunityFixes 1.41.1 with `AutoStrutDrift = true`**: its `Part.SecureAutoStrut` postfix rewrites
+every new autostrut joint from **orgPos/orgRot** (anchor 0, connectedAnchor = inv(anchor.orgRot)·(part.orgPos - anchor.orgPos),
+targetRotation from the orgRots; decompiled with `DOTNET_ROLL_FORWARD=Major ilspycmd -t KSPCommunityFixes.AutoStrutDrift`).
+shipyard-dev's BF9 spawns don't show it (no KSPCF AutoStrutDrift there, or no autostruts). Next: the last diagnostic run logs
+`orgRot off` (vessel rotation · orgRot vs real rotation) and each autostrut (host, mode, anchor, error). Expected cause: the new
+parts' orgRot (or the anchor's) is stale after `AssembleForLaunch` + `Couple` (Couple refreshes orgPos via
+UpdateOrgPosAndRot only for the moved subtree / not orgRot), so the KSPCF-built joint pulls the plates. Fix at the root:
+after coupling, refresh orgPos **and** orgRot of every part of the vessel from the real poses
+(`p.UpdateOrgPosAndRot(vessel.rootPart)` for all parts, as stock does after docking), then `vessel.CycleAllAutoStrut()` before the
+unpack; verify with the same run (BF10) and BF9 in shipyard-dev.
+
+**Last run (runs/20261125-213928) result:** orgRot is consistent too (`orgRot off before GoOffRails: 0.0 deg` for all parts), so
+the "stale orgRot" guess above is wrong. The craft has **14 autostruts** (the nine Rutherfords `ForceGrandparent` -> the port
+`truss-circular-docking-01`, and `fuelTank.long` -> the port), all with 0 error while on rails; `GoOffRails` destroys them
+(`autostruts (0)` after GoOffRails) and they are rebuilt in **physics step 1**, the same step in which the plates are displaced
+(engines then 33 deg off, strut errors 2.4-2.8 m). So the trigger is the autostrut rebuild at unpack (KSPCF's AutoStrutDrift
+rewrites those joints), with the Rutherfords hanging inside the base's sunshield and strutted to the port. Next experiments, one
+run each with BF10: (1) the new parts' autoStrutMode set to Off before unpacking and restored (`p.autoStrutMode = Off;
+p.UpdateAutoStrut()`, then back and `vessel.CycleAllAutoStrut()` after ~1 s at rest) — if the kick is gone, keep struts off until
+settled and cycle them then; (2) with-mod's KSPCF AutoStrutDrift disabled in a throwaway copy of the setting (never edit the user's
+mod files in place; a `KSPCOMMUNITYFIXES:NEEDS[...]` MM patch from the dev driver folder can flip it) to confirm it is KSPCF's
+rewrite; (3) compare docking the same craft the stock way. Also check `PartJoint.Create` for an autostrut whose host and anchor
+are on opposite sides of the port's own attach joint (the port's `top` node faces the craft; anchor point = `strutOffset`).
+
+Bug B verified with real input in with-mod: the proxy keeps only node `top` and surface attach is off; a part picked from the
+list with a real click and dropped on the old bottom node or the proxy's side snaps to `top` (above the port, y +1.37), never
+below; a drop on `top` attaches. (CHECK ok in runs since 21:26.)
+
+State at the end of session 2: with-mod is back to normal (dev driver mapping removed, settings.cfg restored, flag file removed,
+**KSPShipyard 0.1.5 enabled**). The WIP build is imported as `KSPShipyard 0.1.6` (disabled; reimport with `remove-mod` first,
+kspvfs refuses a second import of the same version). The repro save copy `saves/shipyard-repro` stays in with-mod (not the
+user's). To run BF10 again: re-add the dev driver mapping to with-mod's instance.toml, write the flag file, lower textures as
+above, enable 0.1.6. Version files are already bumped to 0.1.6 (not released). The spawner diagnostics added this session
+(`LogPristine`, `LogPoses` with joints/orgRot/autostruts, `VariantMoveProbe`) are noisy; trim them once the cause is fixed.
+
 ## Why it stopped
 
 In-game testing was impossible during this session: the user's with-mod KSP (pid 55607, must not be closed) holds 4.2 GB

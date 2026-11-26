@@ -199,6 +199,7 @@ namespace KSPShipyard
             float RootMove() => (body.bodyTransform.InverseTransformPoint(vessel.rootPart.transform.position) - rootPos0).magnitude;
             float RootTurn() => Quaternion.Angle(rootRot0, Quaternion.Inverse(body.bodyTransform.rotation) * vessel.rootPart.transform.rotation);
 
+            LogPristine(vessel, portPart, null, "before the spawn");
             var node = StripProxy(job, out string rootId, out string rootNodeId, out string why);
             if (node == null) { res.Message = why; ShipyardScenario.Notify("<color=orange>" + Loc.T("#KSPShipyard_CantPlace", job.ShipName, why) + ".</color>"); yield break; }
             Log($"'{job.ShipName}': {node.GetNodes("PART").Length} part(s), root {rootId} on its '{rootNodeId}' node to port node '{refNode.id}'; construction vessel '{vessel.vesselName}' {vessel.situation}");
@@ -276,6 +277,7 @@ namespace KSPShipyard
                 // VAB). Parts of one vessel don't collide (stock CollisionManager), but only for the colliders active when its
                 // pass ran: make sure every overlapping pair between a new part and the vessel is ignored before physics starts.
                 res.UnignoredPairs += IgnoreOverlaps(vessel, res.Parts, "after coupling");
+                LogPristine(vessel, portPart, root, "after coupling");
                 ShipyardScenario.Instance.Jobs.Remove(job);
                 ShipyardScenario.Instance.Attached[root.persistentId] = new KeyValuePair<string, uint>(job.ShipName, portPart.persistentId);
                 res.Vessel = vessel;
@@ -299,16 +301,21 @@ namespace KSPShipyard
                     Log(string.Format(CultureInfo.InvariantCulture, "root put back: now {0:F3} m, {1:F2} deg from where it stood", RootMove(), RootTurn()));
                 }
             }
+            LogPristine(vessel, portPart, res.Root, "before unpacking");
             res.UnignoredPairs += IgnoreOverlaps(vessel, res.Parts, "before unpacking");
             // What stock's GoOffRails hands Krakensbane for the active vessel: the orbit's velocity minus the rotating frame's.
             Vector3d frameVel = vessel.orbit.GetVel() - (vessel.orbit.referenceBody.inverseRotation ? vessel.orbit.referenceBody.getRFrmVel(vessel.vesselTransform.position) : Vector3d.zero);
             Log(string.Format(CultureInfo.InvariantCulture, "unpacking: packed {0}, warp {1}x, rotating frame {2}, orbit velocity in the frame {3:F3} m/s, surface speed {4:F3} m/s",
                 vessel.packed, TimeWarp.CurrentRate, FlightGlobals.RefFrameIsRotating, frameVel.magnitude, vessel.srfSpeed));
             var probes = AddProbes(vessel, res.Parts, portPart);
+            LogPoses(vessel, portPart, res.Parts, "before GoOffRails");
             if (vessel.packed) vessel.GoOffRails();
+            LogPoses(vessel, portPart, res.Parts, "after GoOffRails");
             float w0 = Time.realtimeSinceStartup;
-            while (vessel.packed && Time.realtimeSinceStartup - w0 < 10) yield return null;
+            while (vessel.packed && Time.realtimeSinceStartup - w0 < 10) { yield return null; LogPoses(vessel, portPart, res.Parts, "frame while packed"); }
+            LogPoses(vessel, portPart, res.Parts, "unpacked");
             yield return new WaitForFixedUpdate();
+            LogPoses(vessel, portPart, res.Parts, "physics step 1");
             var rel = res.Parts.Where(p => p != null).ToDictionary(p => p, p => portPart.transform.InverseTransformPoint(p.transform.position));
             Vector3 v0 = (Vector3)vessel.srf_velocity;
             // In orbit the velocity vector turns with gravity; a kick shows as a change of specific orbital energy.
@@ -324,6 +331,7 @@ namespace KSPShipyard
                 float el = Time.realtimeSinceStartup - t1;
                 // Colliders a module switches on after unpacking (a variant, a shroud, a deployable) are new to the stock pass.
                 if (el < 3f) res.UnignoredPairs += IgnoreOverlaps(vessel, res.Parts, null);
+                if (el < 0.1f) LogPoses(vessel, portPart, res.Parts, "watch +" + el.ToString("F2", CultureInfo.InvariantCulture));
                 if (landedWatch) { res.MaxRootMove = Mathf.Max(res.MaxRootMove, RootMove()); res.MaxRootTurn = Mathf.Max(res.MaxRootTurn, RootTurn()); }
                 if (el >= nextSample)
                 {
@@ -352,6 +360,64 @@ namespace KSPShipyard
         }
 
         private static bool wasLandedForWatch(Vessel v) => v != null && v.LandedOrSplashed;
+
+        /// <summary>Where Vessel.SetPosition(usePristineCoords) would put a part (vessel transform + orgPos) against where it is.</summary>
+        private static float PristineOffset(Vessel v, Part p) =>
+            ((Vector3)(v.vesselTransform.position + v.vesselTransform.rotation * p.orgPos) - p.partTransform.position).magnitude;
+
+        /// <summary>New parts and the port: transform against pristine pose (vessel + orgPos) and against the rigidbody.</summary>
+        private static void LogPoses(Vessel v, Part port, List<Part> parts, string when)
+        {
+            var all = parts.Where(p => p != null).Concat(new[] { port }).ToList();
+            string One(Part p)
+            {
+                var rb = p.rb;
+                float rbOff = rb != null ? (rb.position - p.partTransform.position).magnitude : -1;
+                var rel = port.partTransform.InverseTransformPoint(p.partTransform.position);
+                return string.Format(CultureInfo.InvariantCulture, "{0} pristine {1:F3} rb {2:F3} kin {3} v {4:F2} at {5}", p.partInfo.name, PristineOffset(v, p), rbOff,
+                    rb != null && rb.isKinematic, rb != null ? rb.velocity.magnitude : -1, rel.ToString("F2"));
+            }
+            var worst = all.OrderByDescending(p => Mathf.Max(PristineOffset(v, p), p.rb != null ? (p.rb.position - p.partTransform.position).magnitude : 0)).Take(3);
+            Log("poses " + when + " (packed " + v.packed + "): port: " + One(port) + "; worst: " + string.Join(" | ", worst.Select(One).ToArray()));
+            // Joint anchor errors: where each joint's anchor is on its body against where its connected anchor is on the other.
+            var errs = new List<KeyValuePair<float, string>>();
+            foreach (var p in all)
+                foreach (var j in p.GetComponents<ConfigurableJoint>())
+                {
+                    if (j == null || j.connectedBody == null) continue;
+                    var a1 = j.transform.TransformPoint(j.anchor);
+                    var a2 = j.connectedBody.transform.TransformPoint(j.connectedAnchor);
+                    var op = j.connectedBody.GetComponent<Part>();
+                    errs.Add(new KeyValuePair<float, string>((a1 - a2).magnitude, string.Format(CultureInfo.InvariantCulture, "{0} -> {1} err {2:F3} anchor {3} connected {4} auto {5} proj {6}",
+                        p.partInfo.name, op != null ? op.partInfo.name : j.connectedBody.name, (a1 - a2).magnitude, j.anchor.ToString("F2"), j.connectedAnchor.ToString("F2"), j.autoConfigureConnectedAnchor, j.projectionMode)));
+                }
+            // orgRot consistency (KSPCF's AutoStrutDrift builds autostrut joints from orgPos/orgRot) and the autostruts themselves.
+            var rotWorst = all.Select(p => new KeyValuePair<float, string>(Quaternion.Angle(v.vesselTransform.rotation * p.orgRot, p.partTransform.rotation), p.partInfo.name)).OrderByDescending(kv => kv.Key).Take(3)
+                .Select(kv => kv.Value + " " + kv.Key.ToString("F1", CultureInfo.InvariantCulture) + " deg").ToArray();
+            var struts = new List<string>();
+            foreach (var p in all)
+                if (Traverse.Create(p).Field("autoStrutJoints").GetValue() is List<PartJoint> asj)
+                    foreach (var sj in asj)
+                        if (sj != null && sj.Joint != null && sj.Joint.connectedBody != null)
+                        {
+                            var j = sj.Joint;
+                            var e1 = (j.transform.TransformPoint(j.anchor) - j.connectedBody.transform.TransformPoint(j.connectedAnchor)).magnitude;
+                            struts.Add(string.Format(CultureInfo.InvariantCulture, "{0} ({1}) -> {2} err {3:F2}", p.partInfo.name, p.autoStrutMode, sj.Target != null ? sj.Target.partInfo.name : "?", e1));
+                        }
+            Log("orgRot off " + when + ": [" + string.Join(", ", rotWorst) + "]; autostruts (" + struts.Count + "): [" + string.Join(", ", struts.Take(12).ToArray()) + "]");
+            Log("joints " + when + ": " + errs.Count + " joint(s); worst: " + string.Join(" | ", errs.OrderByDescending(e => e.Key).Take(3).Select(e => e.Value).ToArray()));
+        }
+
+        private static void LogPristine(Vessel v, Part port, Part craftRoot, string when)
+        {
+            var worst = v.parts.Where(p => p != null).Select(p => new KeyValuePair<Part, float>(p, PristineOffset(v, p))).OrderByDescending(kv => kv.Value).Take(5).ToList();
+            var chain = new List<string>();
+            for (var p = port; p != null; p = p.parent)
+                foreach (var m in p.Modules) if (m.GetType().Name.Contains("Robotic") || m.GetType().Name.Contains("Servo")) chain.Add(p.partInfo.name + "/" + m.GetType().Name);
+            Log(string.Format(CultureInfo.InvariantCulture, "pristine poses {0}: port {1:F3} m off, craft root {2:F3} m off; worst [{3}]; servos above the port [{4}]",
+                when, PristineOffset(v, port), craftRoot != null ? PristineOffset(v, craftRoot) : -1, string.Join(", ", worst.Select(kv => kv.Key.partInfo.name + " " + kv.Value.ToString("F3", CultureInfo.InvariantCulture)).ToArray()),
+                string.Join(", ", chain.ToArray())));
+        }
 
         private static readonly Collider[] hits = new Collider[512];
 
@@ -431,6 +497,21 @@ namespace KSPShipyard
                     list.Add(pr);
                 }
             return list;
+        }
+
+        /// <summary>Diagnostics: a variant moving a part on one of its nodes while a craft is being placed.</summary>
+        [HarmonyPatch(typeof(ModulePartVariants), nameof(ModulePartVariants.UpdatePartPosition))]
+        private static class VariantMoveProbe
+        {
+            private static void Prefix(AttachNode currentNode, AttachNode newNode)
+            {
+                if (!Busy || !HighLogic.LoadedSceneIsFlight || currentNode == null || newNode == null || currentNode.originalPosition == newNode.originalPosition || newNode == null || currentNode.attachedPart == null || currentNode.owner == null) return;
+                var t = currentNode.owner.transform;
+                var d = t.TransformPoint(newNode.originalPosition) - t.TransformPoint(currentNode.originalPosition);
+                Log(string.Format(CultureInfo.InvariantCulture, "variant node move: {0} node '{1}' moves {2} by {3:F3} m (original position {4} -> {5}); {6}",
+                    currentNode.owner.partInfo.name, currentNode.id, currentNode.attachedPart.partInfo.name, d.magnitude, currentNode.originalPosition.ToString("F2"), newNode.originalPosition.ToString("F2"),
+                    "OnStart"));
+            }
         }
 
         private static int Depth(Part p) { int d = 0; while (p.parent != null) { p = p.parent; d++; } return d; }
