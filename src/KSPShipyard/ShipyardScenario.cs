@@ -374,9 +374,9 @@ namespace KSPShipyard
             // PLAN §10: completed with the construction craft loaded, the craft appears attached to the port (M6).
             // Ready jobs found on loading and the ground terrain hold are the full completion path (M7).
             // Completed during time warp: placed once the craft is off rails and settled (ReadyStep), never in the warp's frame.
-            if (warped) Debug.Log($"[{ShipyardVersion.Name}] job {job.Id}: completed during time warp; the craft is placed once the construction craft has settled");
-            else if (ShipyardSpawner.CanSpawn(job, out _, out string why)) StartCoroutine(ShipyardSpawner.Spawn(job));
-            else Debug.Log($"[{ShipyardVersion.Name}] job {job.Id}: craft not placed now ({why})");
+            // Always through ReadyStep: the craft is placed once the construction craft has been off rails at 1x for 2 s. A job
+            // that completes just after a warp ended (the craft unpacked a moment ago, still settling) waits the same way.
+            Debug.Log($"[{ShipyardVersion.Name}] job {job.Id}: " + (warped ? "completed during time warp; " : "") + "the craft is placed once the construction craft has settled at 1x");
         }
 
         /// <summary>

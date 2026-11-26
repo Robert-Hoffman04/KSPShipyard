@@ -286,7 +286,12 @@ namespace KSPShipyard
                 root.transform.SetPositionAndRotation(t.position, t.rotation);
                 EditorLogic.fetch.SetBackup();
             }
-            if (root != hiddenRoot || Time.unscaledTime >= nextHide) { EditorHost.HideProxyMeshes(root); hiddenRoot = root; nextHide = Time.unscaledTime + 1f; }
+            if (root != hiddenRoot || Time.unscaledTime >= nextHide)
+            {
+                EditorHost.HideProxyMeshes(root);
+                EditorHost.RestrictProxyNodes(root, Context?.PortNodeId, root != hiddenRoot);
+                hiddenRoot = root; nextHide = Time.unscaledTime + 1f;
+            }
         }
 
         private Part hiddenRoot;

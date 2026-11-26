@@ -327,6 +327,37 @@ namespace KSPShipyard
                 if (r.enabled && r.GetComponentInParent<Part>() == root) r.enabled = false;
         }
 
+        /// <summary>
+        /// Only the build port's docking node takes parts in the design view: the proxy root's other stack nodes (the side that
+        /// is attached to the construction craft in flight) are removed and nothing can surface-attach to it. A node that
+        /// already holds a design part (a design from before this rule) is kept, so the design stays as it was.
+        /// </summary>
+        internal static void RestrictProxyNodes(Part root, string dockingNodeId, bool log)
+        {
+            if (root == null || string.IsNullOrEmpty(dockingNodeId)) return;
+            var removed = new List<string>();
+            for (int i = root.attachNodes.Count - 1; i >= 0; i--)
+            {
+                var n = root.attachNodes[i];
+                if (n == null || n.id == dockingNodeId || n.attachedPart != null) continue;
+                if (n.icon != null) { UnityEngine.Object.Destroy(n.icon); n.icon = null; }
+                root.attachNodes.RemoveAt(i);
+                removed.Add(n.id);
+            }
+            bool srf = root.attachRules.allowSrfAttach;
+            if (srf)
+            {
+                // A copy: the rules object may be shared with the part prefab (the real port and the part list).
+                var rules = AttachRules.Parse(root.attachRules.String());
+                rules.allowSrfAttach = false;
+                root.attachRules = rules;
+            }
+            if (root.srfAttachNode != null && root.srfAttachNode.icon != null) { UnityEngine.Object.Destroy(root.srfAttachNode.icon); root.srfAttachNode.icon = null; }
+            if (log || removed.Count > 0 || srf)
+                Log($"build port proxy: only its docking node '{dockingNodeId}' takes parts" + (removed.Count > 0 ? "; removed node(s) [" + string.Join(", ", removed.ToArray()) + "]" : "")
+                    + (srf ? "; surface attach off" : "") + "; nodes now [" + string.Join(", ", root.attachNodes.ConvertAll(a => a.id).ToArray()) + "]");
+        }
+
         // ---------------------------------------------------------------- runner
 
         [DefaultExecutionOrder(30000)]
@@ -725,7 +756,11 @@ namespace KSPShipyard
                 ShowFlightUi(s, report);   // no-op when the close already swapped the UI
                 int cols = 0;
                 foreach (var c in s.disabledColliders) if (c != null) { c.enabled = true; cols++; }
-                report.Append("re-enabled ").Append(cols).Append(" vessel collider(s); ");
+                // A disabled collider loses its Physics.IgnoreCollision pairs: without a refresh, parts of the same vessel that
+                // overlap (clipped in the VAB) would collide with each other until the next unpack. The stock CollisionManager
+                // sets them all again on its next FixedUpdate.
+                if (cols > 0) GameEvents.OnCollisionIgnoreUpdate.Fire();
+                report.Append("re-enabled ").Append(cols).Append(" vessel collider(s), same-vessel collision ignores refreshed; ");
                 if (FlightStageManager != null)
                 {
                     AccessTools.Property(typeof(KSP.UI.Screens.StageManager), "Instance").SetValue(null, FlightStageManager, null);

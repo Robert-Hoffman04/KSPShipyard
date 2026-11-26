@@ -31,6 +31,14 @@ namespace KSPShipyard
             /// <summary>Largest movement (m) of a new part relative to the build port over the watch.</summary>
             public float MaxPartDrift;
             public int PartsLost;
+            /// <summary>Largest movement (m) of the construction vessel's root part from where it was before the spawn (landed).</summary>
+            public float MaxRootMove;
+            /// <summary>Largest turn (degrees) of the construction vessel's root part from its pose before the spawn (landed).</summary>
+            public float MaxRootTurn;
+            /// <summary>Overlapping same-vessel collider pairs (new part against the vessel) that were not ignored and now are.</summary>
+            public int UnignoredPairs;
+            /// <summary>Physics contacts of the new parts or the parts around the port during the watch.</summary>
+            public int Contacts;
             public float WatchSeconds;
             /// <summary>The ground check found a part below the terrain (PLAN §10 step 8).</summary>
             public bool HeldByTerrain;
@@ -184,6 +192,12 @@ namespace KSPShipyard
             var refNode = dn.referenceNode;
             if (TimeWarp.CurrentRateIndex > 0) TimeWarp.SetRate(0, true);
             while (TimeWarp.CurrentRate > 1.01f) yield return null;
+            var body = vessel.mainBody;
+            // Where the construction vessel's root is before anything happens, in the body's frame (landed: it must not move).
+            Vector3 rootPos0 = body.bodyTransform.InverseTransformPoint(vessel.rootPart.transform.position);
+            Quaternion rootRot0 = Quaternion.Inverse(body.bodyTransform.rotation) * vessel.rootPart.transform.rotation;
+            float RootMove() => (body.bodyTransform.InverseTransformPoint(vessel.rootPart.transform.position) - rootPos0).magnitude;
+            float RootTurn() => Quaternion.Angle(rootRot0, Quaternion.Inverse(body.bodyTransform.rotation) * vessel.rootPart.transform.rotation);
 
             var node = StripProxy(job, out string rootId, out string rootNodeId, out string why);
             if (node == null) { res.Message = why; ShipyardScenario.Notify("<color=orange>" + Loc.T("#KSPShipyard_CantPlace", job.ShipName, why) + ".</color>"); yield break; }
@@ -258,6 +272,10 @@ namespace KSPShipyard
                 dn.state = dn.st_preattached.name;   // the persisted state, so a save keeps it PreAttached
                 Log($"port state {dn.state} / fsm {dn.fsm.currentStateName}" + (otherDn != null ? $"; the craft's port {otherDn.fsm.currentStateName}" : ""));
 
+                // The craft's colliders may sit inside the construction vessel's own parts (clipped in the design view, as in the
+                // VAB). Parts of one vessel don't collide (stock CollisionManager), but only for the colliders active when its
+                // pass ran: make sure every overlapping pair between a new part and the vessel is ignored before physics starts.
+                res.UnignoredPairs += IgnoreOverlaps(vessel, res.Parts, "after coupling");
                 ShipyardScenario.Instance.Jobs.Remove(job);
                 ShipyardScenario.Instance.Attached[root.persistentId] = new KeyValuePair<string, uint>(job.ShipName, portPart.persistentId);
                 res.Vessel = vessel;
@@ -267,10 +285,26 @@ namespace KSPShipyard
 
             // 9. Unpack and watch.
             yield return null;
+            if (wasLandedForWatch(vessel))
+            {
+                float mv = RootMove(), tr = RootTurn();
+                Log(string.Format(CultureInfo.InvariantCulture, "before unpacking: root moved {0:F3} m, turned {1:F2} deg while on rails; centre of mass {2}", mv, tr, vessel.localCoM));
+                if (mv > 0.005f || tr > 0.05f)
+                {
+                    // Landed, the construction vessel must unpack exactly where it stood: put it back (pristine part positions).
+                    vessel.SetRotation(body.bodyTransform.rotation * rootRot0, true);
+                    vessel.SetPosition(body.bodyTransform.TransformPoint(rootPos0), true);
+                    body.GetLatLonAlt(vessel.vesselTransform.position, out vessel.latitude, out vessel.longitude, out vessel.altitude);
+                    vessel.srfRelRotation = Quaternion.Inverse(body.bodyTransform.rotation) * vessel.vesselTransform.rotation;
+                    Log(string.Format(CultureInfo.InvariantCulture, "root put back: now {0:F3} m, {1:F2} deg from where it stood", RootMove(), RootTurn()));
+                }
+            }
+            res.UnignoredPairs += IgnoreOverlaps(vessel, res.Parts, "before unpacking");
             // What stock's GoOffRails hands Krakensbane for the active vessel: the orbit's velocity minus the rotating frame's.
             Vector3d frameVel = vessel.orbit.GetVel() - (vessel.orbit.referenceBody.inverseRotation ? vessel.orbit.referenceBody.getRFrmVel(vessel.vesselTransform.position) : Vector3d.zero);
             Log(string.Format(CultureInfo.InvariantCulture, "unpacking: packed {0}, warp {1}x, rotating frame {2}, orbit velocity in the frame {3:F3} m/s, surface speed {4:F3} m/s",
                 vessel.packed, TimeWarp.CurrentRate, FlightGlobals.RefFrameIsRotating, frameVel.magnitude, vessel.srfSpeed));
+            var probes = AddProbes(vessel, res.Parts, portPart);
             if (vessel.packed) vessel.GoOffRails();
             float w0 = Time.realtimeSinceStartup;
             while (vessel.packed && Time.realtimeSinceStartup - w0 < 10) yield return null;
@@ -281,10 +315,23 @@ namespace KSPShipyard
             double Energy() => vessel.obt_velocity.sqrMagnitude / 2 - vessel.mainBody.gravParameter / (vessel.CoMD - vessel.mainBody.position).magnitude;
             double e0 = Energy();
             float t1 = Time.realtimeSinceStartup;
+            bool landedWatch = wasLandedForWatch(vessel);
+            float nextSample = 0;
             while (Time.realtimeSinceStartup - t1 < WatchSeconds)
             {
                 yield return new WaitForFixedUpdate();
                 if (vessel == null || portPart == null) break;
+                float el = Time.realtimeSinceStartup - t1;
+                // Colliders a module switches on after unpacking (a variant, a shroud, a deployable) are new to the stock pass.
+                if (el < 3f) res.UnignoredPairs += IgnoreOverlaps(vessel, res.Parts, null);
+                if (landedWatch) { res.MaxRootMove = Mathf.Max(res.MaxRootMove, RootMove()); res.MaxRootTurn = Mathf.Max(res.MaxRootTurn, RootTurn()); }
+                if (el >= nextSample)
+                {
+                    nextSample = el < 1 ? el + 0.1f : el + 0.5f;
+                    var pr = res.Root != null ? res.Root : portPart;
+                    Log(string.Format(CultureInfo.InvariantCulture, "watch +{0:F2} s: surface speed {1:F3} m/s, root moved {2:F3} m turned {3:F2} deg, craft root {4} from the port, {5} contact(s)",
+                        el, vessel.srfSpeed, landedWatch ? RootMove() : 0, landedWatch ? RootTurn() : 0, portPart.transform.InverseTransformPoint(pr.transform.position), ContactProbe.Count));
+                }
                 var dv = vessel.LandedOrSplashed ? ((Vector3)vessel.srf_velocity - v0).magnitude : (float)(System.Math.Abs(Energy() - e0) / System.Math.Max(1, vessel.obt_speed));
                 if (dv > res.MaxSpeedChange + 0.05f) Log(string.Format(CultureInfo.InvariantCulture, "watch +{0:F2} s: speed change {1:F3} m/s (surface speed {2:F3}, {3})", Time.realtimeSinceStartup - t1, dv, vessel.srfSpeed, vessel.situation));
                 res.MaxSpeedChange = Mathf.Max(res.MaxSpeedChange, dv);
@@ -295,11 +342,95 @@ namespace KSPShipyard
                 }
             }
             res.WatchSeconds = Time.realtimeSinceStartup - t1;
+            res.Contacts = ContactProbe.Count;
+            foreach (var pb in probes) if (pb != null) UnityEngine.Object.Destroy(pb);
             res.PartsLost = res.Parts.Count(p => p == null || p.vessel != vessel);
             res.Ok = res.PartsLost == 0;
-            res.Message = string.Format(CultureInfo.InvariantCulture, "{0} part(s) on '{1}' ({2}); over {3:F1} s: speed change {4:F4} m/s, part drift {5:F4} m, parts lost {6}",
-                res.Parts.Count, vessel.vesselName, vessel.situation, res.WatchSeconds, res.MaxSpeedChange, res.MaxPartDrift, res.PartsLost);
+            res.Message = string.Format(CultureInfo.InvariantCulture, "{0} part(s) on '{1}' ({2}); over {3:F1} s: speed change {4:F4} m/s, part drift {5:F4} m, parts lost {6}, root moved {7:F3} m turned {8:F2} deg, overlapping pairs not ignored {9}, contacts {10}",
+                res.Parts.Count, vessel.vesselName, vessel.situation, res.WatchSeconds, res.MaxSpeedChange, res.MaxPartDrift, res.PartsLost, res.MaxRootMove, res.MaxRootTurn, res.UnignoredPairs, res.Contacts);
             ShipyardScenario.Notify(Loc.T("#KSPShipyard_ReadyOnPort", job.ShipName));
+        }
+
+        private static bool wasLandedForWatch(Vessel v) => v != null && v.LandedOrSplashed;
+
+        private static readonly Collider[] hits = new Collider[512];
+
+        /// <summary>
+        /// Every collider of a new part that overlaps (or touches) a collider of another part of the same vessel ignores it, as
+        /// the stock CollisionManager does for parts of one vessel (unless both parts opt in to same-vessel collisions). Returns
+        /// how many such pairs were not ignored yet. Logs when <paramref name="when"/> is given or when it fixed any.
+        /// </summary>
+        internal static int IgnoreOverlaps(Vessel v, List<Part> newParts, string when)
+        {
+            if (v == null) return 0;
+            Physics.SyncTransforms();
+            int overlapping = 0, fixedPairs = 0;
+            var names = new HashSet<string>();
+            foreach (var p in newParts)
+            {
+                if (p == null) continue;
+                foreach (var c in p.GetComponentsInChildren<Collider>(false))
+                {
+                    if (c == null || !c.enabled || c.isTrigger || FlightGlobals.GetPartUpwardsCached(c.gameObject) != p) continue;
+                    var b = c.bounds;
+                    int n = Physics.OverlapBoxNonAlloc(b.center, b.extents + Vector3.one * 0.05f, hits, Quaternion.identity, ~0, QueryTriggerInteraction.Ignore);
+                    for (int i = 0; i < n; i++)
+                    {
+                        var o = hits[i];
+                        if (o == null || o == c || o.attachedRigidbody == c.attachedRigidbody) continue;
+                        var op = FlightGlobals.GetPartUpwardsCached(o.gameObject);
+                        if (op == null || op == p || op.vessel != v || (p.sameVesselCollision && op.sameVesselCollision)) continue;
+                        overlapping++;
+                        if (Physics.GetIgnoreCollision(c, o)) continue;
+                        Physics.IgnoreCollision(c, o, true);
+                        fixedPairs++;
+                        if (names.Count < 12) names.Add(p.partInfo.name + "/" + c.name + " x " + op.partInfo.name + "/" + o.name);
+                    }
+                }
+            }
+            if (when != null || fixedPairs > 0)
+                Log($"collision ignores{(when != null ? " " + when : "")}: {overlapping} overlapping same-vessel collider pair(s) with the new parts, {fixedPairs} not ignored (now ignored)"
+                    + (names.Count > 0 ? ": " + string.Join("; ", names.ToArray()) : ""));
+            return fixedPairs;
+        }
+
+        /// <summary>Logs the first physics contacts of the new parts and the parts near them (what pushes, if anything does).</summary>
+        private sealed class ContactProbe : MonoBehaviour
+        {
+            public static int Count;
+            public Part part;
+            public bool isNew;
+            private void OnCollisionEnter(Collision c) => Note(c, "enter");
+            private void OnCollisionStay(Collision c) { if (Count < 3) Note(c, "stay"); }
+            private void Note(Collision c, string what)
+            {
+                Count++;
+                if (Count > 40) return;
+                var op = c.collider != null ? FlightGlobals.GetPartUpwardsCached(c.collider.gameObject) : null;
+                string other = op != null ? op.partInfo.name + (op.vessel == part.vessel ? " (same vessel)" : " (vessel " + op.vessel?.vesselName + ")")
+                    : c.collider != null ? c.collider.name + " layer " + c.collider.gameObject.layer + (ShipyardSpawner.IsTerrain(c.collider) ? " (terrain)" : "") : "?";
+                Log(string.Format(CultureInfo.InvariantCulture, "contact {0}: {1}{2} with {3}, impulse {4:F2}, relative speed {5:F3} m/s",
+                    what, part.partInfo.name, isNew ? " (new)" : "", other, c.impulse.magnitude, c.relativeVelocity.magnitude));
+            }
+        }
+
+        private static List<ContactProbe> AddProbes(Vessel v, List<Part> newParts, Part port)
+        {
+            ContactProbe.Count = 0;
+            var list = new List<ContactProbe>();
+            var set = new HashSet<Part>(newParts.Where(p => p != null));
+            // The vessel's parts within reach of the craft too (the port's neighbourhood): a push shows on either side.
+            var b = new Bounds(port.transform.position, Vector3.zero);
+            foreach (var p in set) foreach (var r in p.GetComponentsInChildren<Collider>(false)) b.Encapsulate(r.bounds);
+            b.Expand(2f);
+            foreach (var p in v.parts)
+                if (p != null && p.rb != null && (set.Contains(p) || b.Contains(p.transform.position)))
+                {
+                    var pr = p.gameObject.AddComponent<ContactProbe>();
+                    pr.part = p; pr.isNew = set.Contains(p);
+                    list.Add(pr);
+                }
+            return list;
         }
 
         private static int Depth(Part p) { int d = 0; while (p.parent != null) { p = p.parent; d++; } return d; }
