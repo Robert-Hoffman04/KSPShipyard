@@ -238,7 +238,7 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 string lampCraft = Path.Combine(shipDir, "ShipyardTestLamp.craft"), oldCraft = Path.Combine(shipDir, "ShipyardTestOldMarkers.craft");
                 File.WriteAllText(lampCraft, LampCraft("ShipyardTestLamp"));
                 File.WriteAllText(oldCraft, OldMarkerCraft("ShipyardTestOldMarkers"));
-                var bf14 = Bugfix14(lampCraft, oldCraft);
+                var bf14 = Bugfix14(lampCraft, oldCraft, yardCraft);
                 while (bf14.MoveNext()) yield return bf14.Current;
             }
             else L("bug-fix 14 checks skipped (shipyard-dev-skip-bugfix14)");

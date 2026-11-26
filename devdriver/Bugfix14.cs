@@ -18,7 +18,9 @@ public partial class ShipyardDevDriver
             var sb = new System.Text.StringBuilder();
             sb.Append("ship = ").Append(name).Append("\nversion = 1.12.5\ndescription = KSPShipyard lamp test craft\ntype = VAB\nsize = 1,1,1\n")
               .Append("steamPublishedFileId = 0\npersistentId = 1\nrot = 0,0,0,1\nmissionFlag = Squad/Flags/default\nvesselType = Ship\n");
-            Part(sb, MarkerPart + "_1", new Vector3(0, 10, 0), Quaternion.identity, Vector3.zero, 0, new List<string>(), new string[0], null);
+            // A Rockomax X200-32 tank (root) with the small lamp surface-attached on its +X side, standing out from the hull.
+            Part(sb, "Rockomax32.BW_1", new Vector3(0, 10, 0), Quaternion.identity, Vector3.zero, 0, new List<string> { MarkerPart + "_2" }, new string[0], null);
+            Part(sb, MarkerPart + "_2", new Vector3(1.25f, 10, 0), Quaternion.Euler(0, 0, -90), new Vector3(1.25f, 0, 0), 1, new List<string>(), new string[0], "srfAttach,Rockomax32.BW_1");
             return sb.ToString();
         }
 
@@ -33,7 +35,7 @@ public partial class ShipyardDevDriver
                 + "\tMODULE\n\t{\n\t\tname = ModuleBuildMarker\n");
         }
 
-        IEnumerator Bugfix14(string lampCraft, string oldCraft)
+        IEnumerator Bugfix14(string lampCraft, string oldCraft, string yardCraft)
         {
             const string M = "BF14";
             yield return NewSandbox("shipyard-dev-bf14");
@@ -75,6 +77,7 @@ public partial class ShipyardDevDriver
                     M + ": a real click on the arrow sets Marker type " + want + " (now " + mk.markerType + ", menu '" + Texts(item) + "', Scan Volume shown " + scanShown + ")");
                 Shot("bf14-1-type-" + want.ToString().ToLowerInvariant());
             }
+            yield return LampColourCopy(w, lamp);
             UIPartActionController.Instance.Deselect(true);
 
             // ---- an 0.1.10 craft with the old KSPShipyard_Marker part loads and still marks an orbital area
@@ -98,6 +101,8 @@ public partial class ShipyardDevDriver
             HighLogic.LoadScene(GameScenes.SPACECENTER);
             yield return WaitScene(GameScenes.SPACECENTER);
             yield return Wait(3, "space center");
+
+            yield return EvaPlantLamp(yardCraft);
         }
     }
 }

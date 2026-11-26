@@ -175,9 +175,9 @@ public partial class ShipyardDevDriver
             {
                 var pup = (placed.transform.position - placed.mainBody.position).normalized;
                 yield return CloseShot("m8-4-flight-placed-ground-marker", placed.rootPart, FlightCamera.fetch.mainCamera, (Vector3)pup, 1.6f);
-                // Stands upright: the pole (+Z of the part) points away from the ground.
+                // Stands upright: the stand lamp's pole (+Y of the part) points away from the ground.
                 var up = (placed.transform.position - placed.mainBody.position).normalized;
-                float dot = Vector3.Dot(placed.rootPart.transform.forward, up);
+                float dot = Vector3.Dot(placed.rootPart.transform.up, up);
                 Check(dot > 0.9f, M + ": the placed stake stands upright (pole along up: " + dot.ToString("F3") + ")");
             }
             // Terrain-only: on the launch pad the downward ray hits the pad (a building) before the terrain; only the terrain counts.

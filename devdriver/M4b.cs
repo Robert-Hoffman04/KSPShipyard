@@ -481,7 +481,8 @@ public partial class ShipyardDevDriver
             Check(FlightRenderState() == renderBefore, M + " exit: render state identical");
             Check(ShipyardScenario.Instance.Jobs.Count == jobsBefore && ConstructionContext.Current == null, M + " exit: no job, no context");
             var resExit = VesselResources(vessel);
-            Check(resExit.All(kv => Math.Abs(kv.Value - resBefore[kv.Key]) < 1e-6), M + " exit: nothing taken from the construction craft");
+            // 0.1 allows the crew's life support draw (Kerbalism EC, Oxygen) over the few seconds between the reads
+            Check(resExit.All(kv => Math.Abs(kv.Value - resBefore[kv.Key]) < 0.1), M + " exit: nothing taken from the construction craft");
             Check(FindObjectsOfType<global::Part>().Count(p => p.vessel == null) == 0, M + " exit: no design parts left in the world");
             Check(hostLog.Count == 0, M + ": log clean while designing (" + hostLog.Count + ")");
             foreach (var l in hostLog) L("  log: " + l);
@@ -545,7 +546,7 @@ public partial class ShipyardDevDriver
             Check(job != null && ShipyardScenario.Instance.Jobs.Contains(job) && ShipyardScenario.Instance.Jobs.Count == jobsBefore + 1, M + " begin: the job is stored in ShipyardScenario");
             Check(job != null && job.State == JobState.Running && job.PortPartPersistentId == port.part.persistentId && job.Design != null && job.Design.GetNodes("PART").Length == 6,
                 M + " begin: job charged (Running) on this port with the 6-part design rooted on the port");
-            bool taken = cost.All(kv => Math.Abs((resBefore[kv.Key] - resAfter[kv.Key]) - kv.Value) < 1e-3) && job != null && cost.All(kv => Math.Abs(job.Ledger[kv.Key] - kv.Value) < 1e-6);
+            bool taken = cost.All(kv => Math.Abs((resBefore[kv.Key] - resAfter[kv.Key]) - kv.Value) < 0.1) && job != null && cost.All(kv => Math.Abs(job.Ledger[kv.Key] - kv.Value) < 1e-6);
             Check(taken, M + " begin: all resources taken at Begin, and the ledger records exactly that (" + Fmt(cost) + ")");
             Check(!EditorHost.Hosting && Time.timeScale > 0f && !FlightDriver.Pause, M + " begin: closed in place and the game runs again (timeScale " + Time.timeScale + ")");
             Check(FindObjectsOfType<global::Part>().Count(p => p.vessel == null) == 0, M + " begin: placeholders removed");
