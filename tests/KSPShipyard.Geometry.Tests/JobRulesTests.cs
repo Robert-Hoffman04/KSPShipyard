@@ -190,5 +190,45 @@ namespace KSPShipyard.Geometry.Tests
             Assert.Equal(new[] { "_FuelCell" }, new List<string>(kept.Keys).ToArray());
             Assert.Empty(JobRules.WithoutIgnored(s, null, Hidden));
         }
+
+        // Intake resources: what some part's ModuleResourceIntake collects (stock IntakeAir, CRP IntakeAtm and IntakeLqd).
+        private static bool Intake(string r) => r == "IntakeAir" || r == "IntakeAtm" || r == "IntakeLqd";
+
+        [Fact]
+        public void IntakeResourcesAreNotMaterials()
+        {
+            var s = new ShipyardSettings();
+            Assert.True(s.IgnoreIntakeResources);
+            // IntakeAtm is visible (CRP) and IntakeAir hidden (stock): both are left out as intake resources.
+            Assert.True(JobRules.IsIgnoredResource(s, "IntakeAtm", false, true));
+            Assert.True(JobRules.IsIgnoredResource(s, "IntakeAir", true, true));
+            Assert.True(JobRules.IsIgnoredResource(s, "IntakeLqd", false, true));
+            Assert.False(JobRules.IsIgnoredResource(s, "LiquidFuel", false, false));
+            var contained = new Dictionary<string, double> { ["IntakeAtm"] = 0.8, ["IntakeAir"] = 0.2, ["IntakeLqd"] = 1, ["LiquidFuel"] = 90, ["ElectricCharge"] = 50 };
+            var kept = JobRules.WithoutIgnored(s, contained, r => r == "IntakeAir", Intake);
+            Assert.Equal(new[] { "LiquidFuel", "ElectricCharge" }, new List<string>(kept.Keys).ToArray());
+            // The whole cost path: nothing to be short of, charge or refund for the intakes.
+            var total = JobRules.TotalCost(JobRules.MaterialCost(s, 1, Density).Amounts, JobRules.ApplySubstitutes(s, kept));
+            Assert.False(total.ContainsKey("IntakeAtm"));
+            Assert.False(total.ContainsKey("IntakeAir"));
+            Assert.Equal(90, total["LiquidFuel"], 9);
+            Assert.Equal(100, total["Ore"], 9);
+        }
+
+        [Fact]
+        public void IntakeRuleIsConfigurableAndNeverDropsTheMaterial()
+        {
+            var s = new ShipyardSettings { IgnoreIntakeResources = false };
+            Assert.False(JobRules.IsIgnoredResource(s, "IntakeAtm", false, true));
+            // Hidden IntakeAir is still left out by the hidden rule.
+            Assert.True(JobRules.IsIgnoredResource(s, "IntakeAir", true, true));
+            // A material is charged even if an intake collects it or it is hidden.
+            s = new ShipyardSettings();
+            s.Materials[0].Resource = "IntakeAtm";
+            Assert.False(JobRules.IsIgnoredResource(s, "IntakeAtm", false, true));
+            Assert.False(JobRules.IsIgnoredResource(s, "IntakeAtm", true, true));
+            // The three-argument form (no intake information) behaves as before.
+            Assert.False(JobRules.IsIgnoredResource(new ShipyardSettings(), "IntakeAtm", false));
+        }
 }
 }

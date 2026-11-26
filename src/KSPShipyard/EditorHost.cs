@@ -302,8 +302,17 @@ namespace KSPShipyard
             foreach (var h in s.hiddenUi)
             {
                 if (h.group == null) continue;
-                if (h.addedGroup) UnityEngine.Object.DestroyImmediate(h.group);
-                else { h.group.alpha = h.alpha; h.group.blocksRaycasts = h.blocks; h.group.interactable = h.interactable; }
+                // The values go back first, also on a group we added: setting them tells every Selectable below that its
+                // groups allow interaction again (Selectable caches that, and only a CanvasGroup change updates the cache;
+                // destroying the group does not). Destroying it with interactable still false left every flight button
+                // (SAS, RCS, action groups, warp to sunrise) unclickable for the rest of the session.
+                h.group.alpha = h.alpha; h.group.blocksRaycasts = h.blocks; h.group.interactable = h.interactable;
+                if (h.addedGroup)
+                {
+                    UnityEngine.Object.DestroyImmediate(h.group);
+                    // And once more without the group: each Selectable re-reads its groups (UGUI's own message).
+                    if (h.go != null) h.go.BroadcastMessage("OnCanvasGroupChanged", SendMessageOptions.DontRequireReceiver);
+                }
             }
             foreach (var r in s.hiddenRenderers) if (r != null) r.enabled = true;
             foreach (var c in s.hiddenRootCanvases) if (c != null) c.enabled = true;
@@ -329,6 +338,7 @@ namespace KSPShipyard
 
             public IEnumerator OpenRoutine()
             {
+                openedAt = Time.unscaledTime;
                 saved = Capture();
                 HostedLauncher.Capture();
                 Log("render state before open: " + RenderDump());
@@ -586,11 +596,13 @@ namespace KSPShipyard
                 Log($"design root {root.partInfo.name} placed on the real port at {t.position} rot {t.rotation.eulerAngles}; ship parts {EditorLogic.fetch.ship.parts.Count}");
             }
 
-            private float nextFlightGuiScan;
+            private float nextFlightGuiScan, openedAt;
             private void Update()
             {
                 if (!Hosting) return;
-                if (!Restoring && Time.unscaledTime >= nextFlightGuiScan) { nextFlightGuiScan = Time.unscaledTime + 1f; FlightGui.Scan(); }
+                // New flight addons are rare once the editor is up: every second at first, then every 5 s (the scan walks every
+                // behaviour in the scene, design parts' modules included).
+                if (!Restoring && Time.unscaledTime >= nextFlightGuiScan) { nextFlightGuiScan = Time.unscaledTime + (Time.unscaledTime - openedAt < 5f ? 1f : 5f); FlightGui.Scan(); }
                 if (!Restoring && !closing && saved != null && saved.uiHidden && Time.unscaledTime >= nextUiHide) { nextUiHide = Time.unscaledTime + 0.2f; HideFlightUi(saved, false); }
                 // Freeze guard: nothing may unfreeze the game while the editor is hosted.
                 if (!Restoring)
@@ -957,6 +969,7 @@ namespace KSPShipyard
             private static readonly List<Light> lights = new List<Light>();
             private static readonly List<int> lightMasks = new List<int>();
             private static Light[] allLights = new Light[0];
+            private static readonly List<Renderer> iconRenderers = new List<Renderer>(), rendererScratch = new List<Renderer>();
             private static float nextScan;
             public static readonly HashSet<string> Cameras = new HashSet<string>();
             public static string Summary = "";
@@ -1002,8 +1015,16 @@ namespace KSPShipyard
                     // probes: their renderers stop sampling probes. The probes themselves are never toggled: switching a realtime
                     // probe off and on every frame leaves it without its cubemap, and flight's parts and buildings lost their
                     // reflections in the hosted view.
-                    foreach (var r in UnityEngine.Object.FindObjectsOfType<Renderer>())
-                        if (r.gameObject.layer == Layer && r.reflectionProbeUsage != UnityEngine.Rendering.ReflectionProbeUsage.Off) r.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+                    // The icons are UI: under the UI master's canvases or in the editor scene. Only those are searched (every
+                    // renderer in the scene, the design's and the flight world's included, made a GC spike every second).
+                    iconRenderers.Clear();
+                    var ui = KSP.UI.UIMasterController.Instance;
+                    if (ui != null) ui.GetComponentsInChildren(true, iconRenderers);
+                    if (Scene.IsValid() && Scene.isLoaded)
+                        foreach (var g in Scene.GetRootGameObjects()) { g.GetComponentsInChildren(true, rendererScratch); iconRenderers.AddRange(rendererScratch); }
+                    foreach (var r in iconRenderers)
+                        if (r != null && r.gameObject.layer == Layer && r.reflectionProbeUsage != UnityEngine.Rendering.ReflectionProbeUsage.Off) r.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+                    iconRenderers.Clear(); rendererScratch.Clear();
                 }
                 Cameras.Add(c.name);
                 active = true;

@@ -42,6 +42,9 @@ namespace KSPShipyard.Geometry
         /// <summary>Resources whose definition is hidden (isVisible = false) are not materials: mods use them as internal
         /// state (Kerbalism's processes: _FuelCell, _Scrubber, ...). Left out of cost, checks, charging and refunds.</summary>
         public bool IgnoreHiddenResources = true;
+        /// <summary>Resources that intakes collect from the surroundings (any part's ModuleResourceIntake: IntakeAir, CRP's
+        /// IntakeAtm and IntakeLqd) are not materials: an intake's buffer refills itself and no tank stores them.</summary>
+        public bool IgnoreIntakeResources = true;
         /// <summary>More resources to leave out, by name (IGNORE_RESOURCE nodes).</summary>
         public List<string> IgnoredResources = new List<string>();
     }
@@ -119,20 +122,25 @@ namespace KSPShipyard.Geometry
         /// True for a resource that is not a construction material: listed in IGNORE_RESOURCE, or (with ignoreHiddenResources)
         /// hidden by its definition. <paramref name="hidden"/> is the definition's !isVisible (false for an unknown resource).
         /// </summary>
-        public static bool IsIgnoredResource(ShipyardSettings s, string name, bool hidden)
+        public static bool IsIgnoredResource(ShipyardSettings s, string name, bool hidden) => IsIgnoredResource(s, name, hidden, false);
+
+        /// <param name="intake">The resource is collected by an intake (some part's ModuleResourceIntake names it).</param>
+        public static bool IsIgnoredResource(ShipyardSettings s, string name, bool hidden, bool intake)
         {
             if (string.IsNullOrEmpty(name)) return true;
             if (s?.IgnoredResources != null && s.IgnoredResources.Contains(name)) return true;
+            if (s?.Materials != null) foreach (var m in s.Materials) if (m?.Resource == name) return false;   // a material is never left out
+            if ((s == null || s.IgnoreIntakeResources) && intake) return true;
             return (s == null || s.IgnoreHiddenResources) && hidden;
         }
 
         /// <summary>The amounts without ignored resources (<see cref="IsIgnoredResource"/>).</summary>
-        public static Dictionary<string, double> WithoutIgnored(ShipyardSettings s, IReadOnlyDictionary<string, double> amounts, Func<string, bool> hidden)
+        public static Dictionary<string, double> WithoutIgnored(ShipyardSettings s, IReadOnlyDictionary<string, double> amounts, Func<string, bool> hidden, Func<string, bool> intake = null)
         {
             var r = new Dictionary<string, double>();
             if (amounts == null) return r;
             foreach (var kv in amounts)
-                if (!IsIgnoredResource(s, kv.Key, hidden != null && hidden(kv.Key))) r[kv.Key] = kv.Value;
+                if (!IsIgnoredResource(s, kv.Key, hidden != null && hidden(kv.Key), intake != null && intake(kv.Key))) r[kv.Key] = kv.Value;
             return r;
         }
 

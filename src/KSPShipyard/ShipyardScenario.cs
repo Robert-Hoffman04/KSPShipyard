@@ -365,13 +365,17 @@ namespace KSPShipyard
         {
             job.State = JobState.Ready;
             job.WorkDone = job.WorkRequired;
+            bool warped = TimeWarp.CurrentRateIndex > 0 || (v != null && v.packed);
             if (v != null && v.loaded && TimeWarp.CurrentRateIndex > 0) TimeWarp.SetRate(0, true);
+            job.UnpackedSince = -1;
             bool loaded = v != null && v.loaded;
             Note(Loc.T(loaded ? "#KSPShipyard_Complete" : "#KSPShipyard_CompleteUnloaded", job.ShipName), true, 8f);
             Debug.Log($"[{ShipyardVersion.Name}] job complete (Ready): {job.Describe()}");
             // PLAN §10: completed with the construction craft loaded, the craft appears attached to the port (M6).
             // Ready jobs found on loading and the ground terrain hold are the full completion path (M7).
-            if (ShipyardSpawner.CanSpawn(job, out _, out string why)) StartCoroutine(ShipyardSpawner.Spawn(job));
+            // Completed during time warp: placed once the craft is off rails and settled (ReadyStep), never in the warp's frame.
+            if (warped) Debug.Log($"[{ShipyardVersion.Name}] job {job.Id}: completed during time warp; the craft is placed once the construction craft has settled");
+            else if (ShipyardSpawner.CanSpawn(job, out _, out string why)) StartCoroutine(ShipyardSpawner.Spawn(job));
             else Debug.Log($"[{ShipyardVersion.Name}] job {job.Id}: craft not placed now ({why})");
         }
 
@@ -382,7 +386,7 @@ namespace KSPShipyard
         private void ReadyStep(ShipyardJob job, Vessel v, Part part)
         {
             if (!HighLogic.LoadedSceneIsFlight || part == null || v == null || !v.loaded) { job.Held = false; job.UnpackedSince = -1; return; }
-            if (v.packed) { job.UnpackedSince = -1; return; }
+            if (v.packed || TimeWarp.CurrentRateIndex > 0) { job.UnpackedSince = -1; return; }
             if (job.UnpackedSince < 0) { job.UnpackedSince = Time.unscaledTime; return; }
             if (job.Held || ShipyardSpawner.Busy || Time.unscaledTime - job.UnpackedSince < 2f) return;
             if (ShipyardSpawner.CanSpawn(job, out _, out string why))

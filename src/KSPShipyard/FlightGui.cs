@@ -22,10 +22,20 @@ namespace KSPShipyard
 
         private static bool Hosting => EditorHost.Hosting;
 
+        private static readonly Dictionary<Type, bool> flightOnly = new Dictionary<Type, bool>();
+        /// <summary>Types already handled (their OnGUI patched, their mod's flight form paused) or never flight UI (stock,
+        /// Shipyard): the scan skips them with one lookup. It runs every few seconds while hosted over every behaviour in the
+        /// scene, design parts' modules included, so it must not allocate or read attributes per object.</summary>
+        private static readonly HashSet<Type> done = new HashSet<Type>();
+        private static readonly List<MonoBehaviour> siblings = new List<MonoBehaviour>();
+
         private static bool FlightOnly(Type t)
         {
+            if (flightOnly.TryGetValue(t, out bool b)) return b;
             var a = (KSPAddon)Attribute.GetCustomAttribute(t, typeof(KSPAddon), false);
-            return a != null && a.startup == KSPAddon.Startup.Flight;
+            b = a != null && a.startup == KSPAddon.Startup.Flight;
+            flightOnly[t] = b;
+            return b;
         }
 
         /// <summary>Patches the OnGUI of the flight addons present (instances live in the flight scene when the editor opens).</summary>
@@ -38,14 +48,19 @@ namespace KSPShipyard
             {
                 if (mb == null) continue;
                 var t = mb.GetType();
-                if (t.Assembly == typeof(FlightGui).Assembly || t.Assembly == typeof(Part).Assembly || t.Assembly == typeof(MonoBehaviour).Assembly) continue;
+                if (done.Contains(t)) continue;
+                if (t.Assembly == typeof(FlightGui).Assembly || t.Assembly == typeof(Part).Assembly || t.Assembly == typeof(MonoBehaviour).Assembly) { done.Add(t); continue; }
                 if (EditorHost.StartedAddons.Contains(t.FullName)) continue;   // the editor addons started for the build tool
                 // Flight addons live in the flight scene (the scene's own behaviours, not the persistent Instantly addons).
                 bool flight = FlightOnly(t) || mb.gameObject.scene == flightScene;
                 if (!flight)
-                    foreach (var o in mb.GetComponents<MonoBehaviour>())
+                {
+                    mb.GetComponents(siblings);
+                    foreach (var o in siblings)
                         if (o != null && o != mb && FlightOnly(o.GetType())) { flight = true; break; }
-                if (flight) { PatchOnGUI(t); HostedMods.PauseFlightForm(t); }
+                    siblings.Clear();
+                }
+                if (flight) { PatchOnGUI(t); HostedMods.PauseFlightForm(t); done.Add(t); }
             }
         }
 

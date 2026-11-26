@@ -37,26 +37,30 @@ namespace KSPShipyard
             A2 = m.MultiplyVector(new Vector3(0, 0, local.extents.z)),
         };
 
+        /// <summary>Radius of a sphere around the centre that holds the whole box (cheap rejection before the SAT test).</summary>
+        public float Radius => A0.magnitude + A1.magnitude + A2.magnitude;
+
         private float Project(Vector3 l) => Mathf.Abs(Vector3.Dot(A0, l)) + Mathf.Abs(Vector3.Dot(A1, l)) + Mathf.Abs(Vector3.Dot(A2, l));
+
+        private static bool Separated(Obb a, Obb b, Vector3 d, Vector3 l, float tolerance)
+        {
+            float m = l.magnitude;
+            if (m < 1e-6f) return false;
+            l /= m;
+            return Mathf.Abs(Vector3.Dot(d, l)) >= a.Project(l) + b.Project(l) - tolerance;
+        }
+
+        private static Vector3 Axis(Obb o, int i) => i == 0 ? o.A0 : i == 1 ? o.A1 : o.A2;
 
         /// <summary>Separating-axis test; boxes overlap only if they interpenetrate by more than <paramref name="tolerance"/> on every axis.</summary>
         public static bool Overlap(Obb a, Obb b, float tolerance)
         {
             var d = b.Center - a.Center;
-            var aa = new[] { a.A0, a.A1, a.A2 };
-            var bb = new[] { b.A0, b.A1, b.A2 };
-            bool Separated(Vector3 l)
-            {
-                float m = l.magnitude;
-                if (m < 1e-6f) return false;
-                l /= m;
-                return Mathf.Abs(Vector3.Dot(d, l)) >= a.Project(l) + b.Project(l) - tolerance;
-            }
-            foreach (var x in aa) if (Separated(x)) return false;
-            foreach (var y in bb) if (Separated(y)) return false;
-            foreach (var x in aa)
-                foreach (var y in bb)
-                    if (Separated(Vector3.Cross(x, y))) return false;
+            for (int i = 0; i < 3; i++) if (Separated(a, b, d, Axis(a, i), tolerance)) return false;
+            for (int i = 0; i < 3; i++) if (Separated(a, b, d, Axis(b, i), tolerance)) return false;
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++)
+                    if (Separated(a, b, d, Vector3.Cross(Axis(a, i), Axis(b, j)), tolerance)) return false;
             return true;
         }
     }
@@ -72,6 +76,7 @@ namespace KSPShipyard
         public const string BeginLockId = "KSPShipyard_beginBlocked";
         public const string LockId = "KSPShipyard_design";
         private const float CheckInterval = 0.25f;
+        private const float PeriodicCheck = 1f;
         public static readonly Color OutsideColor = new Color(1f, 0.1f, 0.05f);
         public static readonly Color OverlapColor = new Color(1f, 0.85f, 0.1f);
         public const float OverlapTolerance = 0.05f;
@@ -92,7 +97,17 @@ namespace KSPShipyard
         private GameObject areaVisual;
         private readonly List<Obb> worldBoxes = new List<Obb>();
         private readonly List<string> worldBoxNames = new List<string>();
+        private readonly List<float> worldBoxRadii = new List<float>();
+        private readonly List<Obb> partBoxes = new List<Obb>();
+        private readonly List<Vector3> testPoints = new List<Vector3>();
+        private static readonly List<Collider> colliders = new List<Collider>();
+        /// <summary>The design changed (a part attached, moved, deleted, a part menu edit): checked on the next frame.</summary>
+        private bool dirty = true;
+        private int lastPartCount = -1;
+        private Vector3 lastPoseSum;
         private readonly HashSet<Part> redParts = new HashSet<Part>();
+        private readonly Dictionary<Part, bool> redOutside = new Dictionary<Part, bool>();
+        private readonly HashSet<string> overlapNames = new HashSet<string>();
         private float nextCheck;
         private string lastLogged;
         private bool leaving;
@@ -192,8 +207,7 @@ namespace KSPShipyard
                     if (p != port.part)
                         foreach (var b in PartBoxes(p))
                         {
-                            worldBoxes.Add(b); worldBoxNames.Add(v.vesselName + "/" + p.partInfo.name);
-                            Log($"world box {p.partInfo.name}: half extents {b.A0.magnitude:F2} {b.A1.magnitude:F2} {b.A2.magnitude:F2}");
+                            worldBoxes.Add(b); worldBoxNames.Add(v.vesselName + "/" + p.partInfo.name); worldBoxRadii.Add(b.Radius);
                         }
 
             var el = EditorLogic.fetch;
@@ -217,6 +231,8 @@ namespace KSPShipyard
             SetAreaVisible(ShipyardScenario.Instance == null || ShipyardScenario.Instance.ShowAreaInEditor);
             GameEvents.onHideUI.Add(OnHideUI);
             GameEvents.onShowUI.Add(OnShowUI);
+            GameEvents.onEditorShipModified.Add(OnShipModified);
+            GameEvents.onEditorPartEvent.Add(OnPartEvent);
             Log("session on " + Context.Describe() + "; build volume " + (Volume != null ? "ok" : vr.Message) + "; " + worldBoxes.Count + " world part boxes");
             Check();
         }
@@ -227,6 +243,8 @@ namespace KSPShipyard
             ClearRefusal();
             GameEvents.onHideUI.Remove(OnHideUI);
             GameEvents.onShowUI.Remove(OnShowUI);
+            GameEvents.onEditorShipModified.Remove(OnShipModified);
+            GameEvents.onEditorPartEvent.Remove(OnPartEvent);
             InputLockManager.RemoveControlLock(LockId);
             InputLockManager.RemoveControlLock(BeginLockId);
             BuildAreaVisual.Destroy(areaVisual);
@@ -234,6 +252,8 @@ namespace KSPShipyard
             ConstructionContext.Clear("design view closed");
         }
 
+        private void OnShipModified(ShipConstruct _) => dirty = true;
+        private void OnPartEvent(ConstructionEventType _, Part __) => dirty = true;
         private void OnHideUI() => uiHidden = true;
         private void OnShowUI() => uiHidden = false;
 
@@ -250,7 +270,8 @@ namespace KSPShipyard
         {
             if (leaving || !EditorHost.Ready) return;
             KeepRootOnPort();
-            if (Time.unscaledTime >= nextCheck) Check();
+            // On a design change (at most every CheckInterval), otherwise once a second (a part menu slider, a gizmo drag).
+            if (Time.unscaledTime >= nextCheck && (dirty || Time.unscaledTime >= nextCheck + PeriodicCheck - CheckInterval)) Check();
         }
 
         /// <summary>The proxy root stays exactly on the real port, with its meshes hidden (the real port renders there). Undo
@@ -265,8 +286,11 @@ namespace KSPShipyard
                 root.transform.SetPositionAndRotation(t.position, t.rotation);
                 EditorLogic.fetch.SetBackup();
             }
-            EditorHost.HideProxyMeshes(root);
+            if (root != hiddenRoot || Time.unscaledTime >= nextHide) { EditorHost.HideProxyMeshes(root); hiddenRoot = root; nextHide = Time.unscaledTime + 1f; }
         }
+
+        private Part hiddenRoot;
+        private float nextHide;
 
         // ---------------------------------------------------------------- area check and cost (PLAN §7.2, §8, §9)
 
@@ -299,27 +323,48 @@ namespace KSPShipyard
             if (el == null || el.ship == null || root == null || Port == null) return;
             var parts = el.ship.parts.Where(p => p != null && p != root).ToList();
 
-            OutsideParts.Clear();
+            dirty = false;
+            // The area and overlap tests only when a design part moved or the part count changed.
+            var poseSum = Vector3.zero;
+            foreach (var p in parts) { var t = p.transform; poseSum += t.position + t.rotation * new Vector3(1.1f, 2.3f, 3.7f); }
+            bool moved = parts.Count != lastPartCount || (poseSum - lastPoseSum).sqrMagnitude > 1e-10f;
+            lastPartCount = parts.Count; lastPoseSum = poseSum;
             Port.GetFrame(out var fp, out var fr);
             PlaceArea();
-            if (Volume != null)
+            if (moved)
             {
-                var toFrame = Matrix4x4.TRS(fp, fr, Vector3.one).inverse;
-                double tol = Context.Tolerance;
+                OutsideParts.Clear();
+                if (Volume != null)
+                {
+                    var toFrame = Matrix4x4.TRS(fp, fr, Vector3.one).inverse;
+                    double tol = Context.Tolerance;
+                    foreach (var p in parts)
+                    {
+                        TestPoints(p, testPoints);
+                        foreach (var w in testPoints)
+                            if (!Volume.Contains(BuildAreaCollector.ToVec3(toFrame.MultiplyPoint3x4(w)), tol)) { OutsideParts.Add(p); break; }
+                    }
+                }
+                OverlapParts.Clear();
+                overlapNames.Clear();
                 foreach (var p in parts)
-                    foreach (var w in TestPoints(p))
-                        if (!Volume.Contains(BuildAreaCollector.ToVec3(toFrame.MultiplyPoint3x4(w)), tol)) { OutsideParts.Add(p); break; }
+                {
+                    bool hit = false;
+                    PartBoxes(p, partBoxes);
+                    foreach (var pb in partBoxes)
+                    {
+                        float pr = pb.Radius;
+                        for (int i = 0; i < worldBoxes.Count; i++)
+                        {
+                            float reach = pr + worldBoxRadii[i];
+                            if ((worldBoxes[i].Center - pb.Center).sqrMagnitude > reach * reach) continue;
+                            if (Obb.Overlap(pb, worldBoxes[i], OverlapTolerance)) { hit = true; overlapNames.Add(p.partInfo.name + "~" + worldBoxNames[i]); }
+                        }
+                    }
+                    if (hit) OverlapParts.Add(p);
+                }
             }
-            OverlapParts.Clear();
-            var hitNames = new HashSet<string>();
-            foreach (var p in parts)
-            {
-                bool hit = false;
-                foreach (var pb in PartBoxes(p))
-                    for (int i = 0; i < worldBoxes.Count; i++)
-                        if (Obb.Overlap(pb, worldBoxes[i], OverlapTolerance)) { hit = true; hitNames.Add(p.partInfo.name + "~" + worldBoxNames[i]); }
-                if (hit) OverlapParts.Add(p);
-            }
+            var hitNames = overlapNames;
             UpdateRed();
 
             Cost = ComputeCost(parts, Context);
@@ -346,6 +391,49 @@ namespace KSPShipyard
                 + $"work {Cost.WorkHours:F1} h cost [{string.Join(", ", Cost.Total.Select(kv => kv.Key + " " + kv.Value.ToString("F2", CultureInfo.InvariantCulture)))}] "
                 + $"canBegin {CanBegin} reasons [{string.Join(" | ", BlockReasons)}]";
             if (summary != lastLogged) { lastLogged = summary; Log("check: " + summary); }
+        }
+
+        /// <summary><see cref="PartBoxes(Part)"/> into a reused list (no allocation).</summary>
+        public static void PartBoxes(Part p, List<Obb> into)
+        {
+            into.Clear();
+            p.GetComponentsInChildren(true, colliders);
+            foreach (var c in colliders)
+            {
+                if (c == null || c.isTrigger || c.GetComponentInParent<Part>() != p) continue;
+                if (LocalBounds(c, out var b)) into.Add(Obb.From(c.transform.localToWorldMatrix, b));
+            }
+            colliders.Clear();
+        }
+
+        /// <summary><see cref="TestPoints(Part)"/> into a reused list (no allocation).</summary>
+        public static void TestPoints(Part p, List<Vector3> into)
+        {
+            into.Clear();
+            p.GetComponentsInChildren(true, colliders);
+            foreach (var c in colliders)
+            {
+                if (c == null || c.isTrigger || c.GetComponentInParent<Part>() != p || !LocalBounds(c, out var lb)) continue;
+                var t = c.transform;
+                for (int i = 0; i < 8; i++)
+                    into.Add(t.TransformPoint(new Vector3((i & 1) == 0 ? lb.min.x : lb.max.x, (i & 2) == 0 ? lb.min.y : lb.max.y, (i & 4) == 0 ? lb.min.z : lb.max.z)));
+            }
+            colliders.Clear();
+            if (into.Count == 0) into.Add(p.transform.position);
+        }
+
+        private static bool LocalBounds(Collider c, out Bounds b)
+        {
+            switch (c)
+            {
+                case BoxCollider bc: b = new Bounds(bc.center, bc.size); return true;
+                case SphereCollider sc: b = new Bounds(sc.center, Vector3.one * (2f * sc.radius)); return true;
+                case CapsuleCollider cc:
+                    var sz = Vector3.one * (2f * cc.radius); sz[Mathf.Clamp(cc.direction, 0, 2)] = Mathf.Max(cc.height, 2f * cc.radius);
+                    b = new Bounds(cc.center, sz); return true;
+                case MeshCollider mc when mc.sharedMesh != null: b = mc.sharedMesh.bounds; return true;
+                default: b = default; return false;
+            }
         }
 
         /// <summary>A part's physical boxes from its own (non-trigger) colliders, read from their local geometry so disabled
@@ -406,17 +494,23 @@ namespace KSPShipyard
             want.UnionWith(OverlapParts);
             foreach (var p in redParts.ToList())
             {
-                if (p != null && want.Contains(p)) continue;
+                if (p != null && want.Contains(p) && p != EditorLogic.SelectedPart) continue;
                 if (p != null) { p.SetHighlightType(Part.HighlightType.OnMouseOver); p.SetHighlight(false, false); p.SetHighlightDefault(); }
                 redParts.Remove(p);
+                redOutside.Remove(p);
             }
+            // Highlights are set when a part turns red or changes colour, not on every check (each call rebuilds the part's
+            // highlight renderers).
             foreach (var p in want)
             {
                 if (p == EditorLogic.SelectedPart) continue;
-                p.SetHighlightColor(OutsideParts.Contains(p) ? OutsideColor : OverlapColor);
+                bool outside = OutsideParts.Contains(p);
+                if (redParts.Contains(p) && redOutside.TryGetValue(p, out bool was) && was == outside && p.HighlightActive) continue;
+                p.SetHighlightColor(outside ? OutsideColor : OverlapColor);
                 p.SetHighlightType(Part.HighlightType.AlwaysOn);
                 p.SetHighlight(true, false);
                 redParts.Add(p);
+                redOutside[p] = outside;
             }
         }
 

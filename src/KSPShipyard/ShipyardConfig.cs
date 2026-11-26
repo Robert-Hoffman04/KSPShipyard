@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Globalization;
 using KSPShipyard.Geometry;
 using UnityEngine;
@@ -28,7 +29,7 @@ namespace KSPShipyard
             Apply(nodes[0], s);
             Debug.Log($"[{ShipyardVersion.Name}] settings: groundBuildHeight={s.GroundBuildHeight} groundTolerance={s.GroundTolerance} "
                 + $"orbitalTolerance={s.OrbitalTolerance} groundMarkerRange={s.GroundMarkerRange} materials={s.Materials.Count} "
-                + $"ignoreHiddenResources={s.IgnoreHiddenResources} ignored=[{string.Join(", ", s.IgnoredResources.ToArray())}]");
+                + $"ignoreHiddenResources={s.IgnoreHiddenResources} ignoreIntakeResources={s.IgnoreIntakeResources} ignored=[{string.Join(", ", s.IgnoredResources.ToArray())}]");
             return s;
         }
 
@@ -66,6 +67,12 @@ namespace KSPShipyard
                 if (bool.TryParse(hidden.Trim(), out bool b)) s.IgnoreHiddenResources = b;
                 else Debug.LogWarning($"[{ShipyardVersion.Name}] {NodeName}: bad bool '{hidden}' for ignoreHiddenResources");
             }
+            var intake = n.GetValue("ignoreIntakeResources");
+            if (intake != null)
+            {
+                if (bool.TryParse(intake.Trim(), out bool b)) s.IgnoreIntakeResources = b;
+                else Debug.LogWarning($"[{ShipyardVersion.Name}] {NodeName}: bad bool '{intake}' for ignoreIntakeResources");
+            }
             foreach (var ig in n.GetNodes("IGNORE_RESOURCE"))
             {
                 var name = ig.GetValue("name");
@@ -94,7 +101,29 @@ namespace KSPShipyard
         /// <summary>A resource that is not a construction material (PLAN §9.1): hidden by its definition (Kerbalism processes)
         /// or listed in IGNORE_RESOURCE.</summary>
         public static bool Ignored(string resource) =>
-            JobRules.IsIgnoredResource(Settings, resource, PartResourceLibrary.Instance?.GetDefinition(resource) is PartResourceDefinition d && !d.isVisible);
+            JobRules.IsIgnoredResource(Settings, resource, PartResourceLibrary.Instance?.GetDefinition(resource) is PartResourceDefinition d && !d.isVisible,
+                IntakeResources().Contains(resource));
+
+        private static HashSet<string> intakeResources;
+
+        /// <summary>Resources some part's intake collects (ModuleResourceIntake.resourceName on the loaded part prefabs).</summary>
+        public static HashSet<string> IntakeResources()
+        {
+            if (intakeResources != null) return intakeResources;
+            var set = new HashSet<string>();
+            var parts = PartLoader.LoadedPartsList;
+            if (parts == null || parts.Count == 0) return set;   // not loaded yet: not cached
+            foreach (var ap in parts)
+            {
+                var prefab = ap?.partPrefab;
+                if (prefab == null || prefab.Modules == null) continue;
+                foreach (PartModule m in prefab.Modules)
+                    if (m is ModuleResourceIntake ri && !string.IsNullOrEmpty(ri.resourceName)) set.Add(ri.resourceName);
+            }
+            intakeResources = set;
+            Debug.Log($"[{ShipyardVersion.Name}] intake resources (not construction materials): [{string.Join(", ", set.ToArray())}]");
+            return set;
+        }
 
         private static bool Read(ConfigNode n, string key, ref double field)
         {

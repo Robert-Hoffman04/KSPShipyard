@@ -437,11 +437,27 @@ namespace KSPShipyard
                 // Not paused, as in the VAB (Part.Update and other editor paths return at once while FlightDriver.Pause); the
                 // flight world itself stays paused and held (WorldFreeze).
                 paused = FlightDriver.Pause;
-                if (paused) pauseField?.SetValue(null, false);
+                if (paused) SetPause(false);
             }
 
             private static bool paused;
             private static readonly FieldInfo pauseField = AccessTools.Field(typeof(FlightDriver), "pause");
+            /// <summary>FlightDriver.pause set directly: the scope is entered and left around every design part module's Update,
+            /// FixedUpdate and LateUpdate, and FieldInfo.SetValue boxed and allocated on each (GC stutter with many parts).</summary>
+            private static readonly Action<bool> setPause = StaticSetter(pauseField);
+
+            private static Action<bool> StaticSetter(FieldInfo f)
+            {
+                if (f == null) return null;
+                var dm = new DynamicMethod("KSPShipyard_set_" + f.Name, null, new[] { typeof(bool) }, typeof(EditorHostPatches).Module, true);
+                var il = dm.GetILGenerator();
+                il.Emit(OpCodes.Ldarg_0);
+                il.Emit(OpCodes.Stsfld, f);
+                il.Emit(OpCodes.Ret);
+                return (Action<bool>)dm.CreateDelegate(typeof(Action<bool>));
+            }
+
+            private static void SetPause(bool on) { if (setPause != null) setPause(on); else pauseField?.SetValue(null, on); }
 
             public static void Exit()
             {
@@ -449,7 +465,7 @@ namespace KSPShipyard
                 HighLogic.LoadedScene = scene;
                 HighLogic.LoadedSceneIsEditor = isEditor;
                 HighLogic.LoadedSceneIsFlight = isFlight;
-                if (paused) pauseField?.SetValue(null, true);
+                if (paused) SetPause(true);
             }
 
             // Prefix/finalizer pairs; __state says whether this call entered the scope.
@@ -482,13 +498,13 @@ namespace KSPShipyard
             internal static void PauseMenuPrefix(out bool __state)
             {
                 __state = Hosting && depth == 0 && FlightDriver.Pause && !PauseMenu.isOpen;
-                if (__state) pauseField?.SetValue(null, false);
+                if (__state) SetPause(false);
             }
 
             internal static void PauseMenuFinalizer(bool __state)
             {
                 // Display() paused the stock way inside (pause stays on); otherwise the pause flag goes back on.
-                if (__state && !FlightDriver.Pause) pauseField?.SetValue(null, true);
+                if (__state && !FlightDriver.Pause) SetPause(true);
             }
 
             internal static void PartStartMoveNextPrefix(object __instance, out bool __state)

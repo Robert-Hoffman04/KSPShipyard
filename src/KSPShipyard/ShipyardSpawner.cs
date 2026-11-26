@@ -87,6 +87,11 @@ namespace KSPShipyard
             if (job.Design == null || job.Design.GetNodes("PART").Length < 2) { why = Loc.T("#KSPShipyard_WhyNoDesign"); return false; }
             if (!HighLogic.LoadedSceneIsFlight || EditorHost.Hosting) { why = Loc.T("#KSPShipyard_WhyNotFlight"); return false; }
             if (!ShipyardScenario.Locate(job, out var v, out portPart, out _) || portPart == null || v == null || !v.loaded) { why = Loc.T("#KSPShipyard_WhyNotLoaded"); return false; }
+            // Only from a settled flight state: never in time warp nor while the craft is still packed (on rails) from it. A
+            // landed craft unpacked straight after on-rails warp gets the stale frame velocity of its warp-time orbit (a kick of
+            // up to twice the surface rotation speed, ~14 m/s on Minimus) and slams into the ground; the scenario waits until
+            // the craft has been off rails for a while (ShipyardScenario.ReadyStep).
+            if (v.packed || TimeWarp.CurrentRate > 1.01f || TimeWarp.CurrentRateIndex > 0) { why = Loc.T("#KSPShipyard_WhySettling"); return false; }
             var port = portPart.FindModuleImplementing<ModuleShipyardPort>();
             var dn = port?.DockingNode;
             if (dn == null || dn.referenceNode == null) { why = Loc.T("#KSPShipyard_WhyPortNoNode"); return false; }
@@ -262,6 +267,10 @@ namespace KSPShipyard
 
             // 9. Unpack and watch.
             yield return null;
+            // What stock's GoOffRails hands Krakensbane for the active vessel: the orbit's velocity minus the rotating frame's.
+            Vector3d frameVel = vessel.orbit.GetVel() - (vessel.orbit.referenceBody.inverseRotation ? vessel.orbit.referenceBody.getRFrmVel(vessel.vesselTransform.position) : Vector3d.zero);
+            Log(string.Format(CultureInfo.InvariantCulture, "unpacking: packed {0}, warp {1}x, rotating frame {2}, orbit velocity in the frame {3:F3} m/s, surface speed {4:F3} m/s",
+                vessel.packed, TimeWarp.CurrentRate, FlightGlobals.RefFrameIsRotating, frameVel.magnitude, vessel.srfSpeed));
             if (vessel.packed) vessel.GoOffRails();
             float w0 = Time.realtimeSinceStartup;
             while (vessel.packed && Time.realtimeSinceStartup - w0 < 10) yield return null;
@@ -277,6 +286,7 @@ namespace KSPShipyard
                 yield return new WaitForFixedUpdate();
                 if (vessel == null || portPart == null) break;
                 var dv = vessel.LandedOrSplashed ? ((Vector3)vessel.srf_velocity - v0).magnitude : (float)(System.Math.Abs(Energy() - e0) / System.Math.Max(1, vessel.obt_speed));
+                if (dv > res.MaxSpeedChange + 0.05f) Log(string.Format(CultureInfo.InvariantCulture, "watch +{0:F2} s: speed change {1:F3} m/s (surface speed {2:F3}, {3})", Time.realtimeSinceStartup - t1, dv, vessel.srfSpeed, vessel.situation));
                 res.MaxSpeedChange = Mathf.Max(res.MaxSpeedChange, dv);
                 foreach (var kv in rel)
                 {
