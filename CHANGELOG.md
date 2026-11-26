@@ -4,11 +4,15 @@
 
 - *Show build area* (in flight and in the stock VAB/SPH preview) also draws a white arrow from the build port pointing
   the design view's up for the port's current *Build direction*; it turns when the setting is toggled.
-- Fixed: a landed craft on wheels or legs bounced around after the design view closed (Exit or Begin). The world
+- Fixed: a landed craft on wheels bounced around after the design view closed (Exit or Begin). The world
   freeze held only the vessel's root part: in flight each physical part is its own root object, so the other parts'
   modules kept running with physics off, and the wheels' suspension and tire forces piled up and were applied all at
   once in the first physics step after the freeze. Every part of every loaded vessel is now held.
-- Test tooling: BF12 suite (`devdriver/Bugfix12.cs`, flag file `shipyard-dev-bf12`).
+  Verified on the reporter's 6-wheel Rover on the runway, brakes on: after Exit and after Begin all 6 wheels stay
+  grounded, it stays Landed and spin stays 0.003 rad/s, the same as before opening (before the fix, after Exit: 0-2 of 6
+  wheels grounded, Landed flipping, 1.65 rad/s).
+- Test tooling: BF12 suite (`devdriver/Bugfix12.cs`, flag file `shipyard-dev-bf12`). Exit and Begin are real clicks; the port's part-menu entries are called directly there because
+  the Rover's lab is in front of the port.
 
 ## 0.1.7
 

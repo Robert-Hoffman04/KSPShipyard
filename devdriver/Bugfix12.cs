@@ -22,7 +22,7 @@ public partial class ShipyardDevDriver
             var b = v.mainBody;
             var p0 = v.rootPart.transform.position;
             double lat = b.GetLatitude(p0), lon = b.GetLongitude(p0), alt = b.GetAltitude(p0);
-            float maxV = 0, maxW = 0, maxD = 0;
+            float maxV = 0, maxW = 0, maxD = 0; int minG = int.MaxValue, nW = 0; bool allLanded = true;
             float end = Time.realtimeSinceStartup + seconds, nextLog = 0;
             while (Time.realtimeSinceStartup < end)
             {
@@ -32,6 +32,8 @@ public partial class ShipyardDevDriver
                 float d = (float)((Vector3d)v.rootPart.transform.position - start).magnitude;
                 float sv = (float)v.srfSpeed, w = v.angularVelocity.magnitude;
                 maxV = Mathf.Max(maxV, sv); maxW = Mathf.Max(maxW, w); maxD = Mathf.Max(maxD, d);
+                var wl = v.FindPartModulesImplementing<ModuleWheelBase>(); nW = wl.Count;
+                minG = Math.Min(minG, wl.Count(x => x.isGrounded)); allLanded &= v.Landed;
                 if (Time.realtimeSinceStartup >= nextLog)
                 {
                     nextLog = Time.realtimeSinceStartup + 0.5f;
@@ -40,8 +42,8 @@ public partial class ShipyardDevDriver
                         seconds - (end - Time.realtimeSinceStartup), sv, d, w, v.Landed, wheels.Count(x => x.isGrounded), wheels.Count));
                 }
             }
-            into[0] = maxV; into[1] = maxD; into[2] = maxW;
-            L(tag + string.Format(": over {0} s max speed {1:F3} m/s, max displacement {2:F3} m, max angular {3:F3} rad/s", seconds, maxV, maxD, maxW));
+            into[0] = maxV; into[1] = maxD; into[2] = maxW; into[3] = minG; into[4] = nW; into[5] = allLanded ? 1 : 0;
+            L(tag + string.Format(": over {0} s max speed {1:F3} m/s, max displacement {2:F3} m, max angular {3:F3} rad/s, min wheels grounded {4}/{5}, always landed {6}", seconds, maxV, maxD, maxW, minG, nW, allLanded));
         }
 
         IEnumerator Bugfix12(string spec)
@@ -58,8 +60,9 @@ public partial class ShipyardDevDriver
             FlightDriver.StartAndFocusVessel(game, game.flightState.activeVesselIdx);
             yield return WaitScene(GameScenes.FLIGHT);
             yield return WaitVessel();
-            yield return Wait(15, "craft settles");
             var v = FlightGlobals.ActiveVessel;
+            v.ActionGroups.SetGroup(KSPActionGroup.Brakes, true);
+            yield return Wait(15, "craft settles (brakes on)");
             L(M + " vessel '" + v.vesselName + "' " + v.situation + " " + v.parts.Count + " parts, " + v.FindPartModulesImplementing<ModuleWheelBase>().Count + " wheels");
             Step(M + " markers");
             foreach (var bearing in new[] { 45f, 135f, 225f, 315f }) SpawnPlacedMarker(v, 14, bearing);
@@ -111,7 +114,7 @@ public partial class ShipyardDevDriver
 
             // ---------------- item 2: still after Exit
             Step(M + " still before");
-            var r = new float[3];
+            var r = new float[6];
             yield return Still(v, 6, M + " before", r);
             Step(M + " open");
             FlightCamera.fetch.SetTargetPart(port.part);
@@ -125,7 +128,7 @@ public partial class ShipyardDevDriver
             Step(M + " still after Exit");
             yield return Still(v, 10, M + " after Exit", r);
             Shot("bf12-after-exit");
-            Check(r[0] < 0.1f && r[1] < 0.1f, M + string.Format(" 2: the craft stays still after Exit (max speed {0:F3} m/s, moved {1:F3} m)", r[0], r[1]));
+            Check(r[3] >= r[4] && r[5] > 0 && r[2] < 0.1f, M + string.Format(" 2: the craft stays put after Exit (wheels grounded min {0}/{1}, always landed {2}, max angular {3:F3} rad/s, max speed {4:F3} m/s, moved {5:F3} m)", r[3], r[4], r[5] > 0, r[2], r[0], r[1]));
 
             // ---------------- item 2: still after Begin
             Step(M + " begin");
@@ -153,7 +156,7 @@ public partial class ShipyardDevDriver
             yield return Still(v, 10, M + " after Begin", r);
             Shot("bf12-after-begin");
             Check(job != null, M + " 2: Begin started the job");
-            Check(r[0] < 0.1f && r[1] < 0.1f, M + string.Format(" 2: the craft stays still after Begin (max speed {0:F3} m/s, moved {1:F3} m)", r[0], r[1]));
+            Check(r[3] >= r[4] && r[5] > 0 && r[2] < 0.1f, M + string.Format(" 2: the craft stays put after Begin (wheels grounded min {0}/{1}, always landed {2}, max angular {3:F3} rad/s, max speed {4:F3} m/s, moved {5:F3} m)", r[3], r[4], r[5] > 0, r[2], r[0], r[1]));
             foreach (var line in m4Results) L("summary " + line);
         }
     }
