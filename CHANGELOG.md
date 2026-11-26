@@ -10,6 +10,8 @@
   the opening and the reason blocks construction. Shown by *Show build area* in flight and in the stock VAB/SPH, and
   used by the design view's red out-of-area check. Settings: `floodMaxSize`, `floodVoxelSize`, `floodGapClose`,
   `floodTolerance`.
+  In the VAB/SPH the editor turns parts' solid colliders into triggers; the fill reads the part prefab to tell real
+  triggers (airlocks, ladders) from walls, so a closed bay reads the same in the editor as in flight.
 - New build port option **Build direction: along the port / sideways (90°)**, saved per port next to *Design view:
   VAB/SPH style*. Sideways turns the design view's frame 90° so the port's axis lies horizontal: parts from the list,
   WASDQE, the gizmos, symmetry and the camera follow it, and the finished craft is placed exactly as designed.

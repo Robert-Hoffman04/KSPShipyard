@@ -46,6 +46,33 @@ namespace KSPShipyard
         private static readonly List<Collider> colliders = new List<Collider>();
         private static readonly Dictionary<Mesh, KeyValuePair<Vector3[], int[]>> meshes = new Dictionary<Mesh, KeyValuePair<Vector3[], int[]>>();
         private static readonly HashSet<string> unreadable = new HashSet<string>();
+        private static readonly Dictionary<AvailablePart, HashSet<string>> prefabTriggers = new Dictionary<AvailablePart, HashSet<string>>();
+
+        /// <summary>
+        /// Whether a collider is a trigger in the part's prefab (an airlock, a ladder). The editor turns parts' solid colliders
+        /// into triggers (in the VAB a service bay's top bulkhead reads as a trigger), so isTrigger on the live part can't say
+        /// whether a wall is solid there; the prefab keeps the flight state.
+        /// </summary>
+        private static bool PrefabTrigger(Part p, Collider c)
+        {
+            var ap = p.partInfo;
+            if (ap == null || ap.partPrefab == null) return c.isTrigger;
+            if (!prefabTriggers.TryGetValue(ap, out var set))
+            {
+                set = new HashSet<string>();
+                foreach (var pc in ap.partPrefab.GetComponentsInChildren<Collider>(true))
+                    if (pc.isTrigger) set.Add(PathIn(pc.transform, ap.partPrefab.transform) + "|" + pc.GetType().Name);
+                prefabTriggers[ap] = set;
+            }
+            return set.Contains(PathIn(c.transform, p.transform) + "|" + c.GetType().Name);
+        }
+
+        private static string PathIn(Transform t, Transform root)
+        {
+            string path = t.name;
+            for (var x = t.parent; x != null && x != root; x = x.parent) path = x.name + "/" + path;
+            return path;
+        }
         /// <summary>Computations started (for checks: no recompute while nothing changes).</summary>
         public static int Started { get; private set; }
 
@@ -137,7 +164,7 @@ namespace KSPShipyard
             else o.Result = BuildVolumeResult.Success(o.Volume);
         }
 
-        /// <summary>Every (non-trigger) collider of the parts in the port frame; the markers' own are left out.</summary>
+        /// <summary>Every solid (non-trigger) collider of the parts in the port frame; the markers' own are left out.</summary>
         private static List<FloodShape> Shapes(IList<Part> parts, Matrix4x4 toLocal)
         {
             var list = new List<FloodShape>();
@@ -147,7 +174,7 @@ namespace KSPShipyard
                 p.GetComponentsInChildren(false, colliders);
                 foreach (var c in colliders)
                 {
-                    if (c == null || c.isTrigger || c.GetComponentInParent<Part>() != p) continue;
+                    if (c == null || c.GetComponentInParent<Part>() != p || (c.isTrigger && (!HighLogic.LoadedSceneIsEditor || PrefabTrigger(p, c)))) continue;
                     var m = toLocal * c.transform.localToWorldMatrix;
                     var ls = c.transform.lossyScale;
                     switch (c)

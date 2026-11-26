@@ -21,7 +21,7 @@ public partial class ShipyardDevDriver
         /// <summary>
         /// The Flood yard: X200-32 tank (root), a 2.5 m service bay on it (doors closed, toggled by action group 1), a
         /// Clamp-O-Tron on the bay's inner bottom node facing up into the bay, an X200-8 tank capping the bay, a Flood marker
-        /// (lamp head) on the tank top inside the bay, a Mk1 pod under the tank and a radial Ore tank.
+        /// (lamp head) on the bay's inner floor beside the port, a Mk1 pod under the tank and a radial Ore tank.
         /// </summary>
         static string FloodYardCraft(string name)
         {
@@ -30,24 +30,48 @@ public partial class ShipyardDevDriver
             var sb = new StringBuilder();
             sb.Append("ship = ").Append(name).Append("\nversion = 1.12.5\ndescription = KSPShipyard flood test craft\ntype = VAB\nsize = 9,6,9\n")
               .Append("steamPublishedFileId = 0\npersistentId = 1\nrot = 0,0,0,1\nmissionFlag = Squad/Flags/default\nvesselType = Ship\n");
-            Part(sb, tank, root, Quaternion.identity, Vector3.zero, 0, new List<string> { BayId, pod, ore, marker }, new[] { "top," + BayId, "bottom," + pod }, null);
+            Part(sb, tank, root, Quaternion.identity, Vector3.zero, 0, new List<string> { BayId, pod, ore }, new[] { "top," + BayId, "bottom," + pod }, null);
             var podPos = new Vector3(0, -1.86f - 0.6423756f, 0);
             Part(sb, pod, root + podPos, Quaternion.identity, podPos, 0, new List<string>(), new[] { "top," + tank }, null);
             var radial = new Vector3(Mathf.Cos(60 * Mathf.Deg2Rad), 0, Mathf.Sin(60 * Mathf.Deg2Rad));
             Part(sb, ore, root + radial * 1.45f, Quaternion.LookRotation(-radial, Vector3.up), radial * 1.45f, 1, new List<string>(), new string[0], "srfAttach," + tank);
             var bayPos = new Vector3(0, 1.86f + 0.65f, 0);
-            Part(sb, BayId, root + bayPos, Quaternion.identity, bayPos, 0, new List<string> { dock, CapId }, new[] { "bottom," + tank, "top," + CapId, "bottom2," + dock }, null,
+            Part(sb, BayId, root + bayPos, Quaternion.identity, bayPos, 0, new List<string> { dock, CapId, marker }, new[] { "bottom," + tank, "top," + CapId, "bottom2," + dock }, null,
                 "\tMODULE\n\t{\n\t\tname = ModuleAnimateGeneric\n\t\tisEnabled = True\n\t\tACTIONS\n\t\t{\n\t\t\tToggleAction\n\t\t\t{\n\t\t\t\tactionGroup = Custom01\n\t\t\t}\n\t\t}\n\t}\n");
             var dockPos = bayPos + new Vector3(0, -0.55f, 0);
             Part(sb, dock, root + dockPos, Quaternion.identity, dockPos - bayPos, 0, new List<string>(), new[] { "bottom," + BayId }, null);
             var capPos = bayPos + new Vector3(0, 0.65f + 0.455f, 0);
             Part(sb, CapId, root + capPos, Quaternion.identity, capPos - bayPos, 0, new List<string>(), new[] { "bottom," + BayId }, null);
             var spec = FloodMarker.Split('|');
-            var mPos = new Vector3(0.85f, 1.87f, 0);
-            Part(sb, marker, root + mPos, Quaternion.LookRotation(Vector3.up, Vector3.forward), mPos, 1, new List<string>(), new string[0], "srfAttach," + tank,
+            // On the bay's inner floor (its bottom bulkhead, at the inner node bottom2) beside the port, pointing up into the bay:
+            // the lamp is in the space above the port, not in the pocket between the tank top and the floor.
+            var mPos = bayPos + new Vector3(0.85f, -0.55f, 0);
+            Part(sb, marker, root + mPos, Quaternion.LookRotation(Vector3.up, Vector3.forward), mPos - bayPos, 1, new List<string>(), new string[0], "srfAttach," + BayId,
                 "\tMODULE\n\t{\n\t\tname = ModuleB9PartSwitch\n\t\tmoduleID = KSPShipyardMarkerType\n\t\tcurrentSubtype = " + spec[1] + "\n\t}\n"
                 + "\tMODULE\n\t{\n\t\tname = ModuleB9PartSwitch\n\t\tmoduleID = KSPShipyardMarkerStand\n\t\tcurrentSubtype = " + spec[2] + "\n\t}\n");
             return sb.ToString();
+        }
+
+        /// <summary>Logs the colliders of the parts around the space (port frame), to see what closes it or leaks.</summary>
+        void DumpColliders(string tag, IEnumerable<Part> parts, ModuleShipyardPort port)
+        {
+            port.GetFrame(out var fp, out var fr);
+            var toLocal = Matrix4x4.TRS(fp, fr, Vector3.one).inverse;
+            foreach (var p in parts)
+            {
+                if (p == null || p.partInfo == null) continue;
+                var sb = new StringBuilder();
+                foreach (var c in p.GetComponentsInChildren<Collider>(true))
+                {
+                    if (c.GetComponentInParent<Part>() != p) continue;
+                    var b = c.bounds;
+                    int tris = c is MeshCollider mc && mc.sharedMesh != null ? (mc.sharedMesh.isReadable ? mc.sharedMesh.triangles.Length / 3 : -1) : 0;
+                    sb.Append(" [").Append(c.name).Append(' ').Append(c.GetType().Name).Append(c.enabled ? "" : " off").Append(c.gameObject.activeInHierarchy ? "" : " inactive")
+                      .Append(c.isTrigger ? " trigger" : "").Append(tris != 0 ? " tris " + tris : "").Append(c is MeshCollider m2 && m2.convex ? " convex" : "")
+                      .Append(" at ").Append(toLocal.MultiplyPoint3x4(b.center).ToString("F2")).Append(" size ").Append(b.size.ToString("F2")).Append(']');
+                }
+                L(tag + " colliders of " + p.partInfo.name + ":" + sb);
+            }
         }
 
         static Part FindPart(IEnumerable<Part> parts, string name) => parts.FirstOrDefault(p => p != null && p.partInfo != null && p.partInfo.name == name);
@@ -103,6 +127,7 @@ public partial class ShipyardDevDriver
             var light = mk != null ? mk.part.FindModuleImplementing<ModuleLight>() : null;
             Check(light != null && light.lightG > 0.9f && light.lightR < 0.5f && light.lightB < 0.5f, M + " marker: the Flood marker's light is green (" + (light != null ? light.lightR + "," + light.lightG + "," + light.lightB : "-") + ")");
             if (eport == null) { Check(false, M + " stock VAB: the flood craft has a build port"); yield break; }
+            DumpColliders(M + " vab", el.ship.parts, eport);
             // Valid: the port is inside the closed bay (no click reaches it), so the preview is shown the way its menu entry does.
             ShipyardEditorArea.Instance.Show(eport);
             float t0 = Time.realtimeSinceStartup;
@@ -118,26 +143,37 @@ public partial class ShipyardDevDriver
             yield return Wait(0.5f, "shot");
             SeeInside(el.ship.parts, false);
             ShipyardEditorArea.Instance.Hide();
-            var cap = FindPart(el.ship.parts, "Rockomax8BW");
-            RemovePart(cap);
-            yield return Wait(1, "cap removed");
+            // The bay has its own bulkheads at both ends, so the way out is its doors: opened with a real click on the bay's Open.
             var vab = EditorCamera.Instance != null ? EditorCamera.Instance.GetComponent<VABCamera>() : null;
-            if (vab != null) { vab.camPitch = 1.0f; vab.camHdg = 0.6f; vab.scrollHeight = eport.part.transform.position.y; }
+            if (vab != null) { vab.camPitch = 0.15f; vab.camHdg = 0.6f; vab.scrollHeight = eport.part.transform.position.y; }
             yield return Wait(2, "camera");
             var cam = el.editorCamera;
-            yield return PawButton(w => (Vector2)cam.WorldToScreenPoint(w), eport.part, t => t.StartsWith("Show build area"), M + " vab show leak", got);
+            var ebay = FindPart(el.ship.parts, BayName);
+            yield return PawButton(w => (Vector2)cam.WorldToScreenPoint(w), ebay, t => t.Trim() == "Open", M + " vab open doors", got);
+            yield return Wait(4, "doors open");
+            var eanim = ebay.FindModuleImplementing<ModuleAnimateGeneric>();
+            L(M + " vab doors: animTime " + eanim.animTime.ToString("F2"));
+            // Close in and around the bay until a click point sees the port through the open doors.
+            foreach (float hdg in new[] { 2.2f, 0.6f, -1.0f, 3.8f })
+            {
+                if (vab != null) { vab.camPitch = 0.3f; vab.camHdg = hdg; HarmonyLib.AccessTools.Field(typeof(VABCamera), "distance").SetValue(vab, Mathf.Max(vab.minDistance, 6f)); }
+                yield return Wait(2, "camera");
+                yield return PawButton(w => (Vector2)cam.WorldToScreenPoint(w), eport.part, t => t.StartsWith("Show build area"), M + " vab show leak", got);
+                if (got.Count > 0) break;
+            }
             t0 = Time.realtimeSinceStartup;
             while (Time.realtimeSinceStartup - t0 < 15 && !ShipyardEditorArea.Instance.Reports.Any(r => r.Mode == BuildMode.Flood && r.Flood != null && !r.Flood.Pending)) yield return Wait(0.5f, "flood");
             yield return Wait(1, "drawn");
             er = ShipyardEditorArea.Instance.Reports.FirstOrDefault(r => r.Mode == BuildMode.Flood);
             vis = ShipyardEditorArea.Instance.Visuals.FirstOrDefault(v => v != null);
             Check(got.Count == 1 && er != null && !er.Ok && er.Result.Problem == BuildAreaProblem.Leak && er.Problems.Any(p => p.Contains("leaks")) && vis != null && vis.transform.Find("leak") != null && vis.transform.Find("leak path") != null,
-                M + " stock VAB: with the bay's cap removed, a real click on Show build area shows the leak (red way out and ball) and the reason (" + (er != null ? er.Summary() + " | " + string.Join(" | ", er.Problems.ToArray()) : "no report") + ")");
+                M + " stock VAB: with the doors opened by a real click, a real click on Show build area shows the leak (red way out and ball) and the reason (" + (er != null ? er.Summary() + " | " + string.Join(" | ", er.Problems.ToArray()) : "no report") + ")");
             if (er != null && er.Flood != null && er.Flood.LeakPoints.Count > 0)
             {
                 var lp = er.Flood.LeakPoints[0];
-                L(M + " leak point in the port frame " + lp + " (bay top about y " + (3.16 - 1.96).ToString("F2") + ")");
-                Check(lp.Y > 0.6 && lp.Y < 2.5 && Math.Abs(lp.X) < 1.6 && Math.Abs(lp.Z) < 1.6, M + " stock VAB: the leak is marked at the bay's open top (port frame " + lp + ")");
+                double rad = Math.Sqrt(lp.X * lp.X + lp.Z * lp.Z);
+                L(M + " leak point in the port frame " + lp + " (bay inside y -0.1 to 1.1, wall radius about 1.25)");
+                Check(lp.Y > -0.3 && lp.Y < 1.3 && rad > 0.8 && rad < 1.9, M + " stock VAB: the leak is marked at the bay's open doors (port frame " + lp + ", " + rad.ToString("F2") + " m off the axis)");
             }
             Shot("bf11-vab-flood-leak");
             yield return Wait(0.5f, "shot");
@@ -152,6 +188,7 @@ public partial class ShipyardDevDriver
             var vessel = port.vessel;
             yield return WaitFlood(port, rep);
             Check(rep[0].Mode == BuildMode.Flood && rep[0].Ok && rep[0].Flood.Volume.Volume > 1, M + " landed: the closed bay is the build area (" + rep[0].Summary() + ")");
+            DumpColliders(M + " flight", vessel.parts, port);
             int started = FloodArea.Started;
             var idle = new FrameStats();
             yield return MeasureFrames(5, idle);
@@ -242,7 +279,7 @@ public partial class ShipyardDevDriver
             var made = new List<Part>();
             yield return PickAndAttach(SmallTank, h => StackNodes(h, "bottom", eroot, nodeId), 0, made);
             var small = made.FirstOrDefault();
-            yield return PickAndAttach(RcsName, h => SurfaceOn(h, small, Vector3.Cross(axis, frame.up).normalized), 2, made);
+            yield return PickAndAttach(RcsName, h => SurfaceOn(h, small, Vector3.Cross(axis, frame.up).normalized), 1, made);
             var rcs = made.ToList();
             Vector3 mid = rcs.Count == 2 ? (rcs[0].transform.position + rcs[1].transform.position) / 2 : Vector3.zero;
             float off = small != null ? Vector3.ProjectOnPlane(mid - small.transform.position, small.transform.up).magnitude : -1;
@@ -281,7 +318,7 @@ public partial class ShipyardDevDriver
             port = Port(); vessel = port.vessel;
             int partsBefore = vessel.parts.Count;
             var ob = new Orbit(vessel.orbit);
-            yield return CompleteAtWarp(job, 3);
+            yield return CompleteAtWarp(job, 6);
             yield return Wait(1, "spawned");
             yield return SpawnChecks(M + " sideways landed", Port(), jdesign, partsBefore, ob, true);
             // Exactly as designed: every part's pose relative to the port equals the design's (saved relative to the port).
