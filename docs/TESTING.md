@@ -70,7 +70,14 @@ Interaction checks use real OS mouse and keyboard input (`OsClick`, `OsKey`, `Os
 KSP window in front during a run.
 
 Skip a suite by creating `shipyard-dev-skip-<suite>` (m4a, m4b, m4c, m5, m6, bugfix, bugfix3,
-bugfix4, bugfix5, bugfix6, bugfix7, bugfix8, m7, m8) in `state/root-upper`. Remove every skip flag afterwards: a full run must run
+bugfix4, bugfix5, bugfix6, bugfix7, bugfix8, bugfix9, m7, m8) in `state/root-upper`. Remove every skip flag afterwards: a full run must run
 everything.
+
+Reproduction on a real save (BF10, `devdriver/Bugfix10.cs`): a flag file `shipyard-dev-repro` in the KSP root holding
+`saveFolder|saveName|craftFile|portPartName` makes the driver run only BF10 on that save, on any instance that maps the dev
+driver: it loads the save, checks with real drags that the build port proxy takes parts only on its docking node (bug B),
+merges the craft, puts it on the port, Begins, completes the job at near-max warp and watches the spawn for 16 s (bug A).
+Use a copy of the save (e.g. `saves/<copy>/persistent.sfs` plus the craft in `saves/<copy>/Ships/VAB`), never the player's
+own folder, and remove the flag file, the copy and the dev driver mapping afterwards.
 
 If loading hangs or KSP exits, read `state/root-upper/KSP.log` straight away.

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.6
+
+- The build port's copy in the design view takes parts only on its docking node: its other nodes are gone and surface
+  attach is off, so nothing can be placed below or beside the port (parts dropped there snap to the docking node).
+- A job that completes just after a time warp ends now also waits until the construction craft has been off rails at
+  1x for 2 seconds before its craft is placed (0.1.5 only waited when it completed during warp).
+- Placing a craft: every collider of the new parts that overlaps a part of the construction vessel is set to ignore it
+  (as stock does for parts of one vessel) before the unpack and for the first seconds after it; a landed construction
+  vessel is put back exactly where it stood if it moved while on rails. Closing the design view refreshes the vessel's
+  collision ignores after re-enabling its colliders.
+- Known issue (open, see `docs/investigation.md`): on some bases a placed craft with engine plates (ReStock plates
+  holding NFLV engines, KSPCF installed) is jerked in the first physics step after it is placed and can twist the
+  base. Reproduced with the reporter's save; the lead is a drag-cube render clone of the engines that keeps a locked
+  joint to the plate. Save before completing such a job.
+- Test tooling: BF10 suite (`devdriver/Bugfix10.cs`) reproduces a spawn on a copy of a real save and checks the
+  proxy's nodes with real drags.
+
 ## 0.1.5
 
 - The flight UI takes clicks again after the design view closes (Exit or Begin): action group toggles, time warp and

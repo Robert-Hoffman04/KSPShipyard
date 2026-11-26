@@ -107,3 +107,51 @@ ilspycmd -t EditorLogic $M/Assembly-CSharp.dll -r $M > ref-decomp/EditorLogic.cs
   - Survey stakes need KIS.
   - Forum reports include stakes not registering, and a freeze when launching from an orbital
     dock. Spawn physics is a known hard area.
+
+## Open: spawn jerk on clipped autostrutted parts
+
+Reported against 0.1.5 (bug A, tabled in 0.1.6): a craft built on the user's base (`Mun Fuel Factory`, 325 parts, landed
+PRELAUNCH on Minmus; Elektron design, 47 parts, root `restock-engineplate-125-2` on the NFC `truss-circular-docking-01` port,
+NFLV Rutherfords clipping into the base's sunshield) jerks up and twists the base when it is placed, with or without warp.
+
+**Reproduction.** with-mod, dev driver suite `devdriver/Bugfix10.cs`, run when the KSP root holds a flag file
+`shipyard-dev-repro` with `saveFolder|saveName|craftFile|portPartName` (used: `shipyard-repro|persistent|Elektron.craft|truss-circular-docking-01`,
+a copy of the user's `Test Base On Minimuss.sfs` and `Elektron.craft`). 100 % reproducible: speed change 2.0-2.5 m/s at
++0.01 s, part drift ~12 m, base root moved 34-81 m and turned 93-180 deg, base parts break off after a few seconds.
+
+**Ruled out (logged, runs 2026-11-25 21:11-22:27):**
+- collisions with the base: every overlapping new-part/base collider pair is ignored before the unpack (887 pairs, 0 not ignored);
+- the base moving on rails: root moved 0.000 m before the unpack;
+- part variants: `ModulePartVariants.UpdatePartPosition` moves nothing during the spawn;
+- stale orgPos/orgRot: every part's pristine pose (vessel + orgPos/orgRot) equals its real pose and every joint has 0 anchor
+  error right before the first physics step;
+- **KSPCF `AutoStrutDrift`**: with it switched off (test-only MM patch) the kick is identical (2.007 m/s, 11.9 m). The 14
+  autostruts (9 Rutherfords `ForceGrandparent` -> the port, `fuelTank.long` -> the port, ...) are rebuilt by stock
+  `Part.SecureAutoStruts` after the first physics step, from the already displaced poses (0 error at creation): they are a
+  consequence, not the cause;
+- no `ConfigurableJoint` of a new part loses its connected body.
+
+**What happens.** In the very first physics simulation step after the unpack (between the last `FixedUpdate` script, execution
+order +32000, and the first `WaitForFixedUpdate`), the two ReStock engine plates (`restock-engineplate-125-2`, the craft's root,
+and the mid-craft `EnginePlate5`) are teleported to about the **world origin** (the floating origin, which is next to the base's
+root): 3.1 m and 11.9 m, rigidbody velocity 0 (a constraint, not a push). Everything jointed to them is dragged after them at
+70-600 m/s, which is the kick.
+
+**Strongest lead.** At the unpack, `FindObjectsOfType<Joint>()` shows extra `ConfigurableJoint`s, **locked** (`Locked/Locked`),
+on GameObjects named `nflv-engine-rutherford-1(Clone) Drag Rendering Clone` (connected to `restock-engineplate-125-2`) and
+`nflv-engine-rutherford-vac-1(Clone) Drag Rendering Clone` (connected to `EnginePlate5`): drag-cube render clones of the
+engines that still carry a copy of the engine's attach joint, sitting at the render position near the world origin. The
+plates being pulled to exactly that point with zero velocity fits a locked joint to a clone. with-mod runs **KSPCF
+`DragCubeGeneration`**, which replaces stock drag-cube rendering; it logged `Creating drag cubes for part
+'nflv-engine-rutherford-1'` (x9) and `'nflv-engine-rutherford-vac-1'` while the new parts started (before the couple), and the
+clones evidently outlive the unpack. A Harmony postfix on stock `DragCubeSystem.SetupPartForRender` that strips joints from the
+clone did **not** help, most likely because KSPCF's generator does not go through it.
+
+**Next steps.**
+1. Decompile KSPCF `DragCubeGeneration` (`DOTNET_ROLL_FORWARD=Major ilspycmd -t KSPCommunityFixes.Performance.DragCubeGeneration`
+   or similar) and find where it clones the part, whether it removes `Joint`/`Rigidbody`, and when it destroys the clone.
+2. Confirm with a test-only MM patch `@KSP_COMMUNITY_FIXES:FINAL { @DragCubeGeneration = false }` (in a test-only mapped
+   folder; never edit the user's mod files): if the kick disappears, the cause is proven.
+3. Fix candidates: before unpacking, destroy (`DestroyImmediate`) every `Joint` whose GameObject name contains
+   `Drag Rendering Clone` and that is connected to a part of the vessel, or wait until no such clone exists before
+   `GoOffRails`; report the clone joint to KSPCF upstream.
