@@ -146,6 +146,31 @@ namespace KSPShipyard
             return s;
         }
 
+        public static readonly Color UpArrowColor = new Color(1f, 1f, 1f);
+
+        /// <summary>
+        /// An arrow in the port frame (origin at the port's node, +Y out along its axis) from the port pointing the design view's
+        /// up for the port's Build direction: along the port, up is out along the port's axis; sideways, it is the port frame's +Z
+        /// (the arrow starts just out from the port and runs across its axis).
+        /// </summary>
+        public static GameObject CreateUpArrow(bool sideways)
+        {
+            EnsureMaterials();
+            var root = new GameObject("KSPShipyard design up arrow");
+            const float len = 2.5f, head = 0.6f;
+            Vector3 tail, side;
+            Vector3 dir = sideways ? Vector3.forward : Vector3.up;
+            if (sideways) { tail = new Vector3(0, 0.6f, 0); side = Vector3.up; }
+            else { tail = new Vector3(0, 0.3f, 0); side = Vector3.forward; }
+            var tip = tail + dir * len;
+            var other = Vector3.Cross(dir, side).normalized;
+            var segs = new List<KeyValuePair<Vector3, Vector3>> { new KeyValuePair<Vector3, Vector3>(tail, tip) };
+            foreach (var w in new[] { side, -side, other, -other })
+                segs.Add(new KeyValuePair<Vector3, Vector3>(tip, tip - dir * head + w * head * 0.6f));
+            Strips(root, "up arrow", segs, 0.12f, new Color(UpArrowColor.r, UpArrowColor.g, UpArrowColor.b, 0.95f));
+            return root;
+        }
+
         /// <summary>Line segments as one mesh: two crossed thin quads per segment (visible from any side).</summary>
         private static void Strips(GameObject root, string name, List<KeyValuePair<Vector3, Vector3>> segs, float width, Color c)
         {

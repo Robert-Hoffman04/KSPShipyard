@@ -107,6 +107,9 @@ namespace KSPShipyard
         {
             buildSideways = !buildSideways;
             Debug.Log($"[{ShipyardVersion.Name}] port {part.partInfo.name}: build direction {(buildSideways ? "sideways" : "along the port")}");
+            // The shown build area's up arrow follows the setting.
+            if (ShipyardFlight.Instance != null && ShipyardFlight.Instance.ShownPort == this) ShipyardFlight.Instance.Refresh();
+            if (ShipyardEditorArea.Instance != null && ShipyardEditorArea.Instance.ShownPort == this) ShipyardEditorArea.Instance.RefreshSoon();
             UpdateEvents();
         }
 

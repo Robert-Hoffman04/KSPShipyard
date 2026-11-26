@@ -79,6 +79,14 @@ public partial class ShipyardDevDriver : MonoBehaviour
 
         IEnumerator Script()
         {
+            var bf12 = Bf12Spec();
+            if (bf12 != null)
+            {
+                SceneManager.sceneLoaded += OnSceneLoaded;
+                var r12 = Bugfix12(bf12);
+                while (r12.MoveNext()) yield return r12.Current;
+                yield break;
+            }
             var repro = ReproSpec();
             if (repro != null)
             {

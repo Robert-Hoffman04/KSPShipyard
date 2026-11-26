@@ -25,6 +25,8 @@ namespace KSPShipyard
         private string lastLogged;
         private string lastGeometryKey;
         private GameObject root;
+        private GameObject upArrow;
+        private bool upArrowSideways;
         private readonly List<Part> highlighted = new List<Part>();
 
         private void Awake() { Instance = this; }
@@ -138,6 +140,15 @@ namespace KSPShipyard
                 // Parented to the port part so it follows the vessel between refreshes.
                 root.transform.SetPositionAndRotation(Report.FramePosition, Report.FrameRotation);
             }
+            // The design view's up for the port's Build direction.
+            if (upArrow == null || upArrowSideways != ShownPort.buildSideways)
+            {
+                BuildAreaVisual.Destroy(upArrow);
+                upArrowSideways = ShownPort.buildSideways;
+                upArrow = BuildAreaVisual.CreateUpArrow(upArrowSideways);
+                upArrow.transform.SetParent(ShownPort.part.transform, false);
+            }
+            upArrow.transform.SetPositionAndRotation(Report.FramePosition, Report.FrameRotation);
         }
 
         private void RebuildMeshes()
@@ -179,9 +190,16 @@ namespace KSPShipyard
             root = null;
         }
 
+        private void ClearArrow()
+        {
+            BuildAreaVisual.Destroy(upArrow);
+            upArrow = null;
+        }
+
         private void ClearVisuals()
         {
             ClearMeshes();
+            ClearArrow();
             foreach (var p in highlighted) Unhighlight(p);
             highlighted.Clear();
             lastGeometryKey = null;

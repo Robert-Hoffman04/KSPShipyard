@@ -81,3 +81,8 @@ Use a copy of the save (e.g. `saves/<copy>/persistent.sfs` plus the craft in `sa
 own folder, and remove the flag file, the copy and the dev driver mapping afterwards.
 
 If loading hangs or KSP exits, read `state/root-upper/KSP.log` straight away.
+
+BF12 (`devdriver/Bugfix12.cs`): a flag file `shipyard-dev-bf12` in the KSP root holding `saveFolder|saveName|portPartName`
+makes the driver run only BF12 on that save (e.g. a copy of the save with the landed rover active): it spawns four placed
+ground markers, checks the build area's up arrow along the port and sideways (real clicks on the part menu), then opens the
+design view with real clicks, Exits, and measures the craft's speed and movement for 10 s, and the same after Begin.

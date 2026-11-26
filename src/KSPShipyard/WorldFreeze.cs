@@ -18,7 +18,7 @@ namespace KSPShipyard
     /// <item>Physics: Physics.autoSimulation off (no rigidbody, joint or collision step; velocities kept for the resume).</item>
     /// <item>Universal time and the planetarium: Planetarium.pause (UT doesn't advance, bodies don't move or turn).</item>
     /// <item>Loaded vessels: every script (Vessel, Part, PartModule, VesselModule, OrbitDriver, mods' components), Animation
-    /// and Animator in their hierarchies is disabled, and particle systems are paused: no part or module update, resource
+    /// and Animator on every part (each physical part is a root object in flight) is disabled, and particle systems are paused: no part or module update, resource
     /// flow, engine, converter, heat or animation runs.</item>
     /// <item>The flight frame: Krakensbane, FloatingOrigin and OrbitPhysicsManager are disabled (no frame shifts or packing).</item>
     /// </list>
@@ -62,7 +62,15 @@ namespace KSPShipyard
         private static void Hold(Vessel v)
         {
             if (v == null || !held.Add(v)) return;
-            foreach (var b in v.gameObject.GetComponentsInChildren<Behaviour>(true))
+            // Every part, not only the vessel's hierarchy: in flight each physical part is a root object of its own (Part.SetupRigidbody
+            // unparents it), so the vessel's hierarchy is only the root part and its physicsless children. Held that way, the other
+            // parts' modules ran on: the wheels' VehiclePhysics FixedUpdate kept calling AddForceAtPosition with physics off, and
+            // the forces of the whole session, accumulated, were applied in the first physics step after the thaw (a landed rover
+            // jumped and bounced). Each object is visited once (a part's hierarchy holds its physicsless children).
+            var roots = new List<GameObject> { v.gameObject };
+            foreach (var part in v.parts) if (part != null && part.gameObject != v.gameObject) roots.Add(part.gameObject);
+            foreach (var go in roots)
+            foreach (var b in go.GetComponentsInChildren<Behaviour>(true))
             {
                 if (b == null || !b.enabled) continue;
                 if (!(b is MonoBehaviour || b is Animation || b is Animator)) continue;
@@ -82,8 +90,9 @@ namespace KSPShipyard
                 b.enabled = false;
                 disabled.Add(b);
             }
-            foreach (var ps in v.gameObject.GetComponentsInChildren<ParticleSystem>(true))
-                if (ps != null && ps.isPlaying) { ps.Pause(false); paused.Add(ps); }
+            foreach (var go in roots)
+                foreach (var ps in go.GetComponentsInChildren<ParticleSystem>(true))
+                    if (ps != null && ps.isPlaying) { ps.Pause(false); paused.Add(ps); }
         }
 
         /// <summary>Each frame while hosted: nothing has thawed (a mod or stock code turning physics or the clock back on).</summary>

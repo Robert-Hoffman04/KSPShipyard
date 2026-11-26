@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.8
+
+- *Show build area* (in flight and in the stock VAB/SPH preview) also draws a white arrow from the build port pointing
+  the design view's up for the port's current *Build direction*; it turns when the setting is toggled.
+- Fixed: a landed craft on wheels or legs bounced around after the design view closed (Exit or Begin). The world
+  freeze held only the vessel's root part: in flight each physical part is its own root object, so the other parts'
+  modules kept running with physics off, and the wheels' suspension and tire forces piled up and were applied all at
+  once in the first physics step after the freeze. Every part of every loaded vessel is now held.
+- Test tooling: BF12 suite (`devdriver/Bugfix12.cs`, flag file `shipyard-dev-bf12`).
+
 ## 0.1.7
 
 - New marker type **Flood** (a third value of the Build Marker's *Marker type*, green light). Placed inside an enclosed

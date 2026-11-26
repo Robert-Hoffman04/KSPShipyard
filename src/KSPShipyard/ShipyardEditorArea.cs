@@ -24,6 +24,8 @@ namespace KSPShipyard
         public readonly List<GameObject> Visuals = new List<GameObject>();
 
         private float nextRefresh;
+        private GameObject upArrow;
+        private bool upArrowSideways;
         private string lastKey, lastLogged;
         private readonly List<Part> highlighted = new List<Part>();
 
@@ -117,8 +119,21 @@ namespace KSPShipyard
             }
             for (int i = 0; i < Visuals.Count && i < Reports.Count; i++)
                 if (Visuals[i] != null) Visuals[i].transform.SetPositionAndRotation(Reports[i].FramePosition, Reports[i].FrameRotation);
+            // The design view's up for the port's Build direction (also with no markers on the craft).
+            if (upArrow == null || upArrowSideways != ShownPort.buildSideways)
+            {
+                BuildAreaVisual.Destroy(upArrow);
+                upArrowSideways = ShownPort.buildSideways;
+                upArrow = BuildAreaVisual.CreateUpArrow(upArrowSideways);
+                upArrow.transform.SetParent(ShownPort.part.transform, false);
+            }
+            ShownPort.GetFrame(out var fp, out var fr);
+            upArrow.transform.SetPositionAndRotation(fp, fr);
             Highlight();
         }
+
+        /// <summary>Redraw on the next frame (the port's Build direction changed).</summary>
+        public void RefreshSoon() => nextRefresh = 0;
 
         private void Highlight()
         {
@@ -154,6 +169,8 @@ namespace KSPShipyard
         private void Clear()
         {
             ClearVisuals();
+            BuildAreaVisual.Destroy(upArrow);
+            upArrow = null;
             foreach (var p in highlighted) Unhighlight(p);
             highlighted.Clear();
             lastKey = null;
