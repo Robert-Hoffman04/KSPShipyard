@@ -62,7 +62,7 @@ career) saves, writes generated test craft and runs the suites in order:
 | M4c | M4c.cs | variants, B9PartSwitch, TweakScale, loading craft |
 | M5 | M5.cs | jobs, warp, switching, cancel and refund dialog |
 | M6 | M6.cs | spawning attached (200 parts, landed and orbit), release |
-| Bugfix 1 to 9, 11, 13 | Bugfix*.cs | regressions and features from the bug-fix passes (real mouse and keyboard); BF8 needs Kerbal Engineer Redux and Kerbalism in shipyard-dev; BF11 covers the Flood marker and building sideways; BF13 the Flood marker's Scan Volume on a cargo bay's inside wall |
+| Bugfix 1 to 9, 11, 13 | Bugfix*.cs | regressions and features from the bug-fix passes (real mouse and keyboard); BF8 needs Kerbal Engineer Redux and Kerbalism in shipyard-dev; BF11 covers the Flood marker and building sideways; BF13 the Flood marker's Scan Volume on a cargo bay's inside wall, in flight and the stock VAB, kept through F5/F9, a saved and loaded craft and its launch |
 | M7 | M7.cs | Ready-on-load, terrain hold, names, career end to end (with the M8 part-list sweep) |
 | M8 | M8.cs | marker models (VAB and flight), localisation sweep, materials, pruning, terrain-only check |
 
