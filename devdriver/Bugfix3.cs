@@ -131,6 +131,23 @@ public partial class ShipyardDevDriver
             yield return Wait(1, "screenshot");
         }
 
+        /// <summary>A screen point whose camera ray hits the part's own collider (a ring part's centre is empty), else its centre.</summary>
+        static Vector2 PointOnPart(Part p)
+        {
+            var cam = EditorHost.Hosting && FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : EditorLogic.fetch.editorCamera;
+            Vector2 c = cam.WorldToScreenPoint(p.transform.position);
+            var cols = p.GetComponentsInChildren<Collider>().Where(x => x.enabled && !x.isTrigger).ToArray();
+            for (int r = 0; r <= 300; r += 10)
+                for (int a = 0; a < 360; a += r == 0 ? 360 : 30)
+                {
+                    var dir = new Vector2(Mathf.Cos(a * Mathf.Deg2Rad), Mathf.Sin(a * Mathf.Deg2Rad));
+                    bool Hits(Vector2 q) => Physics.Raycast(cam.ScreenPointToRay(q), out var hit, 5000f, ~0, QueryTriggerInteraction.Ignore) && cols.Contains(hit.collider);
+                    // Well inside the part, not on its edge: the next point out along the same line must hit it too.
+                    if (Hits(c + dir * r) && Hits(c + dir * (r + 20))) return c + dir * (r + 10);
+                }
+            return c;
+        }
+
         /// <summary>Drop the held part unattached (real click on empty space), then a real click on it picks it up again.</summary>
         IEnumerator DropAndRepick(string M, string tag, EditorRef res)
         {
@@ -146,11 +163,10 @@ public partial class ShipyardDevDriver
             L(M + " " + tag + ": dropped " + dropped + " (loose part opacity " + dropOpacity + ")");
             Shot("bf3-" + tag + "-dropped-loose");
             yield return Wait(1, "screenshot");
-            if (held != null) yield return OsClick(FlightCamera.fetch != null && EditorHost.Hosting ? WorldToScreen(held.transform.position)
-                : (Vector2)EditorLogic.fetch.editorCamera.WorldToScreenPoint(held.transform.position), false);
+            if (held != null) yield return OsClick(PointOnPart(held), false);
             for (int i = 0; i < 10; i++) yield return null;
             res.repick = dropped && EditorLogic.SelectedPart == held;
-            L(M + " " + tag + ": loose part at screen " + (EditorHost.Hosting ? WorldToScreen(held.transform.position) : (Vector2)EditorLogic.fetch.editorCamera.WorldToScreenPoint(held.transform.position))
+            L(M + " " + tag + ": loose part at screen " + PointOnPart(held)
                 + ", selected now " + (EditorLogic.SelectedPart != null ? EditorLogic.SelectedPart.partInfo.name : "none") + ", state " + EditorLogic.fetch.EditorConstructionMode);
             L(M + " " + tag + ": real click on the loose part picks it up again: " + res.repick);
             if (EditorLogic.SelectedPart != null) { EditorPartList.Instance.TapBackground(); for (int i = 0; i < 10; i++) yield return null; }

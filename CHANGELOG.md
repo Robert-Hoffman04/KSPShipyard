@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.5
+
+- The flight UI takes clicks again after the design view closes (Exit or Begin): action group toggles, time warp and
+  the other flight buttons stayed disabled for the rest of the session, because UGUI kept the cached "not
+  interactable" state of the CanvasGroup the design view had used to hide them.
+- Intake resources are not construction materials: any resource a part's `ModuleResourceIntake` collects (stock
+  `IntakeAir`, CRP's `IntakeAtm`, ...) is left out of the cost, the missing-material checks, charging and refunds.
+  Setting: `ignoreIntakeResources` in `KSPShipyard.cfg`. A resource named by a `MATERIAL` node is never ignored.
+- A job that completes during time warp no longer spawns its craft in the same frame: the craft is placed once the
+  construction craft has been off rails at 1x for 2 seconds, so it is not kicked (and blown apart) by the unpack
+  after on-rails warp.
+- Performance with large designs and bases: the design check runs on change (otherwise once a second) with a
+  bounding-sphere broad phase and no per-check allocations, highlights change only when needed, the flight-UI and
+  icon-lighting scans no longer search every object every second, and the editor's pause flag is set without
+  reflection. A 200-part design runs as smoothly as flight.
+- Test tooling: BF9 suite (real clicks on the flight UI action-group toggles after Exit, Begin and a spawn, intake costs,
+  200-part frame times, spawns after high warp landed and in orbit). BF3's loose-part re-pick clicks a point on the
+  part's own collider (a ring part's centre is empty).
+
 ## 0.1.4
 
 - The re-root tool works on a detached or held subassembly in the design view (a merged craft or subassembly not yet

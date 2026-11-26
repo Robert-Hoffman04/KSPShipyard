@@ -268,6 +268,10 @@ A job costs the sum of:
    internal state, e.g. Kerbalism's processes (`_FuelCell`): they are left out of the cost, the
    missing-material checks, charging and refunds (`ignoreHiddenResources = true`; more by name with
    `IGNORE_RESOURCE { name = ... }`). User report, 2026-11-25.
+   Intake resources (any resource a part's `ModuleResourceIntake` collects, such as `IntakeAir`
+   or CRP's `IntakeAtm`) are not materials either: an intake's buffer refills itself
+   (`ignoreIntakeResources = true`). A resource named by a `MATERIAL` node is never ignored.
+   User report, 2026-11-25.
 3. **Non-transferable resources (user decision, 2026-11-24):** "Solid Fuel should be handled
    separately from most resources, since in stock KSP it's not transferable or manufacturable
    on site. Just use twice that amount of Ore for now."
@@ -327,7 +331,9 @@ A job costs the sum of:
 - **Progress:** `done += rate · (UT − lastUT)`. It's applied when the scenario loads and every
   few seconds while running, so time warp and absence both count.
 - **Completed:**
-  - If the construction craft is loaded, time warp is cancelled and the craft spawns (§10).
+  - If the construction craft is loaded, time warp is cancelled and the craft spawns (§10)
+    once the construction craft has been off rails at 1x for 2 seconds (a craft unpacked
+    straight after on-rails warp gets a velocity kick). User report, 2026-11-25.
   - Otherwise the job becomes **Ready** and spawns the next time the construction craft loads.
 - **Build port during a job:** it can't dock.
 

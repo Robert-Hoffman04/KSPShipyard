@@ -31,7 +31,6 @@ public partial class ShipyardDevDriver
         }
 
         static string UiPath(Transform t) { var p = t.name; for (var c = t.parent; c != null; c = c.parent) p = c.name + "/" + p; return p; }
-        static bool WarpPath(Transform t) { for (var c = t; c != null; c = c.parent) if (c.name.IndexOf("warp", StringComparison.OrdinalIgnoreCase) >= 0) return true; return false; }
 
         static string GroupChain(GameObject g)
         {
@@ -69,19 +68,31 @@ public partial class ShipyardDevDriver
                 v.ActionGroups.SetGroup(g, before);
                 yield return Wait(0.5f, "restore");
             }
-            // The time warp controls: every clickable control under a "warp" object of the flight UI (the rate arrows).
-            var warpButtons = FindObjectsOfType<UnityEngine.UI.Selectable>().Where(x => x.isActiveAndEnabled && WarpPath(x.transform)).ToList();
-            L(tag + " warp controls: [" + string.Join(", ", warpButtons.Select(x => UiPath(x.transform) + "@" + ScreenCenter(x.gameObject)).ToArray()) + "]");
-            foreach (var wb in warpButtons)
+            // The time warp rate arrows (stock UITimeWarpController.buttons; index 1 = the first arrow, 5x).
+            var twcs = Resources.FindObjectsOfTypeAll<KSP.UI.UITimeWarpController>().Where(x => x != null && x.gameObject.scene.IsValid()).ToList();
+            L(tag + " warp controllers: [" + string.Join(", ", twcs.Select(x => UiPath(x.transform) + (x.isActiveAndEnabled ? "" : " (inactive)") + " buttons " + (x.buttons == null ? "null" : string.Join("/", x.buttons.Select(b => b == null ? "null" : b.name + (b.isActiveAndEnabled ? "" : "-off")).ToArray()))).ToArray()) + "]");
+            var arrow = twcs.Where(x => x.buttons != null && x.buttons.Length > 1 && x.buttons[1] != null && x.buttons[1].isActiveAndEnabled).Select(x => x.buttons[1]).FirstOrDefault();
+            if (arrow == null)
             {
-                var at = ScreenCenter(wb.gameObject);
-                if (at.x < 0 || at.y < 0 || at.x > Screen.width || at.y > Screen.height) continue;
-                L(tag + " warp " + wb.name + ": at " + at + " hits " + UiHits(at) + "; interactable " + wb.IsInteractable() + "; groups " + GroupChain(wb.gameObject));
+                foreach (var x in twcs) { var t = x.transform; while (t.parent != null && !t.parent.gameObject.activeInHierarchy) t = t.parent; L(tag + " warp controller " + UiPath(x.transform) + ": activeSelf " + x.gameObject.activeSelf + ", topmost inactive " + UiPath(t) + " (activeSelf " + t.gameObject.activeSelf + ")"); }
+                var tf = FindObjectsOfType<UnityEngine.UI.Selectable>().Where(x => x.isActiveAndEnabled && UiPath(x.transform).Contains("/TimeFrame/")).ToList();
+                L(tag + " active controls in the time frame: [" + string.Join(", ", tf.Select(x => UiPath(x.transform) + "@" + ScreenCenter(x.gameObject) + " hits " + UiHits(ScreenCenter(x.gameObject))).ToArray()) + "]");
+                L(tag + " warp arrows: not found");
+            }
+            else
+            {
+                MoveCursor(ScreenCenter(arrow.gameObject));
+                yield return Wait(1, "warp hover");
+                var at = ScreenCenter(arrow.gameObject);
+                string hits = UiHits(at);
+                L(tag + " warp arrow " + UiPath(arrow.transform) + ": at " + at + " hits " + hits + "; interactable " + arrow.IsInteractable() + "; groups " + GroupChain(arrow.gameObject));
                 yield return OsClick(at, false);
                 yield return Wait(1.5f, "warp");
                 int idx = TimeWarp.CurrentRateIndex;
-                L(tag + " warp " + wb.name + ": rate index " + idx + " (" + TimeWarp.CurrentRate + "x)");
-                if (idx > 0) { reacted.Add("Warp"); TimeWarp.SetRate(0, true); yield return Wait(1.5f, "1x"); break; }
+                L(tag + " warp arrow: rate index " + idx + " (" + TimeWarp.CurrentRate + "x)");
+                if (idx > 0 && !hits.StartsWith("[]")) reacted.Add("Warp");
+                TimeWarp.SetRate(0, true);
+                yield return Wait(1.5f, "1x");
             }
             var morning = FindObjectsOfType<UIWarpToNextMorning>().FirstOrDefault(x => x.isActiveAndEnabled);
             var mb = morning != null ? morning.GetComponentInChildren<UnityEngine.UI.Button>() : null;
@@ -104,6 +115,23 @@ public partial class ShipyardDevDriver
                 Check(expect.Count > 0 && expect.All(reacted.Contains), tag + ": the flight UI takes real clicks (reacted [" + string.Join(", ", reacted.ToArray()) + "], as before the design view [" + string.Join(", ", expect.ToArray()) + "])");
         }
 
+        /// <summary>A real click on the editor's Exit button; a second real click if the first was lost (logged).</summary>
+        IEnumerator ClickExit(string tag)
+        {
+            for (int attempt = 1; attempt <= 2 && EditorHost.Hosting; attempt++)
+            {
+                yield return FocusKsp();
+                var at = ScreenCenter(EditorLogic.fetch.exitBtn.gameObject);
+                L(tag + ": real click " + attempt + " on Exit at " + at + " hits " + UiHits(at) + "; interactable " + EditorLogic.fetch.exitBtn.IsInteractable()
+                    + "; locks [" + string.Join(", ", InputLockManager.lockStack.Keys.ToArray()) + "]");
+                yield return OsClick(at, false);
+                float t = Time.realtimeSinceStartup;
+                while (EditorHost.Hosting && Time.realtimeSinceStartup - t < 8) yield return new WaitForSecondsRealtime(0.25f);
+                if (EditorHost.Hosting) L(tag + ": Exit click " + attempt + " did not close the design view");
+            }
+            yield return WaitClosed(tag);
+        }
+
         static float bf9CheckMs; static FrameStats bf9Busy;
 
         sealed class FrameStats { public float mean, p95, max; public int frames, over50, gc; public override string ToString() => $"{frames} frames, mean {mean:F1} ms, p95 {p95:F1} ms, max {max:F1} ms, {over50} over 50 ms, {gc} GC"; }
@@ -123,6 +151,8 @@ public partial class ShipyardDevDriver
         /// <summary>Completes the job while the game is at high time warp (the job's last work done at warp) and waits for the spawn.</summary>
         IEnumerator CompleteAtWarp(ShipyardJob job, int rate)
         {
+            yield return FocusKsp();
+            L("  locks before the warp [" + string.Join(", ", InputLockManager.lockStack.Keys.ToArray()) + "]");
             job.WorkDone = Math.Max(0, job.WorkRequired - Math.Max(job.Rate, 1) * 3);   // three game hours of work left
             TimeWarp.SetRate(rate, true);
             float t0 = Time.realtimeSinceStartup;
@@ -130,7 +160,14 @@ public partial class ShipyardDevDriver
             while (job.State != JobState.Ready && Time.realtimeSinceStartup - t0 < 60)
             {
                 yield return null;
-                if (Time.realtimeSinceStartup > beat) { beat = Time.realtimeSinceStartup + 1; L("  job " + job.ShipName + " " + (job.Fraction * 100).ToString("F1") + "% at " + TimeWarp.CurrentRate + "x"); }
+                if (Time.realtimeSinceStartup > beat)
+                {
+                    beat = Time.realtimeSinceStartup + 1;
+                    L("  job " + job.ShipName + " " + (job.Fraction * 100).ToString("F1") + "% at " + TimeWarp.CurrentRate + "x");
+                    // Something else (a mod's warp stop) dropped the warp before the job completed: warp again, so the job's
+                    // last work is still done at high warp.
+                    if (job.State != JobState.Ready && TimeWarp.CurrentRateIndex < rate) { L("  warp dropped to " + TimeWarp.CurrentRate + "x before the job completed; warping again"); TimeWarp.SetRate(rate, true); }
+                }
             }
             L("job " + job.ShipName + ": " + job.State + " at warp " + TimeWarp.CurrentRate + "x");
             t0 = Time.realtimeSinceStartup;
@@ -159,7 +196,8 @@ public partial class ShipyardDevDriver
             yield return MeasureFrames(8, flightFrames);
             L(M + " frames in flight: " + flightFrames);
             yield return FlightUiClicks(M + " flight UI before the design view", baseline, null);
-            Check(baseline.Count >= 4, M + " flight UI: real clicks work before the design view ([" + string.Join(", ", baseline.ToArray()) + "])");
+            // The time warp arrows are not shown for this yard (UITimeWarpController inactive), so they are logged, not required.
+            Check(baseline.Count >= 5, M + " flight UI: real clicks work before the design view ([" + string.Join(", ", baseline.ToArray()) + "])");
 
             // ---------------- item 3: intake resources are no construction materials; item 5: Exit
             Step(M + " intake");
@@ -179,8 +217,7 @@ public partial class ShipyardDevDriver
                 M + " intake: the intake's " + (intake != null ? string.Join("/", intake.Resources.Cast<PartResource>().Select(r => r.resourceName).ToArray()) : "-") + " is not in the cost or the missing-material checks (total [" + Fmt(ds.Cost.Total) + "])");
             Shot("bf9-intake-cost");
             yield return Wait(0.5f, "shot");
-            yield return OsClick(ScreenCenter(el.exitBtn.gameObject), false);
-            yield return WaitClosed(M + " exit");
+            yield return ClickExit(M + " exit");
             yield return Wait(3, "flight back");
             yield return FlightUiClicks(M + " flight UI after Exit", after, baseline);
 
@@ -216,8 +253,7 @@ public partial class ShipyardDevDriver
             bf9CheckMs = checkMs; bf9Busy = busyFrames;
             Shot("bf9-hosted-tower");
             yield return Wait(0.5f, "shot");
-            yield return OsClick(ScreenCenter(EditorLogic.fetch.exitBtn.gameObject), false);
-            yield return WaitClosed(M + " tower exit");
+            yield return ClickExit(M + " tower exit");
             yield return Wait(3, "flight back");
 
             // ---------------- item 1 (and item 5 after Begin): an engine plate on its bottom node, completed at high warp, landed
