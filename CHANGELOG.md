@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.9
+
+- Fixed: a craft with engine plates (the reporter's Elektron, NFLV Rutherfords on a ReStock engine plate) jerked the base
+  and broke it apart when it was placed. When the new parts start, B9PartSwitch has their drag cubes rendered again, and
+  both stock and KSPCF render them on a temporary copy of the live part at the world origin that still has the part's
+  rigidbody and its locked joint to the real parent; a physics step while the copy existed pulled the engine plates to
+  the world origin. During a spawn these copies now lose their joints before every physics step, and the craft is joined
+  and unpacked only after the drag cubes are done. Verified on the reporter's 325-part Minmus base (BF10): part drift
+  11.9 m -> 0.004 m, base root moved 36 m / 97 deg -> 0.002 m / 0 deg, no parts lost (before: the base broke up).
+
 ## 0.1.8
 
 - *Show build area* (in flight and in the stock VAB/SPH preview) also draws a white arrow from the build port pointing

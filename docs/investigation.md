@@ -108,7 +108,7 @@ ilspycmd -t EditorLogic $M/Assembly-CSharp.dll -r $M > ref-decomp/EditorLogic.cs
   - Forum reports include stakes not registering, and a freeze when launching from an orbital
     dock. Spawn physics is a known hard area.
 
-## Open: spawn jerk on clipped autostrutted parts
+## Resolved: spawn jerk on clipped autostrutted parts (drag rendering clones)
 
 Reported against 0.1.5 (bug A, tabled in 0.1.6): a craft built on the user's base (`Mun Fuel Factory`, 325 parts, landed
 PRELAUNCH on Minmus; Elektron design, 47 parts, root `restock-engineplate-125-2` on the NFC `truss-circular-docking-01` port,
@@ -137,7 +137,7 @@ and the mid-craft `EnginePlate5`) are teleported to about the **world origin** (
 root): 3.1 m and 11.9 m, rigidbody velocity 0 (a constraint, not a push). Everything jointed to them is dragged after them at
 70-600 m/s, which is the kick.
 
-**Strongest lead.** At the unpack, `FindObjectsOfType<Joint>()` shows extra `ConfigurableJoint`s, **locked** (`Locked/Locked`),
+**Lead (confirmed).** At the unpack, `FindObjectsOfType<Joint>()` shows extra `ConfigurableJoint`s, **locked** (`Locked/Locked`),
 on GameObjects named `nflv-engine-rutherford-1(Clone) Drag Rendering Clone` (connected to `restock-engineplate-125-2`) and
 `nflv-engine-rutherford-vac-1(Clone) Drag Rendering Clone` (connected to `EnginePlate5`): drag-cube render clones of the
 engines that still carry a copy of the engine's attach joint, sitting at the render position near the world origin. The
@@ -147,11 +147,28 @@ plates being pulled to exactly that point with zero velocity fits a locked joint
 clones evidently outlive the unpack. A Harmony postfix on stock `DragCubeSystem.SetupPartForRender` that strips joints from the
 clone did **not** help, most likely because KSPCF's generator does not go through it.
 
-**Next steps.**
-1. Decompile KSPCF `DragCubeGeneration` (`DOTNET_ROLL_FORWARD=Major ilspycmd -t KSPCommunityFixes.Performance.DragCubeGeneration`
-   or similar) and find where it clones the part, whether it removes `Joint`/`Rigidbody`, and when it destroys the clone.
-2. Confirm with a test-only MM patch `@KSP_COMMUNITY_FIXES:FINAL { @DragCubeGeneration = false }` (in a test-only mapped
-   folder; never edit the user's mod files): if the kick disappears, the cause is proven.
-3. Fix candidates: before unpacking, destroy (`DestroyImmediate`) every `Joint` whose GameObject name contains
-   `Drag Rendering Clone` and that is connected to a part of the vessel, or wait until no such clone exists before
-   `GoOffRails`; report the clone joint to KSPCF upstream.
+**Resolved in 0.1.9 (cause proven).** The Rutherfords (NFLV) carry a B9PartSwitch mesh switch; when they start in flight
+B9PartSwitch refreshes their drag cubes (`ModuleB9PartSwitch.RecalculateDragCubes` -> `DragCubeSystem.SetupDragCubeCoroutine`
+on the live part). Both KSPCF `DragCubeGeneration` (`RenderDragCubesOnCopy`) and stock (`RenderDragCubesCoroutine` /
+`SetupPartForRender`) render on `Object.Instantiate(livePart, Vector3.zero, ...)`: a copy at the world origin that keeps the
+part's `Rigidbody` and its attach `ConfigurableJoint` (locked, `connectedBody` = the real parent's rigidbody). Neither removes
+them; the copy lives for a frame per cube (KSPCF `DestroyImmediate` at the end; stock deferred `Destroy`). Any physics step
+while it exists pulls the real parent (the engine plates) to the world origin. Disabling KSPCF `DragCubeGeneration`
+(test-only MM patch) did **not** remove the kick (2.60 m/s, 11.8 m) because stock does the same thing.
+
+Fix (`ShipyardSpawner`): during a spawn, a `TimingManager` FixedUpdate hook at `BetterLateThanNever` (just before each physics
+step) removes every `Joint` on a GameObject named `* Drag Rendering Clone` and makes its rigidbody kinematic with no
+collisions; and after the new parts start the spawner waits (up to 5 s) until no clone is left before coupling and unpacking.
+Run on the reporter's base (BF10, with-mod): 10 clone joints removed (9 to `restock-engineplate-125-2`, 1 to `EnginePlate5`,
+all clones at (0,0,0)), drag cubes done 0.2 s after the parts started.
+
+| BF10 on the reporter's base | speed change | part drift | base root | parts / breaks |
+|---|---|---|---|---|
+| 0.1.8 | 2.005 m/s | 11.94 m | 36.1 m, 96.7 deg | base breaks up at +8 s (372 -> 86 parts) |
+| 0.1.8, KSPCF DragCubeGeneration off | 2.60 m/s | 11.84 m | 60.0 m, 116.5 deg | 109 parts lost |
+| 0.1.9 | 0.148 m/s | 0.0036 m | 0.002 m, 0.00 deg | 372 parts, 0 deaths, 0 joint breaks, ground speed 0.000 m/s at +1-10 s |
+
+The remaining 0.15 m/s peak is not a kick: in the first 10 physics steps after the unpack the speed change stays at
+0.001-0.013 m/s and the parts moving fastest relative to the root are the base's own (`Benjee10.base.HDU.attic`,
+`nflv-docking-5-1`, 0.2-0.4 m/s), not the new parts; it builds up later as the 325-part base settles on its joints. BF10's
+strict 0.1 m/s check still reports it.

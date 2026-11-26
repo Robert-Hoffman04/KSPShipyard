@@ -165,6 +165,8 @@ namespace KSPShipyard
             Last = res;
             if (!CanSpawn(job, out var portPart, out string why)) { res.Message = why; Log("not spawned: " + why); yield break; }
             Busy = true;
+            cloneJointsStripped = 0;
+            TimingManager.FixedUpdateAdd(TimingManager.TimingStage.BetterLateThanNever, StripDragClones);
             var e = SpawnInner(job, portPart, res);
             while (true)
             {
@@ -174,6 +176,8 @@ namespace KSPShipyard
                 if (!more) break;
                 yield return e.Current;
             }
+            TimingManager.FixedUpdateRemove(TimingManager.TimingStage.BetterLateThanNever, StripDragClones);
+            if (cloneJointsStripped > 0) Log("drag rendering clones: " + cloneJointsStripped + " joint(s) removed during the spawn");
             Busy = false;
             if (!res.Ok && string.IsNullOrEmpty(res.Message)) res.Message = "failed";
             // Not placed (terrain hold or an error): the job stays Ready and is tried again the next time the craft loads.
@@ -247,6 +251,13 @@ namespace KSPShipyard
                 float t0 = Time.realtimeSinceStartup;
                 while (ship.parts.Any(p => p != null && !p.started) && Time.realtimeSinceStartup - t0 < 20) { Place(); yield return null; }
                 if (ship.parts.Any(p => p == null || !p.started)) { res.Message = "the new parts did not start"; yield break; }
+                // Drag cubes the new parts render as they start (B9PartSwitch's refresh, KSPCF DragCubeGeneration) are done on
+                // temporary copies of the live parts: let them finish (and go) before the craft joins the vessel and unpacks.
+                float t2 = Time.realtimeSinceStartup;
+                int clones = DragClones();
+                if (clones > 0) Log(clones + " drag rendering clone(s) present; waiting for the drag cubes");
+                while (DragClones() > 0 && Time.realtimeSinceStartup - t2 < 5) { Place(); yield return null; }
+                if (clones > 0) Log(string.Format(CultureInfo.InvariantCulture, "drag cubes done after {0:F2} s; clones left {1}", Time.realtimeSinceStartup - t2, DragClones()));
                 Place();
 
                 // 6. Node to node: the root's node and the port's node point at each other, then Couple.
@@ -313,6 +324,7 @@ namespace KSPShipyard
             double e0 = Energy();
             float t1 = Time.realtimeSinceStartup;
             bool landedWatch = wasLandedForWatch(vessel);
+            int steps = 0;
             while (Time.realtimeSinceStartup - t1 < WatchSeconds)
             {
                 yield return new WaitForFixedUpdate();
@@ -322,6 +334,13 @@ namespace KSPShipyard
                 if (el < 3f) res.UnignoredPairs += IgnoreOverlaps(vessel, res.Parts, null);
                 if (landedWatch) { res.MaxRootMove = Mathf.Max(res.MaxRootMove, RootMove()); res.MaxRootTurn = Mathf.Max(res.MaxRootTurn, RootTurn()); }
                 var dv = vessel.LandedOrSplashed ? ((Vector3)vessel.srf_velocity - v0).magnitude : (float)(System.Math.Abs(Energy() - e0) / System.Math.Max(1, vessel.obt_speed));
+                if (++steps <= 10)
+                {
+                    Part fast = null; float fv = 0;
+                    foreach (var p in vessel.parts) if (p != null && p.rb != null) { float m = (p.rb.velocity - (Vector3)vessel.rootPart.rb.velocity).magnitude; if (m > fv) { fv = m; fast = p; } }
+                    Log(string.Format(CultureInfo.InvariantCulture, "watch step {0}: speed change {1:F3} m/s, root moved {2:F4} m; fastest part relative to the root: {3} {4:F3} m/s{5}",
+                        steps, dv, RootMove(), fast != null ? fast.partInfo.name : "-", fv, fast != null && res.Parts.Contains(fast) ? " (new)" : ""));
+                }
                 if (dv > res.MaxSpeedChange + 0.05f) Log(string.Format(CultureInfo.InvariantCulture, "watch +{0:F2} s: speed change {1:F3} m/s (surface speed {2:F3}, {3})", Time.realtimeSinceStartup - t1, dv, vessel.srfSpeed, vessel.situation));
                 res.MaxSpeedChange = Mathf.Max(res.MaxSpeedChange, dv);
                 foreach (var kv in rel)
@@ -336,6 +355,40 @@ namespace KSPShipyard
             res.Message = string.Format(CultureInfo.InvariantCulture, "{0} part(s) on '{1}' ({2}); over {3:F1} s: speed change {4:F4} m/s, part drift {5:F4} m, parts lost {6}, root moved {7:F3} m turned {8:F2} deg, overlapping pairs not ignored {9}",
                 res.Parts.Count, vessel.vesselName, vessel.situation, res.WatchSeconds, res.MaxSpeedChange, res.MaxPartDrift, res.PartsLost, res.MaxRootMove, res.MaxRootTurn, res.UnignoredPairs);
             ShipyardScenario.Notify(Loc.T("#KSPShipyard_ReadyOnPort", job.ShipName));
+        }
+
+        private const string DragCloneSuffix = " Drag Rendering Clone";
+        private static int cloneJointsStripped;
+
+        /// <summary>Drag rendering clones (temporary part copies of the drag cube renderer) that still exist.</summary>
+        private static int DragClones()
+        {
+            int n = 0;
+            foreach (var rb in Object.FindObjectsOfType<Rigidbody>()) if (rb != null && rb.name.EndsWith(DragCloneSuffix)) n++;
+            return n;
+        }
+
+        /// <summary>
+        /// KSPCF's DragCubeGeneration (which B9PartSwitch's in-flight drag cube refresh goes through) renders a part's drag cubes
+        /// on an <c>Instantiate</c> copy of the live part at the world origin and keeps it for a frame per cube. The copy keeps
+        /// the part's rigidbody and its attach joint, locked and connected to the real parent's rigidbody, so while it exists
+        /// physics pulls the real parent to the world origin (the spawn jerk). Run just before each physics step while a craft
+        /// is placed: the clones lose their joints and their rigidbodies stop taking part.
+        /// </summary>
+        private static void StripDragClones()
+        {
+            foreach (var rb in Object.FindObjectsOfType<Rigidbody>())
+            {
+                if (rb == null || !rb.name.EndsWith(DragCloneSuffix)) continue;
+                foreach (var j in rb.GetComponents<Joint>())
+                {
+                    if (cloneJointsStripped < 12) Log(string.Format(CultureInfo.InvariantCulture, "drag rendering clone '{0}' at {1}: removing its {2} to '{3}'",
+                        rb.name, rb.position, j.GetType().Name, j.connectedBody != null ? j.connectedBody.name : "nothing"));
+                    Object.DestroyImmediate(j); cloneJointsStripped++;
+                }
+                rb.isKinematic = true;
+                rb.detectCollisions = false;
+            }
         }
 
         private static bool wasLandedForWatch(Vessel v) => v != null && v.LandedOrSplashed;
