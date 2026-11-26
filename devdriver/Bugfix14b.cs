@@ -148,14 +148,30 @@ public partial class ShipyardDevDriver
                 Vector3 side = Vector3.ProjectOnPlane(v.transform.right, up).normalized;
                 Vector3 target = v.transform.position + side * 8f;
                 if (Physics.Raycast(target + up * 40f, -up, out var hit, 200f, 1 << 15)) target = hit.point;
-                ev.SetPosition(target + up * 0.5f); ev.SetWorldVelocity(Vector3d.zero);
+                ev.SetPosition(target + up * 1.2f); ev.SetWorldVelocity(Vector3d.zero);
                 ev.SetRotation(Quaternion.LookRotation(Vector3.ProjectOnPlane(-side, up), up));
                 L("  kerbal moved to the pad beside the yard");
             }
             yield return Wait(4, "kerbal lands");
             t0 = Time.realtimeSinceStartup;
             while (Time.realtimeSinceStartup - t0 < 40 && FlightGlobals.ActiveVessel?.evaController != null && !FlightGlobals.ActiveVessel.evaController.fsm.currentStateName.Contains("idle")) yield return Wait(0.5f, "kerbal stands");
-            L("  kerbal state " + FlightGlobals.ActiveVessel?.evaController?.fsm.currentStateName);
+            {
+                var ec = FlightGlobals.ActiveVessel?.evaController;
+                var av = FlightGlobals.ActiveVessel;
+                L("  kerbal state " + ec?.fsm.currentStateName + ", landed " + av?.Landed + ", speed " + av?.srfSpeed.ToString("F2") + ", packed " + av?.packed + ", kinematic " + av?.rootPart?.rb?.isKinematic + ", rb v " + av?.rootPart?.rb?.velocity.magnitude.ToString("F2") + ", timeScale " + Time.timeScale + ", t at state " + ec?.fsm.TimeAtCurrentState.ToString("F1") + ", canRecover " + HarmonyLib.AccessTools.Field(typeof(KerbalEVA), "canRecover")?.GetValue(ec));
+                if (av != null && av.packed) { L("  kerbal packed: off rails"); av.GoOffRails(); yield return Wait(4, "off rails"); L("  kerbal state " + ec?.fsm.currentStateName); }
+                if (ec != null && ec.isRagdoll)
+                {
+                    // a teleported kerbal may stay ragdolled; stand it up (the test is about the inventory, not the fall)
+                    L("  kerbal still ragdolled: standing it up");
+                    ec.fsm.StartFSM(ec.st_idle_gr);
+                    ec.isRagdoll = false;
+                    yield return Wait(3, "kerbal stands");
+                }
+                t0 = Time.realtimeSinceStartup;
+                while (Time.realtimeSinceStartup - t0 < 15 && FlightGlobals.ActiveVessel != null && !FlightGlobals.ActiveVessel.Landed) yield return Wait(0.5f, "kerbal landed");
+                L("  kerbal state " + ec?.fsm.currentStateName + ", landed " + FlightGlobals.ActiveVessel?.Landed + ", situation " + FlightGlobals.ActiveVessel?.situation);
+            }
             var kv = FlightGlobals.ActiveVessel;
             Check(kv != null && kv.isEVA, M + ": the engineer is out on EVA (" + (kv != null ? kv.vesselName + " " + kv.situation : "none") + ")");
             if (kv == null || !kv.isEVA) yield break;
@@ -187,11 +203,23 @@ public partial class ShipyardDevDriver
             UnityEngine.UI.Button place = null;
             if (kw != null)
             {
+                // expand a collapsed Inventory group with a real click on its header
+                var collapsedF = HarmonyLib.AccessTools.Field(typeof(UIPartActionGroup), "isContentCollapsed");
+                var btnF = HarmonyLib.AccessTools.Field(typeof(UIPartActionGroup), "button");
+                foreach (var g in kw.GetComponentsInChildren<UIPartActionGroup>(true))
+                {
+                    if (!(bool)collapsedF.GetValue(g) || g.GetComponentInChildren<UIPartActionInventory>(true) == null) continue;
+                    L("  expanding the collapsed inventory group (real click)");
+                    yield return OsClick(ScreenCenter(((UnityEngine.UI.Button)btnF.GetValue(g)).gameObject), false);
+                    yield return Wait(1, "expanded");
+                    if ((bool)collapsedF.GetValue(g)) { L("  header click did not expand; expanding directly"); g.Expand(); yield return Wait(1, "expanded"); }
+                }
                 var btns = kw.GetComponentsInChildren<UnityEngine.UI.Button>(false).ToList();
                 L("  kerbal menu buttons: " + string.Join(", ", btns.Select(b => b.name).Distinct().ToArray()));
                 place = btns.FirstOrDefault(b => b.name.IndexOf("place", StringComparison.OrdinalIgnoreCase) >= 0 && b.interactable);
             }
-            if (place != null) yield return OsClick(ScreenCenter(place.gameObject), false);
+            bool placeClicked = place != null;
+            if (placeClicked) yield return OsClick(ScreenCenter(place.gameObject), false);
             else { L("  no place button found; deploying the slot directly"); inv.DeployInventoryItem(slot); }
             yield return Wait(2, "placing");
             var pending = HarmonyLib.AccessTools.Field(typeof(ModuleInventoryPart), "placementPendingIndex");
@@ -210,7 +238,15 @@ public partial class ShipyardDevDriver
             var front = kv.rootPart.transform.position + kv.transform.forward * 1.5f;
             var fsp = fcam.WorldToScreenPoint(front);
             Vector2 clickAt = fsp.z > 0 && fsp.x > 0 && fsp.x < Screen.width && fsp.y > 0 && fsp.y < Screen.height ? (Vector2)fsp : new Vector2(Screen.width * 0.6f, Screen.height * 0.3f);
-            yield return OsClick(clickAt, false);
+            // stock: "[Space]: to place the part" (real key)
+            yield return Wait(1, "preview");
+            {
+                System.Func<string, object> F = n => HarmonyLib.AccessTools.Field(typeof(ModuleInventoryPart), n)?.GetValue(inv);
+                var selP = F("selectedPart") as Part;
+                L("  placement state: selectedPart " + (selP != null ? selP.partInfo.name + " at " + (selP.transform.position - kv.transform.position).magnitude.ToString("F1") + " m, collisions " + string.Join(",", selP.currentCollisions.Keys.Select(c => c != null ? c.name + "/" + c.gameObject.layer : "null").ToArray()) : "none")
+                  + ", fullyCreated " + F("partFullyCreated") + ", insideCap " + F("placementInsideCap") + ", onTerrain " + F("placementonTerrain") + ", pending " + F("placementPendingIndex"));
+            }
+            yield return OsVk(0x20, 0.2f);
             t0 = Time.realtimeSinceStartup;
             Vessel planted = null;
             while (Time.realtimeSinceStartup - t0 < 15 && planted == null)
@@ -218,11 +254,11 @@ public partial class ShipyardDevDriver
                 yield return Wait(0.5f, "planted");
                 planted = FlightGlobals.VesselsLoaded.FirstOrDefault(x => x != v && x != kv && x.parts.Count == 1 && x.rootPart.partInfo.name == MarkerPart);
             }
-            if (planted == null) { L("  not planted after the click; one more click"); yield return OsClick(clickAt, false); yield return Wait(6, "planted"); planted = FlightGlobals.VesselsLoaded.FirstOrDefault(x => x != v && x != kv && x.parts.Count == 1 && x.rootPart.partInfo.name == MarkerPart); }
+            if (planted == null) { L("  not planted after Space; one more Space"); yield return OsVk(0x20, 0.2f); yield return Wait(6, "planted"); planted = FlightGlobals.VesselsLoaded.FirstOrDefault(x => x != v && x != kv && x.parts.Count == 1 && x.rootPart.partInfo.name == MarkerPart); }
             yield return Wait(4, "settle");
             var pm = planted?.rootPart.FindModuleImplementing<ModuleBuildMarker>();
             Check(planted != null && pm != null && pm.Type == MarkerType.Ground && BuildAreaCollector.IsPlacedGroundMarker(planted),
-                M + ": the kerbal plants the lamp as a placed ground marker (" + (planted != null ? planted.vesselName + " " + planted.situation + ", type " + (pm != null ? pm.markerType : "no module") : "nothing planted") + ", place button " + (place != null) + ")");
+                M + ": the kerbal plants the lamp as a placed ground marker (" + (planted != null ? planted.vesselName + " " + planted.situation + ", type " + (pm != null ? pm.markerType : "no module") : "nothing planted") + ", place button clicked " + placeClicked + ")");
             Shot("bf14-7-eva-planted");
             if (planted == null) yield break;
             var port = v.parts.Select(p => p.FindModuleImplementing<ModuleShipyardPort>()).FirstOrDefault(m => m != null);
