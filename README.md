@@ -27,9 +27,13 @@ Requires KSP 1.12, Harmony 2, ModuleManager and B9PartSwitch. Install `GameData/
    on EVA (they are cargo parts) and plant them in the ground within 250 m of the craft. While landed,
    the area they outline, from the lowest marker upwards, is the build area. Flood markers: put one inside an
    enclosed space on the craft that the build port opens into (a cargo bay with its doors shut, a fairing, a box built
-   from parts); the whole space is the build area, landed or in orbit, with no other markers needed. If the space is
-   open somewhere (or larger than 40 m across), *Show build area* draws the way out in red with a red ball at the
-   opening, and nothing can be built until it is closed. The old part names
+   from parts), on its floor or on a wall, then click **Scan Volume** in its part menu (in flight or in the VAB/SPH).
+   The scan fills the space once from just in front of the lamp head and stores it with the marker (it is saved with
+   the craft and moves with it); the whole space is the build area, landed or in orbit, with no other markers needed.
+   Nothing is rescanned by itself: after changing the craft (opening doors, adding parts), scan again to update the
+   area. A Flood marker that was never scanned blocks construction. If the last scan found the space open somewhere
+   (or larger than 40 m across), *Show build area* draws the way out in red with a red ball at the opening, and nothing
+   can be built until it is closed and scanned again. The old part names
    (`KSPShipyard_GroundMarker`, `KSPShipyard_OrbitalMarker`) still load as hidden parts, so earlier craft
    and vessels keep working.
 2. **The construction craft** needs a free docking port (the build port), an engineer aboard, and

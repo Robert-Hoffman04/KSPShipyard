@@ -15,7 +15,7 @@ namespace KSPShipyard
         public FloodVolume Volume;
         public readonly List<List<Vec3>> LeakPaths = new List<List<Vec3>>();
         public readonly List<Vec3> LeakPoints = new List<Vec3>();
-        /// <summary>Counts completed computations of this owner (visuals rebuild when it changes).</summary>
+        /// <summary>Changes when a marker's stored scan changes (visuals rebuild when it changes).</summary>
         public int Version;
         public double Milliseconds;
         public int Shapes;
@@ -27,22 +27,12 @@ namespace KSPShipyard
     }
 
     /// <summary>
-    /// Flood marker areas (PLAN §7.4), one per build port: the craft's colliders are read on the main thread only when the craft
-    /// changes (a key of every part's pose, animation and variant, quantised), and the voxel fill runs on a worker thread, so
-    /// nothing stutters. Until the first result the area is Pending; after a change the previous result stands until the next one.
+    /// Flood marker areas (PLAN §7.4). Nothing is swept automatically: a marker's *Scan Volume* reads the craft's colliders on
+    /// the main thread, runs the voxel fill once on a worker thread and stores the result on the marker, in the marker part's
+    /// frame (saved with it). Every user of the area reads the stored scans until the next scan replaces them.
     /// </summary>
     public static class FloodArea
     {
-        private sealed class Entry
-        {
-            public long Key = long.MinValue, RunningKey = long.MinValue;
-            public FloodOutcome Done;
-            public volatile FloodOutcome Finished;
-            public volatile bool Running;
-            public int Version;
-        }
-
-        private static readonly Dictionary<int, Entry> entries = new Dictionary<int, Entry>();
         private static readonly List<Collider> colliders = new List<Collider>();
         private static readonly Dictionary<Mesh, KeyValuePair<Vector3[], int[]>> meshes = new Dictionary<Mesh, KeyValuePair<Vector3[], int[]>>();
         private static readonly HashSet<string> unreadable = new HashSet<string>();
@@ -73,95 +63,100 @@ namespace KSPShipyard
             for (var x = t.parent; x != null && x != root; x = x.parent) path = x.name + "/" + path;
             return path;
         }
-        /// <summary>Computations started (for checks: no recompute while nothing changes).</summary>
+        /// <summary>Scans started (for checks: nothing scans by itself).</summary>
         public static int Started { get; private set; }
-
-        public static FloodOutcome Get(int owner, IList<Part> parts, List<ModuleBuildMarker> markers, Matrix4x4 toLocal, ShipyardSettings s)
-        {
-            if (!entries.TryGetValue(owner, out var e)) entries[owner] = e = new Entry();
-            var fin = e.Finished;
-            if (fin != null)
-            {
-                e.Finished = null;
-                fin.Version = ++e.Version;
-                e.Done = fin;
-                e.Key = e.RunningKey;
-                Debug.Log($"[{ShipyardVersion.Name}] flood area ({markers.Count} marker(s), {fin.Shapes} collider shapes): {fin.Describe()}; {fin.Milliseconds:F0} ms on a worker thread");
-            }
-            long key = Key(parts, markers, toLocal, s);
-            if (key != e.Key && !e.Running) Start(e, key, parts, markers, toLocal, s);
-            if (e.Done != null) return e.Done;
-            return new FloodOutcome { Result = BuildVolumeResult.Failure(BuildAreaProblem.Pending, "computing") };
-        }
-
-        private static long Key(IList<Part> parts, List<ModuleBuildMarker> markers, Matrix4x4 toLocal, ShipyardSettings s)
-        {
-            unchecked
-            {
-                long h = 1469598103934665603L;
-                void Mix(long v) { h = (h ^ v) * 1099511628211L; }
-                Mix(BitConverter.DoubleToInt64Bits(s.FloodVoxelSize + 7 * s.FloodMaxSize + 13 * s.FloodGapClose));
-                foreach (var p in parts)
-                {
-                    if (p == null) continue;
-                    Mix(p.persistentId);
-                    var t = p.transform;
-                    var lp = toLocal.MultiplyPoint3x4(t.position);
-                    var lf = toLocal.MultiplyVector(t.forward);
-                    var lu = toLocal.MultiplyVector(t.up);
-                    Mix(Mathf.RoundToInt(lp.x * 10)); Mix(Mathf.RoundToInt(lp.y * 10)); Mix(Mathf.RoundToInt(lp.z * 10));
-                    Mix(Mathf.RoundToInt(lf.x * 20)); Mix(Mathf.RoundToInt(lf.y * 20)); Mix(Mathf.RoundToInt(lf.z * 20));
-                    Mix(Mathf.RoundToInt(lu.x * 20)); Mix(Mathf.RoundToInt(lu.y * 20)); Mix(Mathf.RoundToInt(lu.z * 20));
-                    if (p.variants != null && p.variants.SelectedVariant != null) Mix(p.variants.SelectedVariant.Name.GetHashCode());
-                    foreach (var m in p.Modules)
-                        if (m is ModuleAnimateGeneric ag) Mix(Mathf.RoundToInt(ag.animTime * 50));
-                }
-                Mix(markers.Count);
-                return h;
-            }
-        }
+        private static int running;
+        private static int lastId;
 
         private static Vec3 V(Vector3 v) => new Vec3(v.x, v.y, v.z);
+        private static Matrix4x4 Frame(Transform t) => Matrix4x4.TRS(t.position, t.rotation, Vector3.one);
 
-        private static void Start(Entry e, long key, IList<Part> parts, List<ModuleBuildMarker> markers, Matrix4x4 toLocal, ShipyardSettings s)
+        /// <summary>
+        /// Where the fill starts: out along the marker's mounting axis (away from the surface it is mounted on) just beyond the
+        /// marker's own colliders, so a marker on a wall seeds in the space in front of it, not in the wall.
+        /// </summary>
+        public static Vector3 SeedWorld(ModuleBuildMarker m, ShipyardSettings s)
         {
-            var shapes = Shapes(parts, toLocal);
-            var seeds = markers.Where(m => m != null).Select(m => V(toLocal.MultiplyPoint3x4(m.WorldPoint))).ToList();
-            var fs = new FloodSettings { VoxelSize = s.FloodVoxelSize, MaxSize = s.FloodMaxSize, GapClose = s.FloodGapClose };
-            double tol = s.FloodTolerance;
-            e.Running = true;
-            e.RunningKey = key;
-            Started++;
-            ThreadPool.QueueUserWorkItem(_ =>
+            var p = m.part;
+            var pt = p.transform;
+            var dir = pt.TransformDirection(p.srfAttachNode != null && p.srfAttachNode.orientation != Vector3.zero ? -p.srfAttachNode.orientation : Vector3.forward).normalized;
+            float reach = 0;
+            p.GetComponentsInChildren(false, colliders);
+            foreach (var c in colliders)
             {
-                var o = new FloodOutcome { Shapes = shapes.Count };
-                try { Compute(o, shapes, seeds, fs, tol); }
-                catch (Exception ex) { o.Result = BuildVolumeResult.Failure(BuildAreaProblem.InvalidInput, ex.Message); }
-                e.Finished = o;
-                e.Running = false;
-            });
+                if (c == null || c.GetComponentInParent<Part>() != p) continue;
+                Bounds lb;
+                if (c is BoxCollider bc) lb = new Bounds(bc.center, bc.size);
+                else if (c is MeshCollider mc && mc.sharedMesh != null) lb = mc.sharedMesh.bounds;
+                else if (c is SphereCollider sc) lb = new Bounds(sc.center, Vector3.one * sc.radius * 2);
+                else { var wb = c.bounds; reach = Mathf.Max(reach, Vector3.Dot(wb.center - pt.position, dir) + Vector3.Dot(wb.extents, new Vector3(Mathf.Abs(dir.x), Mathf.Abs(dir.y), Mathf.Abs(dir.z)))); continue; }
+                var l2w = c.transform.localToWorldMatrix;
+                for (int k = 0; k < 8; k++)
+                {
+                    var corner = lb.center + Vector3.Scale(lb.extents, new Vector3((k & 1) * 2 - 1, (k >> 1 & 1) * 2 - 1, (k >> 2 & 1) * 2 - 1));
+                    reach = Mathf.Max(reach, Vector3.Dot(l2w.MultiplyPoint3x4(corner) - pt.position, dir));
+                }
+            }
+            colliders.Clear();
+            return pt.position + dir * (reach + (float)(s.FloodVoxelSize * 1.5 + s.FloodGapClose));
         }
 
-        private static void Compute(FloodOutcome o, List<FloodShape> shapes, List<Vec3> seeds, FloodSettings fs, double tol)
+        /// <summary>Starts a scan of the marker's space among the parts; the marker picks the result up (see <see cref="ModuleBuildMarker"/>).</summary>
+        public static void Scan(ModuleBuildMarker m, IList<Part> parts, ShipyardSettings s, Action<FloodResult> done)
         {
-            var regions = new List<FloodRegion>();
-            bool blocked = false, leak = false;
-            foreach (var seed in seeds)
+            var toLocal = Frame(m.part.transform).inverse;
+            var shapes = Shapes(parts, toLocal);
+            var seed = V(toLocal.MultiplyPoint3x4(SeedWorld(m, s)));
+            var fs = new FloodSettings { VoxelSize = s.FloodVoxelSize, MaxSize = s.FloodMaxSize, GapClose = s.FloodGapClose };
+            Started++;
+            Interlocked.Increment(ref running);
+            ThreadPool.QueueUserWorkItem(_ =>
             {
-                if (regions.Any(r => r.Contains(seed, 0))) continue;   // a second marker in the same space
-                var r = FloodFill.Compute(shapes, seed, fs);
-                o.Milliseconds += r.Milliseconds;
-                if (r.Problem == FloodProblem.Blocked) { blocked = true; o.LeakPoints.Add(seed); }
-                else if (r.Problem == FloodProblem.Leak) { leak = true; o.LeakPaths.Add(r.LeakPath); o.LeakPoints.Add(r.LeakPoint); }
-                else if (r.Region != null) regions.Add(r.Region);
+                FloodResult r;
+                try { r = FloodFill.Compute(shapes, seed, fs); }
+                catch (Exception ex) { Debug.LogWarning($"[{ShipyardVersion.Name}] flood scan: {ex.Message}"); r = new FloodResult { Problem = FloodProblem.Blocked, LeakPoint = seed }; }
+                done(r);
+                Interlocked.Decrement(ref running);
+            });
+            Debug.Log($"[{ShipyardVersion.Name}] flood scan started at {m.part.partInfo.name} ({shapes.Count} collider shapes, seed {seed} in the marker's frame)");
+        }
+
+        /// <summary>A new id for a finished scan (visuals rebuild when the ids change).</summary>
+        public static int NextId() => ++lastId;
+
+        /// <summary>The build area of the markers' stored scans, in the frame toLocal maps the world into (a port frame).</summary>
+        public static FloodOutcome Outcome(List<ModuleBuildMarker> markers, Matrix4x4 toLocal, ShipyardSettings s)
+        {
+            var o = new FloodOutcome();
+            var regions = new List<FloodRegion>();
+            bool blocked = false, leak = false, missing = false, pending = false;
+            unchecked
+            {
+                foreach (var m in markers)
+                {
+                    if (m == null) continue;
+                    var sc = m.Scan;
+                    if (sc == null) { if (m.Scanning) pending = true; else missing = true; continue; }
+                    o.Version = o.Version * 31 + m.ScanId;
+                    var f = toLocal * Frame(m.part.transform);
+                    Vec3 P(Vec3 v) => V(f.MultiplyPoint3x4(BuildAreaCollector.ToVector3(v)));
+                    if (sc.Problem == FloodProblem.Blocked) { blocked = true; o.LeakPoints.Add(P(sc.LeakPoint)); }
+                    else if (sc.Problem == FloodProblem.Leak) { leak = true; o.LeakPaths.Add(sc.LeakPath.Select(P).ToList()); o.LeakPoints.Add(P(sc.LeakPoint)); }
+                    else if (sc.Region != null)
+                        regions.Add(sc.Region.InFrame(P(new Vec3(0, 0, 0)), V(f.MultiplyVector(Vector3.right)), V(f.MultiplyVector(Vector3.up)), V(f.MultiplyVector(Vector3.forward))));
+                }
             }
+            double tol = s.FloodTolerance;
             if (regions.Count > 0) o.Volume = new FloodVolume(regions, tol);
             if (leak) o.Result = BuildVolumeResult.Failure(BuildAreaProblem.Leak, "leak");
             else if (blocked) o.Result = BuildVolumeResult.Failure(BuildAreaProblem.Blocked, "blocked");
+            else if (pending) o.Result = BuildVolumeResult.Failure(BuildAreaProblem.Pending, "scanning");
+            else if (missing) o.Result = BuildVolumeResult.Failure(BuildAreaProblem.NotScanned, "not scanned");
             else if (o.Volume == null) o.Result = BuildVolumeResult.Failure(BuildAreaProblem.TooFewPoints, "no flood marker");
             // The port's node is the frame origin, its outward axis +Y: the first design part sits just outside it.
-            else if (!o.Volume.Contains(new Vec3(0, fs.VoxelSize, 0), tol)) o.Result = BuildVolumeResult.Failure(BuildAreaProblem.PortOutside, "port outside");
+            else if (!o.Volume.Contains(new Vec3(0, s.FloodVoxelSize, 0), tol)) o.Result = BuildVolumeResult.Failure(BuildAreaProblem.PortOutside, "port outside");
             else o.Result = BuildVolumeResult.Success(o.Volume);
+            return o;
         }
 
         /// <summary>Every solid (non-trigger) collider of the parts in the port frame; the markers' own are left out.</summary>
@@ -226,7 +221,7 @@ namespace KSPShipyard
             return list;
         }
 
-        /// <summary>A computation of this owner is running or its result not yet picked up (for checks).</summary>
-        public static bool Busy(int owner) => entries.TryGetValue(owner, out var e) && (e.Running || e.Finished != null);
+        /// <summary>A scan is running (for checks).</summary>
+        public static bool Busy => Volatile.Read(ref running) > 0;
     }
 }

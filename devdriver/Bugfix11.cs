@@ -23,7 +23,7 @@ public partial class ShipyardDevDriver
         /// Clamp-O-Tron on the bay's inner bottom node facing up into the bay, an X200-8 tank capping the bay, a Flood marker
         /// (lamp head) on the bay's inner floor beside the port, a Mk1 pod under the tank and a radial Ore tank.
         /// </summary>
-        static string FloodYardCraft(string name)
+        static string FloodYardCraft(string name, bool onWall = false)
         {
             var root = new Vector3(0, 10, 0);
             const string tank = "Rockomax32.BW_1", dock = "dockingPort2_2", pod = "mk1pod.v2_30", ore = "RadialOreTank_31", marker = "KSPShipyard.Marker_10";
@@ -45,8 +45,9 @@ public partial class ShipyardDevDriver
             var spec = FloodMarker.Split('|');
             // On the bay's inner floor (its bottom bulkhead, at the inner node bottom2) beside the port, pointing up into the bay:
             // the lamp is in the space above the port, not in the pocket between the tank top and the floor.
-            var mPos = bayPos + new Vector3(0.85f, -0.55f, 0);
-            Part(sb, marker, root + mPos, Quaternion.LookRotation(Vector3.up, Vector3.forward), mPos - bayPos, 1, new List<string>(), new string[0], "srfAttach," + BayId,
+            // onWall: on the bay's inside wall (its doors) at mid height, pointing in across the bay.
+            var mPos = onWall ? bayPos + new Vector3(1.15f, 0, 0) : bayPos + new Vector3(0.85f, -0.55f, 0);
+            Part(sb, marker, root + mPos, onWall ? Quaternion.LookRotation(-Vector3.right, Vector3.up) : Quaternion.LookRotation(Vector3.up, Vector3.forward), mPos - bayPos, 1, new List<string>(), new string[0], "srfAttach," + BayId,
                 "\tMODULE\n\t{\n\t\tname = ModuleB9PartSwitch\n\t\tmoduleID = KSPShipyardMarkerType\n\t\tcurrentSubtype = " + spec[1] + "\n\t}\n"
                 + "\tMODULE\n\t{\n\t\tname = ModuleB9PartSwitch\n\t\tmoduleID = KSPShipyardMarkerStand\n\t\tcurrentSubtype = " + spec[2] + "\n\t}\n");
             return sb.ToString();
@@ -88,10 +89,11 @@ public partial class ShipyardDevDriver
         IEnumerator WaitFlood(ModuleShipyardPort port, BuildAreaReport[] into, float timeout = 20)
         {
             float t = Time.realtimeSinceStartup;
+            ScanAll(port.vessel.parts);
             while (true)
             {
                 var r = BuildAreaCollector.Collect(port, ShipyardConfig.Settings);
-                bool busy = FloodArea.Busy(port.part.GetInstanceID()) || (r.Flood != null && r.Flood.Pending);
+                bool busy = FloodArea.Busy || (r.Flood != null && r.Flood.Pending);
                 into[0] = r;
                 if (!busy || Time.realtimeSinceStartup - t > timeout) break;
                 yield return new WaitForSecondsRealtime(0.25f);
@@ -100,6 +102,13 @@ public partial class ShipyardDevDriver
             yield return new WaitForSecondsRealtime(0.3f);
             into[0] = BuildAreaCollector.Collect(port, ShipyardConfig.Settings);
             L("  flood report: " + into[0].Summary());
+        }
+
+        /// <summary>0.1.10: nothing scans by itself; BF11 scans the craft's Flood markers where it used to wait for the sweep.</summary>
+        static void ScanAll(IEnumerable<Part> parts)
+        {
+            foreach (var m in parts.Where(p => p != null).SelectMany(p => p.FindModulesImplementing<ModuleBuildMarker>()))
+                if (m.Type == MarkerType.Flood) m.ScanVolume();
         }
 
         IEnumerator Bugfix11(string floodCraft)
@@ -129,6 +138,7 @@ public partial class ShipyardDevDriver
             if (eport == null) { Check(false, M + " stock VAB: the flood craft has a build port"); yield break; }
             DumpColliders(M + " vab", el.ship.parts, eport);
             // Valid: the port is inside the closed bay (no click reaches it), so the preview is shown the way its menu entry does.
+            ScanAll(el.ship.parts);
             ShipyardEditorArea.Instance.Show(eport);
             float t0 = Time.realtimeSinceStartup;
             while (Time.realtimeSinceStartup - t0 < 15 && !ShipyardEditorArea.Instance.Reports.Any(r => r.Mode == BuildMode.Flood && r.Flood != null && !r.Flood.Pending)) yield return Wait(0.5f, "flood");
@@ -161,6 +171,7 @@ public partial class ShipyardDevDriver
                 yield return PawButton(w => (Vector2)cam.WorldToScreenPoint(w), eport.part, t => t.StartsWith("Show build area"), M + " vab show leak", got);
                 if (got.Count > 0) break;
             }
+            ScanAll(el.ship.parts);
             t0 = Time.realtimeSinceStartup;
             while (Time.realtimeSinceStartup - t0 < 15 && !ShipyardEditorArea.Instance.Reports.Any(r => r.Mode == BuildMode.Flood && r.Flood != null && !r.Flood.Pending)) yield return Wait(0.5f, "flood");
             yield return Wait(1, "drawn");
@@ -201,8 +212,8 @@ public partial class ShipyardDevDriver
             yield return OsKey(KeyCode.Alpha1);
             yield return Wait(4, "doors open");
             L(M + " doors: animTime " + (anim != null ? anim.animTime.ToString("F2") : "-"));
-            yield return PawButton(WorldToScreen, port.part, t => t.StartsWith("Show build area"), M + " show leak", got);
             yield return WaitFlood(port, rep);
+            yield return PawButton(WorldToScreen, port.part, t => t.StartsWith("Show build area"), M + " show leak", got);
             yield return Wait(1.5f, "drawn");
             var fr = ShipyardFlight.Instance.Report;
             var root = GameObject.Find("KSPShipyard BuildArea");

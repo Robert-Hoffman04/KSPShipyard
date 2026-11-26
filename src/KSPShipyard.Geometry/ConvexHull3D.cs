@@ -21,6 +21,8 @@ namespace KSPShipyard.Geometry
         Pending,
         /// <summary>Flood marker: the build port does not open into the space.</summary>
         PortOutside,
+        /// <summary>Flood marker: its volume has never been scanned (Scan Volume).</summary>
+        NotScanned,
     }
 
     /// <summary>Outward plane: n·p - Offset is the signed distance (positive outside).</summary>

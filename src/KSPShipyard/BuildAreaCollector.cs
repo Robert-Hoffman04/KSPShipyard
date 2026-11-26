@@ -83,7 +83,6 @@ namespace KSPShipyard
             port.GetFrame(out r.FramePosition, out r.FrameRotation);
             var toLocal = Matrix4x4.TRS(r.FramePosition, r.FrameRotation, Vector3.one).inverse;
             var type = mode == BuildMode.Ground ? MarkerType.Ground : mode == BuildMode.Flood ? MarkerType.Flood : MarkerType.Orbital;
-            var parts = craft.Where(p => p != null).ToList();
             foreach (var m in craft.Where(p => p != null).SelectMany(p => p.FindModulesImplementing<ModuleBuildMarker>()))
                 if (m.Type == type)
                 {
@@ -94,8 +93,7 @@ namespace KSPShipyard
             if (mode == BuildMode.Flood)
             {
                 if (r.Markers.Count == 0) { r.Result = BuildVolumeResult.Failure(BuildAreaProblem.TooFewPoints, "no flood marker"); return r; }
-                // Its own cache entry: the stock editor's craft, not the flight vessel's.
-                r.Flood = FloodArea.Get(~port.part.GetInstanceID(), parts, r.Markers, toLocal, s);
+                r.Flood = FloodArea.Outcome(r.Markers, toLocal, s);
                 r.Result = r.Flood.Result;
             }
             else if (mode == BuildMode.Ground)
@@ -116,6 +114,7 @@ namespace KSPShipyard
                 case BuildAreaProblem.Blocked: return Loc.T("#KSPShipyard_FloodBlocked");
                 case BuildAreaProblem.Pending: return Loc.T("#KSPShipyard_FloodPending");
                 case BuildAreaProblem.PortOutside: return Loc.T("#KSPShipyard_FloodPortOutside");
+                case BuildAreaProblem.NotScanned: return Loc.T("#KSPShipyard_FloodNotScanned");
             }
             if (r.Mode == BuildMode.Flood) return r.Result.Message;
             string kind = Loc.T(r.Mode == BuildMode.Orbital ? "#KSPShipyard_KindOrbital" : "#KSPShipyard_KindGround");
@@ -163,7 +162,7 @@ namespace KSPShipyard
                     r.CraftMarkers = r.Markers.Count;
                     if (orbitalOnCraft + groundOnCraft > 0)
                         r.Notes.Add(Loc.T("#KSPShipyard_FloodOthersIgnored", orbitalOnCraft + groundOnCraft));
-                    r.Flood = FloodArea.Get(port.part.GetInstanceID(), vessel.parts, r.Markers, toLocal, s);
+                    r.Flood = FloodArea.Outcome(r.Markers, toLocal, s);
                     r.Result = r.Flood.Result;
                     break;
 

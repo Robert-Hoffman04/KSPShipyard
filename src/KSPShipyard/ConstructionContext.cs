@@ -44,7 +44,7 @@ namespace KSPShipyard
         /// <summary>Gravity up in the port frame (ground mode).</summary>
         public Vec3 Up = Vec3.UnitY;
         public double OrbitalTolerance, GroundTolerance, GroundBuildHeight, FloodTolerance;
-        /// <summary>Flood mode: the filled space captured from flight (not saved; recomputed when the design view reopens).</summary>
+        /// <summary>Flood mode: the filled space captured from flight (from the Flood markers' stored scans).</summary>
         public BuildVolume FloodVolume;
         /// <summary>The port frame relative to the port part's transform (so the proxy root can be placed by it).</summary>
         public Vector3 FrameLocalPosition;

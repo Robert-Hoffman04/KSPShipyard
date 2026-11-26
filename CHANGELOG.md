@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.10
+
+- Flood marker: new part-menu button **Scan Volume** (flight and VAB/SPH). It fills the marker's space once and stores
+  the result on the marker, in the marker part's frame, saved with the craft or vessel. Nothing is swept automatically
+  any more: *Show build area*, the editor preview, the design view's out-of-area check and Begin all use the stored
+  volume until the next scan. A Flood marker never scanned blocks construction with its reason; a scan that leaked
+  blocks and shows the leak as before.
+- Flood marker: the fill starts out along the marker's mounting axis just beyond the lamp head (clear of its own
+  colliders and the surface it is mounted on), not at its base, so a marker on a cargo bay's inside wall fills the bay.
+  Verified in game with real input (BF13: wall-mounted marker in a closed 2.5 m service bay, scan valid, doors opened
+  leave the area unchanged, rescan shows the leak).
+
 ## 0.1.9
 
 - Fixed: a craft with engine plates (the reporter's Elektron, NFLV Rutherfords on a ReStock engine plate) jerked the base

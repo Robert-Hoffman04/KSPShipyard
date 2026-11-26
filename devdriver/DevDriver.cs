@@ -222,6 +222,14 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 while (bf11.MoveNext()) yield return bf11.Current;
             }
             else L("bug-fix 11 checks skipped (shipyard-dev-skip-bugfix11)");
+            if (!Flag("shipyard-dev-skip-bugfix13"))
+            {
+                string wallCraft = Path.Combine(shipDir, "ShipyardTestFloodWall.craft");
+                File.WriteAllText(wallCraft, FloodYardCraft("ShipyardTestFloodWall", onWall: true));
+                var bf13 = Bugfix13(wallCraft);
+                while (bf13.MoveNext()) yield return bf13.Current;
+            }
+            else L("bug-fix 13 checks skipped (shipyard-dev-skip-bugfix13)");
             if (!Flag("shipyard-dev-skip-m7"))
             {
                 var m7 = M7(yardCraft, orbitalYardCraft);

@@ -121,8 +121,66 @@ namespace KSPShipyard.Geometry
         private readonly bool[] filled;
         public int Count { get; }
 
+        // The grid's frame in the caller's frame: a grid point g is at T + AX*g.X + AY*g.Y + AZ*g.Z (identity by default).
+        private readonly Vec3 T, AX = new Vec3(1, 0, 0), AY = new Vec3(0, 1, 0), AZ = new Vec3(0, 0, 1);
+
         public FloodRegion(Vec3 origin, double s, int nx, int ny, int nz, bool[] cells, int count)
         { Origin = origin; VoxelSize = s; NX = nx; NY = ny; NZ = nz; filled = cells; Count = count; }
+
+        private FloodRegion(FloodRegion g, Vec3 t, Vec3 ax, Vec3 ay, Vec3 az)
+        { Origin = g.Origin; VoxelSize = g.VoxelSize; NX = g.NX; NY = g.NY; NZ = g.NZ; filled = g.filled; Count = g.Count; T = t; AX = ax; AY = ay; AZ = az; }
+
+        /// <summary>
+        /// The same voxels seen from another frame: in it the grid's frame origin is at t and its axes are the orthonormal
+        /// ax, ay, az (a scan stored in a part's frame, used in a build port's frame).
+        /// </summary>
+        public FloodRegion InFrame(Vec3 t, Vec3 ax, Vec3 ay, Vec3 az)
+        {
+            Vec3 Map(Vec3 v) => ax * v.X + ay * v.Y + az * v.Z;
+            return new FloodRegion(this, t + Map(T), Map(AX), Map(AY), Map(AZ));
+        }
+
+        private Vec3 ToGrid(Vec3 p) { var d = p - T; return new Vec3(Vec3.Dot(d, AX), Vec3.Dot(d, AY), Vec3.Dot(d, AZ)); }
+        private Vec3 FromGrid(Vec3 g) => T + AX * g.X + AY * g.Y + AZ * g.Z;
+
+        /// <summary>The voxels as text (for saving): origin, size, dimensions and the cells run-length coded.</summary>
+        public string Serialize()
+        {
+            var sb = new System.Text.StringBuilder();
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            sb.Append(Origin.X.ToString("R", ci)).Append(',').Append(Origin.Y.ToString("R", ci)).Append(',').Append(Origin.Z.ToString("R", ci)).Append(',')
+              .Append(VoxelSize.ToString("R", ci)).Append(',').Append(NX).Append(',').Append(NY).Append(',').Append(NZ);
+            int i = 0;
+            bool cur = false;
+            while (i < filled.Length)
+            {
+                int run = 0;
+                while (i < filled.Length && filled[i] == cur) { run++; i++; }
+                sb.Append(',').Append(run);
+                cur = !cur;
+            }
+            return sb.ToString();
+        }
+
+        public static FloodRegion Deserialize(string s)
+        {
+            try
+            {
+                var ci = System.Globalization.CultureInfo.InvariantCulture;
+                var a = s.Split(',');
+                int nx = int.Parse(a[4], ci), ny = int.Parse(a[5], ci), nz = int.Parse(a[6], ci);
+                var cells = new bool[nx * ny * nz];
+                int i = 0, count = 0;
+                bool cur = false;
+                for (int k = 7; k < a.Length; k++, cur = !cur)
+                {
+                    int run = int.Parse(a[k], ci);
+                    for (int j = 0; j < run && i < cells.Length; j++) { cells[i++] = cur; if (cur) count++; }
+                }
+                return new FloodRegion(new Vec3(double.Parse(a[0], ci), double.Parse(a[1], ci), double.Parse(a[2], ci)), double.Parse(a[3], ci), nx, ny, nz, cells, count);
+            }
+            catch (Exception) { return null; }
+        }
 
         public bool Filled(int x, int y, int z) =>
             x >= 0 && y >= 0 && z >= 0 && x < NX && y < NY && z < NZ && filled[(z * NY + y) * NX + x];
@@ -132,6 +190,7 @@ namespace KSPShipyard.Geometry
         /// <summary>True when a filled voxel (a cube) is within tolerance of p (max-norm).</summary>
         public bool Contains(Vec3 p, double tolerance)
         {
+            p = ToGrid(p);
             double t = VoxelSize / 2 + Math.Max(0, tolerance);
             int x0 = (int)Math.Ceiling((p.X - t - Origin.X) / VoxelSize), x1 = (int)Math.Floor((p.X + t - Origin.X) / VoxelSize);
             int y0 = (int)Math.Ceiling((p.Y - t - Origin.Y) / VoxelSize), y1 = (int)Math.Floor((p.Y + t - Origin.Y) / VoxelSize);
@@ -190,7 +249,7 @@ namespace KSPShipyard.Geometry
         private Vec3 Corner(int axis, double i, int u, double j, int v, double k)
         {
             var c = new double[3]; c[axis] = i; c[u] = j; c[v] = k;
-            return new Vec3(Origin.X + c[0] * VoxelSize, Origin.Y + c[1] * VoxelSize, Origin.Z + c[2] * VoxelSize);
+            return FromGrid(new Vec3(Origin.X + c[0] * VoxelSize, Origin.Y + c[1] * VoxelSize, Origin.Z + c[2] * VoxelSize));
         }
     }
 
