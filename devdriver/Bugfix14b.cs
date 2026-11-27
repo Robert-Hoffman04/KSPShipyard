@@ -142,11 +142,11 @@ public partial class ShipyardDevDriver
             }
             yield return Wait(2, "kerbal falls");
             {
-                // stand the kerbal on the pad 8 m beside the yard (a walk there, shortened)
+                // stand the kerbal on the pad 9 m beside the yard (a walk there, shortened), clear of the capsule
                 var ev = FlightGlobals.ActiveVessel;
                 Vector3 up = (v.transform.position - v.mainBody.position).normalized;
                 Vector3 side = Vector3.ProjectOnPlane(v.transform.right, up).normalized;
-                Vector3 target = v.transform.position + side * 8f;
+                Vector3 target = v.transform.position + side * 9f;
                 if (Physics.Raycast(target + up * 40f, -up, out var hit, 200f, 1 << 15)) target = hit.point;
                 ev.SetPosition(target + up * 1.2f); ev.SetWorldVelocity(Vector3d.zero);
                 ev.SetRotation(Quaternion.LookRotation(Vector3.ProjectOnPlane(-side, up), up));
@@ -160,14 +160,6 @@ public partial class ShipyardDevDriver
                 var av = FlightGlobals.ActiveVessel;
                 L("  kerbal state " + ec?.fsm.currentStateName + ", landed " + av?.Landed + ", speed " + av?.srfSpeed.ToString("F2") + ", packed " + av?.packed + ", kinematic " + av?.rootPart?.rb?.isKinematic + ", rb v " + av?.rootPart?.rb?.velocity.magnitude.ToString("F2") + ", timeScale " + Time.timeScale + ", t at state " + ec?.fsm.TimeAtCurrentState.ToString("F1") + ", canRecover " + HarmonyLib.AccessTools.Field(typeof(KerbalEVA), "canRecover")?.GetValue(ec));
                 if (av != null && av.packed) { L("  kerbal packed: off rails"); av.GoOffRails(); yield return Wait(4, "off rails"); L("  kerbal state " + ec?.fsm.currentStateName); }
-                if (ec != null && ec.isRagdoll)
-                {
-                    // a teleported kerbal may stay ragdolled; stand it up (the test is about the inventory, not the fall)
-                    L("  kerbal still ragdolled: standing it up");
-                    ec.fsm.StartFSM(ec.st_idle_gr);
-                    ec.isRagdoll = false;
-                    yield return Wait(3, "kerbal stands");
-                }
                 t0 = Time.realtimeSinceStartup;
                 while (Time.realtimeSinceStartup - t0 < 15 && FlightGlobals.ActiveVessel != null && !FlightGlobals.ActiveVessel.Landed) yield return Wait(0.5f, "kerbal landed");
                 L("  kerbal state " + ec?.fsm.currentStateName + ", landed " + FlightGlobals.ActiveVessel?.Landed + ", situation " + FlightGlobals.ActiveVessel?.situation);
@@ -261,6 +253,30 @@ public partial class ShipyardDevDriver
                 M + ": the kerbal plants the lamp as a placed ground marker (" + (planted != null ? planted.vesselName + " " + planted.situation + ", type " + (pm != null ? pm.markerType : "no module") : "nothing planted") + ", place button clicked " + placeClicked + ")");
             Shot("bf14-7-eva-planted");
             if (planted == null) yield break;
+            // 0.1.12: the planted lamp's part menu has the Marker type setting, with the kerbal beside it and from the yard
+            foreach (var who in new[] { "kerbal near it", "yard vessel active" })
+            {
+                if (who == "yard vessel active") { FlightGlobals.SetActiveVessel(v); yield return Wait(3, "switched"); }
+                UIPartActionController.Instance.Deselect(true);
+                yield return Wait(0.5f, "menu closed");
+                var pc = FlightCamera.fetch.mainCamera;
+                var lsp = pc.WorldToScreenPoint(PartPoint(planted.rootPart));
+                yield return OsClick((Vector2)lsp, true);
+                yield return Wait(1.5f, "lamp menu");
+                var lw = UIPartActionController.Instance.windows.Find(x => x != null && x.part == planted.rootPart);
+                var litem = lw != null ? lw.ListItems.OfType<UIPartActionChooseOption>().FirstOrDefault(it => it != null && it.Field != null && it.Field.name == "markerType") : null;
+                Check(litem != null, M + ": " + who + ": a real right click on the planted lamp shows the Marker type setting (active " + FlightGlobals.ActiveVessel.vesselName + ", menu " + (lw == null ? "not open at " + lsp : string.Join(" || ", lw.ListItems.Where(i => i != null && i.gameObject.activeInHierarchy).Select(Texts).ToArray())) + ")");
+                if (litem == null) continue;
+                var lb = litem.GetComponentsInChildren<UnityEngine.UI.Button>(true).ToList();
+                var linc = lb.FirstOrDefault(b => b.name.IndexOf("inc", StringComparison.OrdinalIgnoreCase) >= 0 || b.name.IndexOf("right", StringComparison.OrdinalIgnoreCase) >= 0) ?? lb.LastOrDefault();
+                var before = pm.Type;
+                yield return OsClick(ScreenCenter(linc.gameObject), false);
+                yield return Wait(1, "setting");
+                Check(pm.Type != before && Texts(litem).Contains(ModuleBuildMarker.TypeName(pm.Type)), M + ": " + who + ": a real click on the arrow changes the planted lamp's Marker type (" + before + " -> " + pm.Type + ", menu '" + Texts(litem) + "')");
+                Shot("bf14-8-planted-menu-" + (who.StartsWith("kerbal") ? "kerbal" : "yard"));
+            }
+            UIPartActionController.Instance.Deselect(true);
+            pm.markerType = "Ground";   // back to Ground for the build area check below
             var port = v.parts.Select(p => p.FindModuleImplementing<ModuleShipyardPort>()).FirstOrDefault(m => m != null);
             if (port != null)
             {

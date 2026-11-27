@@ -15,8 +15,10 @@ namespace KSPShipyard
     /// <c>markerPoint</c> transform, or the part position.</summary>
     public class ModuleBuildMarker : PartModule
     {
-        /// <summary>The marker type (None, Ground, Orbital or Flood), saved with the part and set from the part menu.</summary>
-        [KSPField(isPersistant = true, guiActive = true, guiActiveEditor = true, guiName = "#KSPShipyard_MarkerType")]
+        /// <summary>The marker type (None, Ground, Orbital or Flood), saved with the part and set from the part menu.
+        /// guiActiveUnfocused: a lamp placed from EVA is its own vessel, never the active one, and the part menu of a
+        /// part on an unfocused vessel shows only unfocused fields.</summary>
+        [KSPField(isPersistant = true, guiActive = true, guiActiveEditor = true, guiActiveUnfocused = true, guiName = "#KSPShipyard_MarkerType")]
         [UI_ChooseOption(scene = UI_Scene.All, options = new[] { "None", "Ground", "Orbital", "Flood" })]
         public string markerType = "None";
 

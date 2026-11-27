@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.12
+
+- A work lamp placed by a kerbal on EVA now shows the **Marker type** setting in its part menu (with the kerbal as the
+  active vessel). A placed lamp is
+  its own vessel and is never the active one, and the setting was not marked to show on unfocused vessels.
+
 ## 0.1.11
 
 - The markers are now the stock EVA work lamps (`groundLight1` *Work Lamp - Small*, `groundLight2` *Work Lamp -
