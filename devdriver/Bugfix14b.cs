@@ -135,22 +135,32 @@ public partial class ShipyardDevDriver
             while (Time.realtimeSinceStartup - t0 < 20 && (FlightGlobals.ActiveVessel == null || !FlightGlobals.ActiveVessel.isEVA)) yield return Wait(0.5f, "eva");
             yield return Wait(4, "kerbal out");
             yield return FocusKsp();
-            if (FlightGlobals.ActiveVessel != null && FlightGlobals.ActiveVessel.isEVA && FlightGlobals.ActiveVessel.evaController != null && FlightGlobals.ActiveVessel.evaController.OnALadder)
+            for (int tries = 0; tries < 3; tries++)
             {
+                var ec0 = FlightGlobals.ActiveVessel?.evaController;
+                if (ec0 == null || !ec0.OnALadder) break;
                 L("  kerbal on the ladder: a real Space lets go");
                 yield return OsVk(0x20, 0.2f);
+                yield return Wait(2, "kerbal falls");
             }
-            yield return Wait(2, "kerbal falls");
             {
-                // stand the kerbal on the pad 9 m beside the yard (a walk there, shortened), clear of the capsule
+                // let the kerbal settle off the ladder before moving it (no forced stand-up)
+                float ts = Time.realtimeSinceStartup;
+                while (Time.realtimeSinceStartup - ts < 20 && FlightGlobals.ActiveVessel?.evaController != null && !FlightGlobals.ActiveVessel.evaController.fsm.currentStateName.Contains("Idle")) yield return Wait(0.5f, "kerbal settles");
+                L("  kerbal state before move " + FlightGlobals.ActiveVessel?.evaController?.fsm.currentStateName);
+            }
+            {
+                // stand the kerbal on the pad surface 9 m beside the yard (the original 8 m spot moved 1 m further out,
+                // clear of the capsule), set down just above the surface so it does not fall
                 var ev = FlightGlobals.ActiveVessel;
                 Vector3 up = (v.transform.position - v.mainBody.position).normalized;
                 Vector3 side = Vector3.ProjectOnPlane(v.transform.right, up).normalized;
                 Vector3 target = v.transform.position + side * 9f;
-                if (Physics.Raycast(target + up * 40f, -up, out var hit, 200f, 1 << 15)) target = hit.point;
-                ev.SetPosition(target + up * 1.2f); ev.SetWorldVelocity(Vector3d.zero);
+                bool hitPad = Physics.Raycast(target + up * 40f, -up, out var hit, 200f, 1 << 15);
+                if (hitPad) target = hit.point;
+                ev.SetPosition(target + up * 0.35f); ev.SetWorldVelocity(Vector3d.zero);
                 ev.SetRotation(Quaternion.LookRotation(Vector3.ProjectOnPlane(-side, up), up));
-                L("  kerbal moved to the pad beside the yard");
+                L("  kerbal moved to the pad beside the yard (surface hit " + hitPad + " on " + (hitPad ? hit.collider.name : "-") + ", " + (target - v.transform.position).magnitude.ToString("F1") + " m from the yard root, " + (target - crewPart.transform.position).magnitude.ToString("F1") + " m from the capsule)");
             }
             yield return Wait(4, "kerbal lands");
             t0 = Time.realtimeSinceStartup;
@@ -163,6 +173,25 @@ public partial class ShipyardDevDriver
                 t0 = Time.realtimeSinceStartup;
                 while (Time.realtimeSinceStartup - t0 < 15 && FlightGlobals.ActiveVessel != null && !FlightGlobals.ActiveVessel.Landed) yield return Wait(0.5f, "kerbal landed");
                 L("  kerbal state " + ec?.fsm.currentStateName + ", landed " + FlightGlobals.ActiveVessel?.Landed + ", situation " + FlightGlobals.ActiveVessel?.situation);
+            }
+            {
+                // the kerbal can place only when standing: wait for it to stand upright on the pad, never place while ragdolled
+                float ts = Time.realtimeSinceStartup;
+                while (Time.realtimeSinceStartup - ts < 30 && FlightGlobals.ActiveVessel?.evaController != null
+                    && (FlightGlobals.ActiveVessel.evaController.isRagdoll || !FlightGlobals.ActiveVessel.evaController.fsm.currentStateName.Contains("Idle") || !FlightGlobals.ActiveVessel.Landed))
+                {
+                    // stock: an active ragdolled kerbal gets up only when the player presses a movement key
+                    // (KerbalEVA.CanRecover needs tgtRpos != 0), so a real tap of S (a step back) like a player
+                    if (FlightGlobals.ActiveVessel.evaController.isRagdoll && FlightGlobals.ActiveVessel.evaController.canRecover)
+                    { L("  kerbal lying ragdolled: a real S tap to get up"); yield return OsVk(0x53, 0.15f); }
+                    yield return Wait(1f, "kerbal standing");
+                }
+                var sv = FlightGlobals.ActiveVessel; var sec = sv?.evaController;
+                Vector3 sup = sv != null ? (sv.transform.position - sv.mainBody.position).normalized : Vector3.up;
+                float tilt = sv != null ? Vector3.Angle(sv.transform.up, sup) : 180f;
+                bool standing = sec != null && !sec.isRagdoll && sec.fsm.currentStateName.Contains("Idle") && sv.Landed && tilt < 20f;
+                Check(standing, M + ": the kerbal stands upright on the pad before placing (state " + sec?.fsm.currentStateName + ", ragdoll " + sec?.isRagdoll + ", landed " + sv?.Landed + ", tilt " + tilt.ToString("F0") + " deg)");
+                if (!standing) { Shot("bf14-6a-not-standing"); yield break; }
             }
             var kv = FlightGlobals.ActiveVessel;
             Check(kv != null && kv.isEVA, M + ": the engineer is out on EVA (" + (kv != null ? kv.vesselName + " " + kv.situation : "none") + ")");
@@ -270,8 +299,12 @@ public partial class ShipyardDevDriver
                 var lb = litem.GetComponentsInChildren<UnityEngine.UI.Button>(true).ToList();
                 var linc = lb.FirstOrDefault(b => b.name.IndexOf("inc", StringComparison.OrdinalIgnoreCase) >= 0 || b.name.IndexOf("right", StringComparison.OrdinalIgnoreCase) >= 0) ?? lb.LastOrDefault();
                 var before = pm.Type;
+                L("  " + who + ": arrow " + linc.name + " at " + ScreenCenter(linc.gameObject) + ", interactable " + linc.interactable + ", lamp at " + lsp + ", " + (planted.rootPart.transform.position - FlightGlobals.ActiveVessel.transform.position).magnitude.ToString("F1") + " m from the active vessel, active controllable " + FlightGlobals.ActiveVessel.IsControllable + ", TWEAKABLES_ANYCONTROL unlocked " + InputLockManager.IsUnlocked(ControlTypes.TWEAKABLES_ANYCONTROL));
+                Shot("bf14-8a-before-arrow-" + (who.StartsWith("kerbal") ? "kerbal" : "yard"));
                 yield return OsClick(ScreenCenter(linc.gameObject), false);
                 yield return Wait(1, "setting");
+                var lw2 = UIPartActionController.Instance.windows.Find(x => x != null && x.part == planted.rootPart);
+                L("  " + who + ": after the arrow click: window " + (lw2 != null) + ", type " + pm.markerType + ", selected " + (UIPartActionController.Instance.windows.Select(x => x?.part?.partInfo?.name).ToArray().Length));
                 Check(pm.Type != before && Texts(litem).Contains(ModuleBuildMarker.TypeName(pm.Type)), M + ": " + who + ": a real click on the arrow changes the planted lamp's Marker type (" + before + " -> " + pm.Type + ", menu '" + Texts(litem) + "')");
                 Shot("bf14-8-planted-menu-" + (who.StartsWith("kerbal") ? "kerbal" : "yard"));
             }

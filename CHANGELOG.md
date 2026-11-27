@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.13
+
+- A planted work lamp's **Marker type** setting now shows and can be changed with the yard (or any other craft) as the
+  active vessel. The field showed only within 2 m of the active vessel (KSP's default unfocused range; now 200 m), and
+  KSP ignores part-menu taps while the active vessel can't be controlled (e.g. the yard's only kerbal is out setting
+  lamps); the Marker type arrows on a lamp of another vessel now still work then (not while paused).
+- Test (BF14 EVA): the kerbal is set down on the pad surface 9 m beside the yard (1 m out from the old 8 m spot) and
+  must stand upright before placing; a kerbal lying ragdolled gets up from a real movement key tap, as stock requires.
+
 ## 0.1.12
 
 - A work lamp placed by a kerbal on EVA now shows the **Marker type** setting in its part menu (with the kerbal as the

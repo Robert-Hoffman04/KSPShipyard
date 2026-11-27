@@ -17,9 +17,11 @@ namespace KSPShipyard
     {
         /// <summary>The marker type (None, Ground, Orbital or Flood), saved with the part and set from the part menu.
         /// guiActiveUnfocused: a lamp placed from EVA is its own vessel, never the active one, and the part menu of a
-        /// part on an unfocused vessel shows only unfocused fields.</summary>
-        [KSPField(isPersistant = true, guiActive = true, guiActiveEditor = true, guiActiveUnfocused = true, guiName = "#KSPShipyard_MarkerType")]
-        [UI_ChooseOption(scene = UI_Scene.All, options = new[] { "None", "Ground", "Orbital", "Flood" })]
+        /// part on an unfocused vessel shows only unfocused fields, and only within unfocusedRange of the active vessel
+        /// (default 2 m; the yard's root is usually farther). requireFullControl = false: the yard or a kerbal need not
+        /// control the lamp's vessel to change it.</summary>
+        [KSPField(isPersistant = true, guiActive = true, guiActiveEditor = true, guiActiveUnfocused = true, unfocusedRange = 200f, guiName = "#KSPShipyard_MarkerType")]
+        [UI_ChooseOption(scene = UI_Scene.All, requireFullControl = false, options = new[] { "None", "Ground", "Orbital", "Flood" })]
         public string markerType = "None";
 
         [KSPField]
@@ -129,5 +131,33 @@ namespace KSPShipyard
                 : t == MarkerType.Orbital ? "#KSPShipyard_MarkerType_Orbital" : "#KSPShipyard_MarkerType_None");
 
         public override string GetInfo() => Localizer.Format("#KSPShipyard_MarkerInfo");
+    }
+
+    /// <summary>The Marker type arrows on a lamp that is not part of the active vessel (a planted lamp, seen from the yard or
+    /// another craft). Stock UIPartActionChooseOption ignores a tap while TWEAKABLES_ANYCONTROL is locked, and KSP locks it
+    /// whenever the active vessel can't be controlled, e.g. a yard whose only crew is out on EVA setting out its lamps. The
+    /// setting is a planning label on another vessel, so the tap goes through then (not while the game is paused).</summary>
+    [HarmonyLib.HarmonyPatch]
+    internal static class MarkerTypeUnfocusedTap
+    {
+        static System.Collections.Generic.IEnumerable<System.Reflection.MethodBase> TargetMethods()
+        {
+            yield return HarmonyLib.AccessTools.Method(typeof(UIPartActionChooseOption), "OnTap_inc");
+            yield return HarmonyLib.AccessTools.Method(typeof(UIPartActionChooseOption), "OnTap_dec");
+        }
+
+        static readonly System.Reflection.MethodInfo UpdateState = HarmonyLib.AccessTools.Method(typeof(UIPartActionChooseOption), "UpdateState");
+
+        static bool Prefix(UIPartActionChooseOption __instance, System.Reflection.MethodBase __originalMethod)
+        {
+            if (!HighLogic.LoadedSceneIsFlight || FlightDriver.Pause || UpdateState == null) return true;
+            if (!(__instance.PartModule is ModuleBuildMarker) || __instance.Field == null || __instance.Field.name != nameof(ModuleBuildMarker.markerType)) return true;
+            var part = __instance.Part;
+            if (part == null || part.vessel == null || part.vessel == FlightGlobals.ActiveVessel) return true;
+            if (InputLockManager.IsUnlocked(ControlTypes.TWEAKABLES_ANYCONTROL)) return true;   // stock handles it
+            bool inc = __originalMethod.Name == "OnTap_inc";
+            UpdateState.Invoke(__instance, new object[] { inc ? 1 : -1, inc ? __instance.inc : __instance.dec });
+            return false;
+        }
     }
 }
