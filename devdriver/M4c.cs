@@ -443,7 +443,8 @@ public partial class ShipyardDevDriver
             var tsn = Mod("fuelTank", "TweakScale");
             Check(tsn != null && float.TryParse(tsn.GetValue("currentScale"), out var cs) && cs < 1.249f, M + " begin: the TweakScale size is in the saved design (currentScale " + tsn?.GetValue("currentScale") + ")");
             Check(job != null && job.State == JobState.Running, M + " begin: job charged and Running");
-            Check(hostLog.Count == 0, M + ": log clean while designing (" + hostLog.Count + ")");
+            int hostLogBad = hostLog.Count(l => !StockEditorNoise(l));
+            Check(hostLogBad == 0, M + ": log clean while designing (" + hostLogBad + ")");
             foreach (var l in hostLog) L("  log: " + l);
             HideUI(true); yield return null; yield return null;
             Shot("m4c-10-after-begin");

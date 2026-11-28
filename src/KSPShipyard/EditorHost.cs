@@ -443,6 +443,11 @@ namespace KSPShipyard
 
                 var upac = UIPartActionController.Instance;
                 saved.fieldPrefabs = upac != null ? new List<UIPartActionFieldItem>(upac.fieldPrefabs) : null;
+                // On a real scene change the launcher is unready (hidden) from the old scene's end until its StartupSequence for
+                // the new scene: addons starting meanwhile wait for onGUIApplicationLauncherReady instead of adding their button
+                // at Start and then again on the event (Dynamic Battery Storage's toolbar panel throws when set up twice).
+                bool launcherWasReady = KSP.UI.Screens.ApplicationLauncher.Ready;
+                KSP.UI.Screens.ApplicationLauncher.Ready = false;
                 StartEditorAddons();
 
                 // Let Start run (EditorLogic.Start, VABCamera.Start) before the camera is taken over.
@@ -468,6 +473,7 @@ namespace KSPShipyard
                     ShipyardApp.Create(Scene);   // the design panel, a launcher app like Engineer's Report
                     HostedLauncher.EnterEditor(saved.activeScene);
                 }
+                if (!KSP.UI.Screens.ApplicationLauncher.Ready && launcherWasReady) KSP.UI.Screens.ApplicationLauncher.Ready = true;
                 if (Ready) LoadingCover.HideWhenSettled(); else LoadingCover.HideNow();
                 Log($"ready {Ready}: EditorLogic {(EditorLogic.fetch != null)} fsm {(EditorLogic.fetch != null ? EditorLogic.fetch.EditorConstructionMode.ToString() : "-")} "
                     + $"part list {(KSP.UI.Screens.EditorPartList.Instance != null)}; LoadedScene {HighLogic.LoadedScene} timeScale {Time.timeScale} pause {FlightDriver.Pause}; "

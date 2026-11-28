@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.15
+
+- Mods' editor toolbar buttons and windows in the onsite design view: addons KSP starts anew in both flight and the
+  editor (KSPAddon FlightAndEditor / FlightEditorAndKSC, e.g. SystemHeat's heat management, Dynamic Battery Storage's
+  systems monitor, Far Future Technologies' antimatter manager) now get an editor instance as on a real scene change;
+  their flight instance pauses meanwhile and gets its singletons back on close. Before, only the flight instance ran and
+  its button was parked, so these buttons were missing from the design view.
+- The app launcher is unready while the editor's addons start (as between scenes), so addons add their button once, on
+  the launcher's ready event.
+- The flight build area is hidden while the design view is open (only the design view's own is drawn) and shown again
+  on Exit.
+- Build areas with many faces fill every face turned to the camera: the visible-face set was compared by a hash that
+  collided from 31 triangles on, leaving a stale set drawn.
+- Test (BF16): toolbars and launcher of the design view against a real stock VAB with the same craft, every launcher
+  button opened with real clicks in both; the flight area hidden and restored; fill of a 44- and 76-triangle area in
+  120 views. M4a no longer counts two different mods' unnamed buttons as one app, nor NFLV's missing category icons
+  (logged by the stock VAB too). M8's greyed-part check picks a stock part (a Kerbalism container wasn't in the list).
+  shipyard-dev now has SystemHeat (a FlightAndEditor addon with an editor toolbar button).
+
 ## 0.1.14
 
 - Opening and closing the onsite design view now shows KSP's own loading screen (the one shown between scenes) over

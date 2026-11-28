@@ -39,7 +39,7 @@ public partial class ShipyardDevDriver
             sb.Append("locks [").Append(string.Join(", ", InputLockManager.lockStack.OrderBy(k => k.Key).Select(k => k.Key + "=0x" + k.Value.ToString("X")).ToArray())).Append("]; ");
             int listeners = FindObjectsOfType<AudioListener>().Count(l => l.enabled);
             sb.Append("listeners ").Append(listeners).Append(" cameras [").Append(string.Join(", ", Camera.allCameras.Select(c => c.name).OrderBy(n => n).ToArray())).Append("]; ");
-            sb.Append("vessels ").Append(FlightGlobals.Vessels.Count).Append(" vesselIds ").Append(FlightGlobals.PersistentVesselIds.Count).Append(" partIds ").Append(FlightGlobals.PersistentLoadedPartIds.Count).Append("; ");
+            sb.Append("vessels ").Append(FlightGlobals.Vessels.Count).Append(" [").Append(string.Join(",", FlightGlobals.Vessels.Select(v => v == null ? "null" : v.vesselName + "/" + v.vesselType + "/" + v.persistentId).ToArray())).Append("]").Append(" vesselIds ").Append(FlightGlobals.PersistentVesselIds.Count).Append(" partIds ").Append(FlightGlobals.PersistentLoadedPartIds.Count).Append("; ");
             var v = FlightGlobals.ActiveVessel;
             sb.Append("active '").Append(v.vesselName).Append("' parts ").Append(v.parts.Count).Append(" stage ").Append(v.currentStage)
               .Append(" stages ").Append(KSP.UI.Screens.StageManager.StageCount).Append(" situation ").Append(v.situation).Append("; ");
@@ -86,6 +86,10 @@ public partial class ShipyardDevDriver
 
             L("M4a results:\n  " + string.Join("\n  ", m4Results.ToArray()));
         }
+
+        /// <summary>Errors a mod logs when any editor opens, the stock VAB too (Near Future Launch Vehicles names part-category
+        /// icons it doesn't ship): not the hosted editor's.</summary>
+        static bool StockEditorNoise(string l) => l.Contains("Couldn't find loaded texture at path: NearFutureLaunchVehicles/Patches/CBP/icons/");
 
         IEnumerator HostCycle(int n)
         {
@@ -183,8 +187,9 @@ public partial class ShipyardDevDriver
                 yield return Wait(1.5f, "screenshot");
                 Check(EditorHost.WorldFrozen, tag + ": still frozen after picking a part");
             }
-            Check(EditorHost.Problems.Count == 0, tag + ": no duplicate-instance, scene or exception lines while open (" + EditorHost.Problems.Count + ")");
-            foreach (var p in EditorHost.Problems) L("  host problem: " + p);
+            var hostProblems = EditorHost.Problems.Where(p => !StockEditorNoise(p)).ToList();
+            Check(hostProblems.Count == 0, tag + ": no duplicate-instance, scene or exception lines while open (" + hostProblems.Count + ")");
+            foreach (var p in EditorHost.Problems) L("  host problem" + (StockEditorNoise(p) ? " (the stock VAB logs it too)" : "") + ": " + p);
 
             // ---- close ----
             Step("M4a " + tag + ": close");
@@ -207,7 +212,8 @@ public partial class ShipyardDevDriver
             Check(globalAfter == globalBefore, tag + ": flight globals identical after closing (camera, scenes, locks, listeners, ids, staging, UI)");
             if (globalAfter != globalBefore) L(tag + ": DIFF\n   before: " + globalBefore + "\n   after:  " + globalAfter);
             Check(Same(poseBefore, poseClosed, 0.02), tag + ": vessel where it was");
-            Check(hostLog.Count == 0, tag + ": log clean during the cycle (" + hostLog.Count + " error/duplicate line(s))");
+            int hostLogBad = hostLog.Count(l => !StockEditorNoise(l));
+            Check(hostLogBad == 0, tag + ": log clean during the cycle (" + hostLogBad + " error/duplicate line(s))");
             foreach (var l in hostLog) L("  log: " + l);
             yield return Wait(4, "flight after close");
             var poseLater = VesselPose();

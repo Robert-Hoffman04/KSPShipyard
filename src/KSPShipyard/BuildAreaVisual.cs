@@ -225,7 +225,6 @@ namespace KSPShipyard
             private Mesh mesh;
             private Renderer r;
             private readonly List<int> shown = new List<int>();
-            private int lastMask = -1;
 
             /// <summary>True when the camera was inside the volume (no face drawn) at the last update.</summary>
             public bool CameraInside { get; private set; }
@@ -259,16 +258,41 @@ namespace KSPShipyard
                 // A near-plane margin: a face the camera is about to clip through doesn't count as facing it.
                 float margin = cam.nearClipPlane * 2f / Mathf.Max(1e-4f, transform.lossyScale.x);
                 shown.Clear();
-                int hash = 17;
                 for (int f = 0; f < normals.Length; f++)
                     if (Vector3.Dot(normals[f], p - v[outward[f * 3]]) > margin)
                     {
                         shown.Add(outward[f * 3]); shown.Add(outward[f * 3 + 1]); shown.Add(outward[f * 3 + 2]);
-                        hash = hash * 31 + f;
                     }
                 CameraInside = shown.Count == 0;
                 r.enabled = !CameraInside;
-                if (hash != lastMask || shown.Count == 0) { lastMask = hash; if (shown.Count > 0) mesh.SetTriangles(shown, 0); }
+                // The facing set is compared in full: a hash of the face indices (hash * 31 + f) collided once a volume had
+                // 31 or more triangles, and the mesh then kept a stale set (faces facing the camera left unfilled).
+                if (shown.Count > 0 && !SameAs(last, shown))
+                {
+                    mesh.SetTriangles(shown, 0);
+                    last.Clear(); last.AddRange(shown);
+                }
+            }
+
+            private readonly List<int> last = new List<int>();
+
+            /// <summary>The triangles the fill mesh draws now (for checks).</summary>
+            public IList<int> Drawn => last;
+            /// <summary>Triangles (outward wound) facing a camera at <paramref name="localCam"/>, by the same rule (for checks).</summary>
+            public List<int> FacingFrom(Vector3 localCam, float margin)
+            {
+                var l = new List<int>();
+                for (int f = 0; f < normals.Length; f++)
+                    if (Vector3.Dot(normals[f], localCam - v[outward[f * 3]]) > margin) { l.Add(outward[f * 3]); l.Add(outward[f * 3 + 1]); l.Add(outward[f * 3 + 2]); }
+                return l;
+            }
+            public int FaceCount => normals != null ? normals.Length : 0;
+
+            private static bool SameAs(List<int> a, List<int> b)
+            {
+                if (a.Count != b.Count) return false;
+                for (int i = 0; i < a.Count; i++) if (a[i] != b[i]) return false;
+                return true;
             }
         }
 

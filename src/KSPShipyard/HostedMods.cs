@@ -43,7 +43,7 @@ namespace KSPShipyard
         };
 
         private static readonly HashSet<GameObject> editorObjects = new HashSet<GameObject>();
-        private static readonly HashSet<MethodBase> patched = new HashSet<MethodBase>();
+        private static readonly HashSet<KeyValuePair<MethodBase, string>> patched = new HashSet<KeyValuePair<MethodBase, string>>();
         private static List<Type> editorAddons;
         private static HashSet<string> skip;
         private static readonly HashSet<Assembly> scopedAssemblies = new HashSet<Assembly>();
@@ -98,12 +98,57 @@ namespace KSPShipyard
             {
                 if (!typeof(MonoBehaviour).IsAssignableFrom(t)) continue;
                 var a = Addon(t);
-                if (a == null || a.startup != KSPAddon.Startup.EditorAny) continue;
+                if (a == null || !(a.startup == KSPAddon.Startup.EditorAny || MultiScene(a))) continue;
                 if (sk.Contains(t.FullName)) { SkippedAddons.Add(t.FullName); continue; }
                 editorAddons.Add(t);
             }
             Log($"editor addons: [{string.Join(", ", editorAddons.Select(t => t.FullName).ToArray())}]; skipped (rendering): [{string.Join(", ", SkippedAddons.ToArray())}]");
             return editorAddons;
+        }
+
+        /// <summary>
+        /// An addon KSP starts anew in flight and in the editor (KSPAddon FlightAndEditor / FlightEditorAndKSC, not once). On a real
+        /// scene change its flight instance is destroyed and an editor instance made, which sets up its editor form (toolbar
+        /// buttons, editor windows) from the scene it starts in. Hosted, the flight instance lives on in the frozen flight
+        /// scene, so an editor instance is started beside it (as for EditorAny addons) and the flight one pauses meanwhile.
+        /// </summary>
+        private static bool MultiScene(KSPAddon a) =>
+            a != null && !a.once && (a.startup == KSPAddon.Startup.FlightAndEditor || a.startup == KSPAddon.Startup.FlightEditorAndKSC);
+        public static bool IsMultiScene(Type t) => MultiScene(Addon(t));
+
+        /// <summary>Static slots (Instance, fetch...) that held a flight instance of a multi-scene addon: given back on close.</summary>
+        private static readonly List<KeyValuePair<FieldInfo, object>> flightStatics = new List<KeyValuePair<FieldInfo, object>>();
+
+        private static void SaveStatics(Type t, Component flight)
+        {
+            for (var c = t; c != null && c != typeof(MonoBehaviour) && !Stock(c.Assembly); c = c.BaseType)
+                foreach (var f in c.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                {
+                    if (f.IsLiteral || f.IsInitOnly) continue;
+                    object v;
+                    try { v = f.GetValue(null); } catch { continue; }
+                    if (ReferenceEquals(v, flight)) { flightStatics.Add(new KeyValuePair<FieldInfo, object>(f, flight)); f.SetValue(null, null); }
+                }
+        }
+
+        public static void RestoreStatics()
+        {
+            foreach (var kv in flightStatics)
+                if (kv.Value is UnityEngine.Object o && o != null) kv.Key.SetValue(null, kv.Value);
+        }
+
+        /// <summary>Puts the flight instances' static slots back once the editor instances' OnDestroy has run (end of frame).</summary>
+        private sealed class StaticsRestorer : MonoBehaviour
+        {
+            private int frames;
+            private void LateUpdate()
+            {
+                RestoreStatics();
+                if (++frames < 3) return;
+                if (flightStatics.Count > 0) Log("flight instances' singletons back: " + string.Join(", ", flightStatics.Select(kv => kv.Key.DeclaringType.Name + "." + kv.Key.Name).ToArray()));
+                flightStatics.Clear();
+                Destroy(gameObject);
+            }
         }
 
         /// <summary>Assemblies whose editor form runs in the hosted editor (their flight-only addons pause while hosted).</summary>
@@ -120,9 +165,20 @@ namespace KSPShipyard
         {
             editorObjects.Clear();
             AddonCalls = ScenarioCalls = WindowCalls = FlightFormSkips = 0;
+            flightStatics.Clear();
+            var v = FlightGlobals.ActiveVessel;
+            var flightScene = v != null ? v.gameObject.scene : default(UnityEngine.SceneManagement.Scene);
             foreach (var t in EditorAddons())
             {
-                if (UnityEngine.Object.FindObjectOfType(t) != null) { already.Add(t.FullName); continue; }
+                var existing = UnityEngine.Object.FindObjectsOfType(t);
+                if (IsMultiScene(t))
+                {
+                    // Only the flight scene's own instance is replaced; one living across scenes is already the right one.
+                    if (existing.Any(o => o is Component c && c.gameObject.scene != flightScene)) { already.Add(t.FullName); continue; }
+                    foreach (var o in existing) if (o is Component c) SaveStatics(t, c);
+                    PauseFlightForm(t);
+                }
+                else if (existing.Length > 0) { already.Add(t.FullName); continue; }
                 ScopeAddon(t);
                 EditorHostPatches.EditorScope.Enter();
                 try
@@ -159,6 +215,8 @@ namespace KSPShipyard
             Log($"editor addons' launcher buttons removed: [{string.Join(", ", gone.ToArray())}]; editor calls: {AddonCalls} addon, {ScenarioCalls} scenario UI, {WindowCalls} window; {FlightFormSkips} flight-form call(s) paused");
             foreach (var go in editorObjects) if (go != null) UnityEngine.Object.Destroy(go);
             editorObjects.Clear();
+            RestoreStatics();
+            if (flightStatics.Count > 0) { var r = new GameObject("KSPShipyard statics restorer"); UnityEngine.Object.DontDestroyOnLoad(r); r.AddComponent<StaticsRestorer>(); }
         }
 
         // ---------------------------------------------------------------- the editor context for mods' code
@@ -168,7 +226,7 @@ namespace KSPShipyard
             for (var c = t; c != null && c != typeof(MonoBehaviour) && c != typeof(ScenarioModule) && !Stock(c.Assembly); c = baseTypes ? c.BaseType : null)
                 foreach (var m in AccessTools.GetDeclaredMethods(c))
                 {
-                    if (m.IsStatic || m.IsAbstract || m.GetParameters().Length != 0 || !names.Contains(m.Name) || m.GetMethodBody() == null || !patched.Add(m)) continue;
+                    if (m.IsStatic || m.IsAbstract || m.GetParameters().Length != 0 || !names.Contains(m.Name) || m.GetMethodBody() == null || !patched.Add(new KeyValuePair<MethodBase, string>(m, prefix))) continue;
                     try
                     {
                         if (prefix == nameof(SkipFlightForm)) Harmony.Patch(m, prefix: new HarmonyMethod(typeof(HostedMods), prefix));
@@ -207,14 +265,14 @@ namespace KSPShipyard
         {
             if (Stock(t.Assembly) || !HasEditorForm(t.Assembly)) return false;
             var a = Addon(t);
-            return a != null && (a.startup == KSPAddon.Startup.Flight || a.startup == KSPAddon.Startup.FlightAndKSC);
+            return a != null && (a.startup == KSPAddon.Startup.Flight || a.startup == KSPAddon.Startup.FlightAndKSC || MultiScene(a));
         }
 
         /// <summary>Called by FlightGui.Scan for the flight scene's addons: pauses the flight form of a mod with an editor form.</summary>
         internal static void PauseFlightForm(Type t)
         {
             if (Harmony == null || !IsFlightForm(t) || PausedFlightForms.Contains(t.FullName)) return;
-            PatchMessages(t, FlightMessages, nameof(SkipFlightForm), false);
+            PatchMessages(t, FlightMessages, nameof(SkipFlightForm), MultiScene(Addon(t)));
             PausedFlightForms.Add(t.FullName);
             Log($"flight form paused while hosted: {t.FullName} (its mod's editor addons run in the design view)");
         }

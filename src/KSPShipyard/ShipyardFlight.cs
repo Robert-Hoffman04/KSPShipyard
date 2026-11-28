@@ -97,6 +97,10 @@ namespace KSPShipyard
         {
             if (ShownPort == null) return;
             if (ShownPort.vessel == null || ShownPort.part == null || !ShownPort.vessel.loaded) { Hide(); return; }
+            // While the design view is open it draws its own build area; flight's stays shown (ShownPort kept) but hidden
+            // until the editor closes.
+            if (EditorHost.Hosting) { SetHiddenForEditor(true); return; }
+            SetHiddenForEditor(false);
             if (Time.unscaledTime >= nextRefresh) Refresh();
         }
 
@@ -182,6 +186,24 @@ namespace KSPShipyard
             p.SetHighlightType(Part.HighlightType.OnMouseOver);
             p.SetHighlight(false, false);
             p.SetHighlightDefault();
+        }
+
+        /// <summary>True while the flight outline is hidden because the design view is open (for checks).</summary>
+        public bool HiddenForEditor { get; private set; }
+
+        private void SetHiddenForEditor(bool hide)
+        {
+            if (HiddenForEditor == hide) return;
+            HiddenForEditor = hide;
+            if (root != null) root.SetActive(!hide);
+            if (upArrow != null) upArrow.SetActive(!hide);
+            if (hide)
+            {
+                foreach (var p in highlighted) Unhighlight(p);
+                highlighted.Clear();
+            }
+            else nextRefresh = 0;   // highlights come back with the next refresh
+            Debug.Log($"[{ShipyardVersion.Name}] flight build area {(hide ? "hidden while the design view is open" : "shown again")}");
         }
 
         private void ClearMeshes()

@@ -135,8 +135,14 @@ public partial class ShipyardDevDriver
                 if (o != null && o.scene.IsValid() && o.scene != EditorHost.Scene && o.scene.name != "DontDestroyOnLoad") bad.Add(key + " (owned by flight scene " + o.scene.name + ")");
                 if ((b.VisibleInScenes & (KSP.UI.Screens.ApplicationLauncher.AppScenes.VAB | KSP.UI.Screens.ApplicationLauncher.AppScenes.SPH)) == 0) bad.Add(key + " (not a VAB/SPH app: " + b.VisibleInScenes + ")");
             }
-            foreach (var kv in keys) if (kv.Value > 1) bad.Add(kv.Key + " x" + kv.Value);
-            foreach (var kv in icons) if (kv.Value > 1) bad.Add("icon " + kv.Key + " x" + kv.Value);
+            // An unnamed key or icon (a mod's runtime texture with no name and no owner found) is not one app: two different
+            // mods' buttons (also shown twice so in the stock VAB) come out the same.
+            foreach (var kv in keys) if (kv.Value > 1 && kv.Key != "") bad.Add(kv.Key + " x" + kv.Value);
+            // A shared icon name counts when one of those buttons has an owner (a leftover next to its app's button); ownerless
+            // buttons of different mods can use the same generic texture name (app-launcher-icon), in the stock VAB too.
+            foreach (var kv in icons)
+                if (kv.Value > 1 && kv.Key != "" && vis.Any(b => HostedLauncher.IconName(b) == kv.Key && HostedLauncher.Owner(b) != null))
+                    bad.Add("icon " + kv.Key + " x" + kv.Value + " [" + string.Join(" | ", vis.Where(b => HostedLauncher.IconName(b) == kv.Key).Select(HostedLauncher.Describe).ToArray()) + "]");
             L(tag + ": launcher buttons: " + string.Join(", ", keys.Select(kv => kv.Key + (kv.Value > 1 ? " x" + kv.Value : "")).ToArray()));
             Check(bad.Count == 0 && keys.ContainsKey("KSPShipyard app"), tag + ": launcher shows each editor app once, Shipyard included, no flight apps (" + (bad.Count > 0 ? string.Join("; ", bad.ToArray()) : "ok") + ")");
         }
@@ -484,7 +490,8 @@ public partial class ShipyardDevDriver
             // 0.1 allows the crew's life support draw (Kerbalism EC, Oxygen) over the few seconds between the reads
             Check(resExit.All(kv => Math.Abs(kv.Value - resBefore[kv.Key]) < 0.1), M + " exit: nothing taken from the construction craft");
             Check(FindObjectsOfType<global::Part>().Count(p => p.vessel == null) == 0, M + " exit: no design parts left in the world");
-            Check(hostLog.Count == 0, M + ": log clean while designing (" + hostLog.Count + ")");
+            int hostLogBad = hostLog.Count(l => !StockEditorNoise(l));
+            Check(hostLogBad == 0, M + ": log clean while designing (" + hostLogBad + ")");
             foreach (var l in hostLog) L("  log: " + l);
             yield return Wait(3, "flight after exit");
             Check(orbital ? vessel.situation == Vessel.Situations.ORBITING : vessel.srfSpeed < 0.1, M + " exit: flight carries on normally (" + (orbital ? "still in orbit" : "vessel at rest") + ")");

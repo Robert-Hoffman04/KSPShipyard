@@ -339,7 +339,8 @@ public partial class ShipyardDevDriver
             var nodeParts = PartLoader.LoadedPartsList.Where(p => p.TechRequired == tech && p.category != PartCategories.none && !p.TechHidden).ToList();
             ResearchAndDevelopment.Instance.SetTechState(tech, new ProtoTechNode { techID = tech, state = RDTech.State.Available, scienceCost = 0, partsPurchased = new List<AvailablePart>() });
             EditorPartList.Instance.Refresh();
-            var probe = nodeParts.FirstOrDefault(p => p.entryCost > 0);
+            // A stock part (mods' parts in the node, e.g. Kerbalism's containers, may sit outside the searchable list).
+            var probe = nodeParts.FirstOrDefault(p => p.entryCost > 0 && p.partUrl != null && p.partUrl.StartsWith("Squad/")) ?? nodeParts.FirstOrDefault(p => p.entryCost > 0);
             if (probe == null) { Check(false, M + " greyed: a part with an entry cost in " + tech); dp.BypassEntryPurchaseAfterResearch = bypass; yield break; }
             yield return Search(Regex.Replace(probe.title.ToLowerInvariant(), "[^a-z]", "").Substring(0, Math.Min(8, Regex.Replace(probe.title.ToLowerInvariant(), "[^a-z]", "").Length)));
             var icon = Icons().FirstOrDefault(i => i.partInfo == probe);

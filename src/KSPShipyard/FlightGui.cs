@@ -50,7 +50,7 @@ namespace KSPShipyard
                 var t = mb.GetType();
                 if (done.Contains(t)) continue;
                 if (t.Assembly == typeof(FlightGui).Assembly || t.Assembly == typeof(Part).Assembly || t.Assembly == typeof(MonoBehaviour).Assembly) { done.Add(t); continue; }
-                if (EditorHost.StartedAddons.Contains(t.FullName)) continue;   // the editor addons started for the build tool
+                if (EditorHost.StartedAddons.Contains(t.FullName) && (!HostedMods.IsMultiScene(t) || HostedMods.IsEditorInstance(mb))) continue;   // the editor addons started for the build tool
                 // Flight addons live in the flight scene (the scene's own behaviours, not the persistent Instantly addons).
                 bool flight = FlightOnly(t) || mb.gameObject.scene == flightScene;
                 if (!flight)
