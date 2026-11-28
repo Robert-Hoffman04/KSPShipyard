@@ -182,6 +182,83 @@ namespace KSPShipyard
             private static void Postfix(SPHCamera __instance) => CameraFrame.After(CameraFrame.sphPivot(__instance));
         }
 
+        /// <summary>
+        /// The held part's drag plane (EditorLogic.dragOverPlane, CenterDragPlane) is worked out in the VAB's world, up = +Y and
+        /// the floor at y = 0. While hosted its centre is kept in editor space and the plane found there, so a part from the
+        /// list or a merged craft follows the cursor as in the VAB. In flight's world coordinates the plane fell anywhere: a
+        /// merged craft was left off screen, where its craft file put it.
+        /// </summary>
+        private static class DragPlaneFrame
+        {
+            private static readonly AccessTools.FieldRef<EditorLogic, Vector3> center = AccessTools.FieldRefAccess<EditorLogic, Vector3>("dragPlaneCenter");
+            private static readonly AccessTools.FieldRef<EditorLogic, Vector3> grabOffset = AccessTools.FieldRefAccess<EditorLogic, Vector3>("selPartGrabOffset");
+            private static readonly AccessTools.FieldRef<EditorLogic, Ray> ray = AccessTools.FieldRefAccess<EditorLogic, Ray>("ray");
+
+            [HarmonyPatch(typeof(EditorLogic), "CenterDragPlane")]
+            private static class Center
+            {
+                private static bool Prefix(EditorLogic __instance, Vector3 pos)
+                {
+                    if (!Hosting || EditorHost.Frame == null) return true;
+                    var e = EditorHost.ToEditor(pos);
+                    center(__instance) = new Vector3(e.x, 0f, e.z);
+                    return false;
+                }
+            }
+
+            /// <summary>Stock dragOverPlane with the camera, the ray and the plane centre in editor space.</summary>
+            [HarmonyPatch(typeof(EditorLogic), "dragOverPlane")]
+            private static class Drag
+            {
+                private static bool Prefix(EditorLogic __instance, out Vector3 position, ref bool __result)
+                {
+                    position = Vector3.zero;
+                    if (!Hosting || EditorHost.Frame == null || __instance.editorCamera == null) return true;
+                    var cam = __instance.editorCamera.transform;
+                    var r = __instance.editorCamera.ScreenPointToRay(Input.mousePosition);
+                    ray(__instance) = r;
+                    Vector3 c = center(__instance), camE = EditorHost.ToEditor(cam.position), dir = EditorHost.ToEditor(Quaternion.identity) * r.direction;
+                    float dist = Vector3.Distance(camE, c);
+                    Vector3 toC = (c - camE).normalized;
+                    var hdg = Quaternion.Euler(0f, Mathf.Atan2(c.x - camE.x, c.z - camE.z) * Mathf.Rad2Deg, 0f) * Vector3.forward;
+                    float elev = Mathf.PI / 2f - Mathf.Acos(Vector3.Dot(toC, hdg));
+                    float h = dist * Mathf.Sin(elev);
+                    float along = h * Mathf.Tan(Mathf.Acos(Vector3.Dot(dir, hdg)));
+                    float d = Mathf.Sqrt(h * h + along * along);
+                    position = cam.position + r.direction * d - grabOffset(__instance);
+                    __result = __instance.editorBounds.Contains(position);
+                    return false;
+                }
+            }
+        }
+
+        /// <summary>
+        /// On a load or merge (onEditorLoad) VABCamera/SPHCamera set their height to the ship's centre: ShipConstruction.FindCraftCenter
+        /// is in world coordinates, which are the VAB's own in the stock editor. While hosted the centre is taken in editor space
+        /// (the camera's), as in the VAB; the flight world's y threw the camera to an unrelated height.
+        /// </summary>
+        [HarmonyPatch]
+        private static class CameraOnLoad
+        {
+            private static IEnumerable<MethodBase> TargetMethods()
+            {
+                yield return AccessTools.Method(typeof(VABCamera), "SetInitialCameraPosition");
+                yield return AccessTools.Method(typeof(SPHCamera), "SetInitialCameraPosition");
+            }
+
+            private static bool Prefix(Component __instance)
+            {
+                var el = EditorLogic.fetch;
+                if (!Hosting || EditorHost.Frame == null || el == null || el.ship == null || el.ship.Parts.Count == 0) return true;
+                var c = EditorHost.ToEditor(ShipConstruction.FindCraftCenter(el.ship, true));
+                float fit = KSPCameraUtil.GetDistanceToFit(ShipConstruction.CalculateCraftSize(el.ship), __instance.GetComponent<Camera>().fieldOfView * 0.4f);
+                if (__instance is VABCamera vab) vab.PlaceCamera(Vector3.up * c.y, Mathf.Max(fit, vab.camInitialMinDistance));
+                else if (__instance is SPHCamera sph) sph.PlaceCamera(Vector3.up * c.y, fit);
+                Log($"camera placed on the ship's centre in editor space (height {c.y:F1} m) after a load or merge");
+                return false;
+            }
+        }
+
         // ---- duplicate singletons from the editor scene: flight already has them ----
 
         /// <summary>

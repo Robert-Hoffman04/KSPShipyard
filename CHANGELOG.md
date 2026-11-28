@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.16
+
+- Merge in the design view (the Load dialog's Merge) now holds the merged craft at the cursor, as in the stock VAB.
+  The editor's drag plane (where a held part follows the cursor) was worked out in the flight world's coordinates, where
+  up isn't +Y and y = 0 is wherever the floating origin happens to be: a merged craft stayed where its craft file put it
+  or wherever that plane fell, often off screen. The plane is now found in editor space around the port.
+- The camera no longer jumps on a merge or load: VABCamera/SPHCamera set their height to the ship's centre in world
+  coordinates (the VAB's own in the stock editor); while hosted the centre is taken in editor space, so the camera
+  stays on the design as in the VAB instead of being thrown to a height from the flight world.
+- Test (BF17): real clicks on Load, the craft and Merge, three merges (2- and 30-part craft) on the pad and in orbit; the camera must stay by the port and the held craft at the cursor.
+
 ## 0.1.15
 
 - Mods' editor toolbar buttons and windows in the onsite design view: addons KSP starts anew in both flight and the
