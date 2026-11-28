@@ -242,7 +242,7 @@ public partial class ShipyardDevDriver
         IEnumerator WaitClosed(string what)
         {
             float t = Time.realtimeSinceStartup;
-            while (EditorHost.Hosting)
+            while (EditorHost.Hosting || LoadingCover.Up)
             {
                 if (Time.realtimeSinceStartup - t > 60) throw new TimeoutException(what + ": the hosted editor did not close");
                 yield return new WaitForSecondsRealtime(0.25f);

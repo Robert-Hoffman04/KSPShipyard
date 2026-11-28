@@ -190,7 +190,7 @@ public partial class ShipyardDevDriver
             Step("M4a " + tag + ": close");
             el.exitBtn.onClick.Invoke();
             t = Time.realtimeSinceStartup;
-            while (EditorHost.Hosting)
+            while (EditorHost.Hosting || LoadingCover.Up)   // 0.1.14: the loading screen goes once frames settle after closing
             {
                 if (Time.realtimeSinceStartup - t > 60) throw new TimeoutException("the hosted editor did not close");
                 yield return null;

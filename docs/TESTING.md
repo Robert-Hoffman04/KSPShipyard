@@ -63,6 +63,7 @@ career) saves, writes generated test craft and runs the suites in order:
 | M5 | M5.cs | jobs, warp, switching, cancel and refund dialog |
 | M6 | M6.cs | spawning attached (200 parts, landed and orbit), release |
 | Bugfix 1 to 9, 11, 13, 14 | Bugfix*.cs | regressions and features from the bug-fix passes (real mouse and keyboard); BF8 needs Kerbal Engineer Redux and Kerbalism in shipyard-dev; BF11 covers the Flood marker and building sideways; BF13 the Flood marker's Scan Volume on a cargo bay's inside wall, in flight and the stock VAB, kept through F5/F9, a saved and loaded craft and its launch; BF14 the Marker type on the stock work lamps (real clicks), colour copy, old-format marker craft, and an EVA kerbal planting a Ground lamp from its inventory (place button, then Space) |
+| Bugfix 15 | Bugfix15.cs | KSP's loading screen over the design view's open and close: three cycles with real clicks, every frame over 100 ms under it, flight as before after |
 | M7 | M7.cs | Ready-on-load, terrain hold, names, career end to end (with the M8 part-list sweep) |
 | M8 | M8.cs | marker models (VAB and flight), localisation sweep, materials, pruning, terrain-only check |
 
@@ -70,7 +71,7 @@ Interaction checks use real OS mouse and keyboard input (`OsClick`, `OsKey`, `Os
 KSP window in front during a run.
 
 Skip a suite by creating `shipyard-dev-skip-<suite>` (m4a, m4b, m4c, m5, m6, bugfix, bugfix3,
-bugfix4, bugfix5, bugfix6, bugfix7, bugfix8, bugfix9, bugfix11, bugfix13, bugfix14, m7, m8) in `state/root-upper`. Remove every skip flag afterwards: a full run must run
+bugfix4, bugfix5, bugfix6, bugfix7, bugfix8, bugfix9, bugfix11, bugfix13, bugfix14, bugfix15, m7, m8) in `state/root-upper`. Remove every skip flag afterwards: a full run must run
 everything.
 
 Reproduction on a real save (BF10, `devdriver/Bugfix10.cs`): a flag file `shipyard-dev-repro` in the KSP root holding

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.14
+
+- Opening and closing the onsite design view now shows KSP's own loading screen (the one shown between scenes) over
+  the moment the game hitches, without changing scene: it comes up before the editor scene loads (or unloads), and
+  goes once frames are back to normal, at most 1.5 s later.
+- Test (BF15): three open and close cycles with real clicks; every frame over 100 ms must be under the loading screen,
+  and flight (camera, UI, input) must be back as before.
+
 ## 0.1.13
 
 - A planted work lamp's **Marker type** setting now shows and can be changed with the yard (or any other craft) as the

@@ -372,7 +372,6 @@ namespace KSPShipyard
                 openedAt = Time.unscaledTime;
                 saved = Capture();
                 HostedLauncher.Capture();
-                Log("render state before open: " + RenderDump());
                 Problems.Clear();
                 Suppressed.Clear();
                 OpeningPanelMoves.Clear();
@@ -397,6 +396,9 @@ namespace KSPShipyard
                 WorldFreeze.Freeze();
                 Time.timeScale = 1f;
                 Log($"frozen: FlightDriver.Pause {FlightDriver.Pause}, world held (physics off, UT held, vessels' scripts off), editor timeScale {Time.timeScale}; 'gamePause' lock swapped for '{LockId}'");
+                // KSP's loading screen covers the open (the editor scene's load and first frames hitch), as between scenes. Shown
+                // after the pause: pausing shows the UI again (UIMasterController), which would end it.
+                LoadingCover.Show("opening the editor");
 
                 // The frame the editor works in.
                 var frameGo = new GameObject("KSPShipyard editor frame");
@@ -414,6 +416,11 @@ namespace KSPShipyard
 
                 if (UIPartActionController.Instance != null) UIPartActionController.Instance.Deselect(true);
                 // Flight UI stays until the editor scene's UI exists (SceneLoaded hides it in that same frame): no frame without UI.
+
+                // The loading screen is drawn before the hitch starts.
+                yield return null;
+                yield return null;
+                Log("render state before open: " + RenderDump());
 
                 // The real vessels' colliders are off while hosted (nothing moves, physics is frozen): the editor's picking and
                 // surface attachment only find design parts, never the real port under the proxy root or the construction craft.
@@ -461,6 +468,7 @@ namespace KSPShipyard
                     ShipyardApp.Create(Scene);   // the design panel, a launcher app like Engineer's Report
                     HostedLauncher.EnterEditor(saved.activeScene);
                 }
+                if (Ready) LoadingCover.HideWhenSettled(); else LoadingCover.HideNow();
                 Log($"ready {Ready}: EditorLogic {(EditorLogic.fetch != null)} fsm {(EditorLogic.fetch != null ? EditorLogic.fetch.EditorConstructionMode.ToString() : "-")} "
                     + $"part list {(KSP.UI.Screens.EditorPartList.Instance != null)}; LoadedScene {HighLogic.LoadedScene} timeScale {Time.timeScale} pause {FlightDriver.Pause}; "
                     + $"suppressed: {string.Join(", ", Suppressed.ToArray())}");
@@ -665,6 +673,10 @@ namespace KSPShipyard
             {
                 Log($"closing ({why})");
                 closing = true;
+                // KSP's loading screen covers the close (the editor scene's unload hitches); it is drawn before the work starts.
+                LoadingCover.Show("closing the editor");
+                yield return null;
+                yield return null;
                 HostedMods.Stop();
                 Ready = false;
                 var report = new StringBuilder();
@@ -740,6 +752,7 @@ namespace KSPShipyard
                 Port = null;
                 Log("closed; restored: " + report);
                 if (Problems.Count > 0) Log(Problems.Count + " problem line(s) while hosted: " + string.Join(" | ", Problems.ToArray()));
+                LoadingCover.HideWhenSettled();
                 var then = afterClose;
                 afterClose = null;
                 Destroy(gameObject);
