@@ -15,14 +15,15 @@ public partial class ShipyardDevDriver
     {
         sealed class Bf24Case
         {
-            public string Part, OuterNode, BayNode, Anim;
+            public string Part, OuterNode, BayNode, Anim, Tank = "fuelTankSmallFlat";
             public Vector3 Outer, OuterDir, Bay, BayDir, Size;   // Size: expected extents of the points in the part's frame
             public bool Ground;
         }
 
         static readonly Bf24Case[] Bf24Cases =
         {
-            new Bf24Case { Part = "KD-Pad", Ground = true, OuterNode = "top", Size = new Vector3(9.5f, 0, 9.5f) },
+            new Bf24Case { Part = "KD-Pad", Ground = true, OuterNode = "top", Outer = new Vector3(0, -0.2f, 0), Size = new Vector3(9.5f, 0, 9.5f) },
+            new Bf24Case { Part = "KD-Keronica", Ground = true, OuterNode = "top", Outer = new Vector3(0, 0.35f, 0), Size = new Vector3(2.54f, 0, 2.54f), Tank = "Rockomax8BW" },
             new Bf24Case { Part = "KD-OrbitalHangar", OuterNode = "top", Outer = new Vector3(0, 5, 0), OuterDir = Vector3.up, BayNode = "back", Bay = new Vector3(0, 0, 1.3f), BayDir = Vector3.forward, Size = new Vector3(22.4f, 6, 11.5f) },
             new Bf24Case { Part = "sssyeSpaceDockSmallS2", OuterNode = "top", Outer = new Vector3(0, 8.589f, 0), OuterDir = Vector3.up, BayNode = "bottom", Bay = new Vector3(0, 5.715f, 0), BayDir = Vector3.down, Size = new Vector3(13.1f, 17.85f, 9) },
             new Bf24Case { Part = "sssyeSpaceDockMediumS3", OuterNode = "top", Outer = new Vector3(0, 12.8835f, 0), OuterDir = Vector3.up, BayNode = "bottom", Bay = new Vector3(0, 8.5725f, 0), BayDir = Vector3.down, Size = new Vector3(26.4f, 36.75f, 18.15f) },
@@ -45,7 +46,7 @@ public partial class ShipyardDevDriver
             Part(sb, tank, root, Quaternion.identity, Vector3.zero, 0, c.Ground ? new List<string> { pod, ore, dock } : new List<string> { pod, ore, part },
                 new[] { "top," + (c.Ground ? dock : part), "bottom," + pod }, null);
             var podPos = new Vector3(0, -1.86f - 0.6423756f, 0);
-            var padRel = new Vector3(0, -0.4050379f + 0.2f, 0);
+            var padRel = new Vector3(0, -0.4050379f - c.Outer.y, 0);
             Part(sb, pod, root + podPos, Quaternion.identity, podPos, 0, c.Ground ? new List<string> { part } : new List<string>(),
                 c.Ground ? new[] { "top," + tank, "bottom," + part } : new[] { "top," + tank }, null);
             var radial = new Vector3(Mathf.Cos(60 * Mathf.Deg2Rad), 0, Mathf.Sin(60 * Mathf.Deg2Rad));
@@ -130,7 +131,7 @@ public partial class ShipyardDevDriver
                 port.DesignCraftHere();
                 yield return WaitReady(M);
                 var made = new List<Part>();
-                yield return PickAndAttach("fuelTankSmallFlat", h => StackNodes(h, "bottom", EditorLogic.RootPart, port.DockingNode.referenceNode.id), 0, made);
+                yield return PickAndAttach(c.Tank, h => StackNodes(h, "bottom", EditorLogic.RootPart, port.DockingNode.referenceNode.id), 0, made);
                 yield return Wait(2, "check");
                 DesignSession.Instance.Check();
                 L(M + " blocks: " + string.Join(" | ", DesignSession.Instance.BlockReasons.ToArray()));

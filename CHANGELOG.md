@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.25
+
+- Keridian Dynamics (KDVA): the KD-Keronica marks out a ground build area over its 2.5 m top, wide enough for 2.5 m parts.
+
 ## 0.1.24
 
 - Keridian Dynamics (KDVA): the KD-Pad marks out a ground build area over its surface, and the KD-OrbitalHangar an orbital
