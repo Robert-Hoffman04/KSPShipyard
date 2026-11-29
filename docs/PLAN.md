@@ -377,6 +377,44 @@ A job costs the sum of:
   - Otherwise the job becomes **Ready** and spawns the next time the construction craft loads.
 - **Build port during a job:** it can't dock.
 
+### 9.4 Parts' own costs (`KSPSHIPYARD_COST`, GitHub issue #2)
+
+A Module Manager patch can add this node to any `PART`. Parts without it cost as in §9.1.
+
+```
+KSPSHIPYARD_COST
+{
+    replaceDefault = true     // this part's dry mass is left out of the MATERIAL cost (default false: on top of it)
+    workHours = 5             // extra work hours
+    area = 3                  // optional overrides of the measured size, m2 and m3
+    volume = 1
+    RESOURCE
+    {
+        name = Insulation
+        perTonne = 1          // per t of dry mass; perVolume per m3, perArea per m2, perPart fixed; they add up
+        perArea = 2
+    }
+    PART                      // ingredient: cargo parts
+    {
+        name = superconductingMagnet
+        count = 2
+    }
+}
+```
+
+- **Size:** measured once per part from its prefab. Area: the six sides of the drag cube (the mean of several cubes;
+  without one, the surface of the colliders' hull). Volume: the sum of the colliders' volumes, a mesh collider as its
+  convex hull, at most the hull of all of them. Both are approximate. They scale with `Part.rescaleFactor` (TweakScale);
+  parts that change shape in other ways use the configured size.
+- **Resources** named here are always materials, even if hidden or ignored (§9.1), and are not substituted.
+- **Ingredients** are found by part name ('_' and '.' are the same) in the stock cargo containers (`ModuleInventoryPart`)
+  of the construction craft. Kerbals' own inventories don't count.
+- **Charge:** all or nothing together with the resources (§9.2). The ledger keeps the stored parts' snapshots.
+- **Cancel:** the parts go back into containers with room (slots, volume and mass limits; stacks are filled first). What
+  doesn't fit is named in the "Not enough storage" dialog; if more would be lost by the time it is confirmed, it asks again.
+- **Errors** in the node (unknown resource or part, bad number, a part that can't be stored as cargo) are logged with the
+  part's name and block Begin for designs with that part.
+
 ## 10. Spawning: attached to the build port
 
 The assembled craft becomes part of the construction vessel, attached to the build port, with
