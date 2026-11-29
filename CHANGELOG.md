@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.24
+
+- Keridian Dynamics (KDVA): the KD-Pad marks out a ground build area over its surface, and the KD-OrbitalHangar an orbital
+  one between its arms, with no marker lamps needed.
+- Spacedocks Redeployed: all nine docks mark out an orbital build area inside their rings or arms. The MicroDock, NanoDock and
+  MiniDock do so once erected.
+- The built-in areas of pads and docks no longer show a ball at every corner; only lamps do.
+- Fixed wrong orbital build areas when many markers lie in one plane.
+
 ## 0.1.23
 
 - Sterling Systems' Rocket Pad 25m and Construction Field now mark out a ground build area over their surface, with no

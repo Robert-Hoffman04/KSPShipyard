@@ -16,6 +16,8 @@ namespace KSPShipyard
         /// <summary>Markers that form the area, and their points in the port frame (same order).</summary>
         public readonly List<ModuleBuildMarker> Markers = new List<ModuleBuildMarker>();
         public readonly List<Vec3> Points = new List<Vec3>();
+        /// <summary>The points drawn as balls: lamps, not the built-in areas of pads and docks.</summary>
+        public readonly List<Vec3> LampPoints = new List<Vec3>();
         public int CraftMarkers, PlacedMarkers, PlacedOutOfRange;
         /// <summary>Gravity up in the port frame (ground mode).</summary>
         public Vec3 Up;
@@ -28,6 +30,16 @@ namespace KSPShipyard
             + (Flood != null ? ":flood" + Flood.Version : "") + ":" + (Ok ? "ok" : "no");
         public readonly List<string> Problems = new List<string>();
         public readonly List<string> Notes = new List<string>();
+
+        internal void AddPoints(ModuleBuildMarker m, Matrix4x4 toLocal)
+        {
+            foreach (var p in m.WorldPoints)
+            {
+                var l = BuildAreaCollector.ToVec3(toLocal.MultiplyPoint3x4(p));
+                Points.Add(l);
+                if (!(m is ModuleBuildPad)) LampPoints.Add(l);
+            }
+        }
 
         public bool Ok => Result != null && Result.Ok;
 
@@ -87,7 +99,7 @@ namespace KSPShipyard
                 if (m.Type == type)
                 {
                     r.Markers.Add(m);
-                    foreach (var p in m.WorldPoints) r.Points.Add(ToVec3(toLocal.MultiplyPoint3x4(p)));
+                    r.AddPoints(m, toLocal);
                 }
             r.CraftMarkers = r.Markers.Count;
             if (mode == BuildMode.Flood)
@@ -101,7 +113,7 @@ namespace KSPShipyard
                 r.Up = ToVec3(toLocal.MultiplyVector(Vector3.up).normalized);
                 r.Result = GroundPrism.Build(r.Points, r.Up, s.GroundTolerance, s.GroundBuildHeight);
             }
-            else r.Result = OrbitalHull.Build(r.Points);
+            else r.Result = OrbitalHull.Build(r.Points, OrbitalHull.GameEps);
             return r;
         }
 
@@ -136,9 +148,9 @@ namespace KSPShipyard
             r.Mode = ModeFor(vessel);
 
             var onCraft = vessel.parts.SelectMany(p => p.FindModulesImplementing<ModuleBuildMarker>()).ToList();
-            int orbitalOnCraft = onCraft.Count(m => m.Type == MarkerType.Orbital);
+            int orbitalOnCraft = onCraft.Count(m => m.Type == MarkerType.Orbital && !(m is ModuleBuildPad));
             int floodOnCraft = onCraft.Count(m => m.Type == MarkerType.Flood);
-            // For the notes on ignored markers: a launch pad aboard is not one the player placed as a marker.
+            // For the notes on ignored markers: a launch pad or dock aboard is not one the player placed as a marker.
             int groundOnCraft = onCraft.Count(m => m.Type == MarkerType.Ground && !(m is ModuleBuildPad));
             // Flood markers on the craft make the area wherever there is one (landed or in space); other markers are ignored.
             if (r.Mode != BuildMode.None && floodOnCraft > 0) r.Mode = BuildMode.Flood;
@@ -149,7 +161,7 @@ namespace KSPShipyard
             void Add(ModuleBuildMarker m)
             {
                 r.Markers.Add(m);
-                foreach (var p in m.WorldPoints) r.Points.Add(ToVec3(toLocal.MultiplyPoint3x4(p)));
+                r.AddPoints(m, toLocal);
             }
 
             switch (r.Mode)
@@ -172,9 +184,9 @@ namespace KSPShipyard
                     r.CraftMarkers = r.Markers.Count;
                     if (groundOnCraft > 0)
                         r.Problems.Add(Loc.T("#KSPShipyard_GroundIgnored", groundOnCraft));
-                    if (orbitalOnCraft == 0 && groundOnCraft > 0)
+                    if (r.Markers.Count == 0 && groundOnCraft > 0)
                         r.Problems.Add(Loc.T("#KSPShipyard_OnlyGround"));
-                    r.Result = OrbitalHull.Build(r.Points);
+                    r.Result = OrbitalHull.Build(r.Points, OrbitalHull.GameEps);
                     break;
 
                 case BuildMode.Ground:

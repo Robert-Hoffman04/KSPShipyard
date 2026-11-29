@@ -41,6 +41,8 @@ namespace KSPShipyard
         public EditorFacility Facility = EditorFacility.VAB;
         /// <summary>Marker points in the port frame.</summary>
         public List<Vec3> Points = new List<Vec3>();
+        /// <summary>The points drawn as balls (not saved; see BuildAreaReport).</summary>
+        public List<Vec3> LampPoints = new List<Vec3>();
         /// <summary>Gravity up in the port frame (ground mode).</summary>
         public Vec3 Up = Vec3.UnitY;
         public double OrbitalTolerance, GroundTolerance, GroundBuildHeight, FloodTolerance;
@@ -66,7 +68,7 @@ namespace KSPShipyard
             Mode == BuildMode.Flood ? (FloodVolume != null ? BuildVolumeResult.Success(FloodVolume) : BuildVolumeResult.Failure(BuildAreaProblem.Pending, "flood area not captured"))
             : Mode == BuildMode.Ground
                 ? GroundPrism.Build(Points, Up, GroundTolerance, GroundBuildHeight)
-                : OrbitalHull.Build(Points);
+                : OrbitalHull.Build(Points, OrbitalHull.GameEps);
 
         public static ConstructionContext Capture(ModuleShipyardPort port, BuildAreaReport report, ShipyardSettings s, EditorFacility facility)
         {
@@ -84,6 +86,7 @@ namespace KSPShipyard
                 Mode = report.Mode,
                 Facility = facility,
                 Points = report.Points.ToList(),
+                LampPoints = report.LampPoints.ToList(),
                 Up = report.Mode == BuildMode.Ground ? report.Up : Vec3.UnitY,
                 OrbitalTolerance = s.OrbitalTolerance,
                 GroundTolerance = s.GroundTolerance,

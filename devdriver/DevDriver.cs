@@ -130,6 +130,7 @@ public partial class ShipyardDevDriver : MonoBehaviour
             L("wrote " + orbitalCraft + ", " + groundCraft + ", " + yardCraft + " and " + orbitalYardCraft);
 
             SceneManager.sceneLoaded += OnSceneLoaded;
+            if (Flag("shipyard-dev-bugfix24")) { yield return Bugfix24(); yield break; }
             if (Flag("shipyard-dev-bugfix23")) { yield return Bugfix23(); yield break; }
             if (Flag("shipyard-dev-perf")) { yield return Perf(yardCraft); yield break; }
             if (Flag("shipyard-dev-m2"))

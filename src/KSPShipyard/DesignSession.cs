@@ -233,7 +233,7 @@ namespace KSPShipyard
             InputLockManager.SetControlLock(ControlTypes.EDITOR_NEW, LockId);
             DesignCrew.Start(EditorHost.StartDesign);
 
-            areaVisual = BuildAreaVisual.Create("KSPShipyard design build area", Context.Mode, Context.Points, Volume,
+            areaVisual = BuildAreaVisual.Create("KSPShipyard design build area", Context.Mode, Context.LampPoints, Volume,
                 BuildAreaVisual.GroundDisplayHeight, 0.07f, report.Flood);
             PlaceArea();
             SetAreaVisible(ShipyardScenario.Instance == null || ShipyardScenario.Instance.ShowAreaInEditor);

@@ -112,7 +112,7 @@ namespace KSPShipyard
                 ClearVisuals();
                 foreach (var r in Reports)
                 {
-                    var go = BuildAreaVisual.Create("KSPShipyard editor build area " + r.Mode, r.Mode, r.Points, r.Ok ? r.Result.Volume : r.Flood?.Volume, flood: r.Flood);
+                    var go = BuildAreaVisual.Create("KSPShipyard editor build area " + r.Mode, r.Mode, r.LampPoints, r.Ok ? r.Result.Volume : r.Flood?.Volume, flood: r.Flood);
                     go.transform.SetParent(ShownPort.part.transform, false);
                     Visuals.Add(go);
                 }

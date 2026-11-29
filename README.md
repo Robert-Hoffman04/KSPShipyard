@@ -40,6 +40,10 @@ Install `GameData/KSPShipyard` from the release zip into your GameData.
    the build area (the field's follows its size setting). The pad can be part of the construction craft or of any other
    landed craft within 250 m. Pads and ground markers in range are joined into one area, so set the pad's **Marker type** to
    None if you don't want it to count.
+
+   Other pads and docks that work by themselves: Keridian Dynamics' *KD-Pad* (ground) and *KD-OrbitalHangar* (orbital), and
+   all of Spacedocks Redeployed's docks (orbital; the MicroDock, NanoDock and MiniDock once erected). An orbital one must be
+   part of the construction craft.
 2. **The construction craft** needs a free docking port (the build port), an engineer aboard (or any
    kerbal whose profession has a construction, repair or converter skill, such as an MKS Mechanic or Technician), and
    the materials: Ore (1 t per tonne of the new craft's dry mass) plus every resource the design

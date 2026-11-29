@@ -162,6 +162,37 @@ namespace KSPShipyard.Geometry.Tests
             foreach (var p in pts) Assert.True(v.Contains(p, 1e-6));
         }
 
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        [InlineData(4)]
+        public void FlatRingsWithFloatNoise(int seed)
+        {
+            // A dock: two elliptical rings and a small one on top, rotated, coordinates rounded to floats far from the origin.
+            var rnd = new System.Random(seed);
+            double a = rnd.NextDouble() * 6, c = rnd.NextDouble() * 6;
+            Vec3 R(double x, double y, double z)
+            {
+                double x1 = x * System.Math.Cos(a) - y * System.Math.Sin(a), y1 = x * System.Math.Sin(a) + y * System.Math.Cos(a);
+                double y2 = y1 * System.Math.Cos(c) - z * System.Math.Sin(c), z2 = y1 * System.Math.Sin(c) + z * System.Math.Cos(c);
+                return new Vec3((float)(x1 + 70) - 70, (float)(y2 + 70) - 70, (float)(z2 + 70) - 70);
+            }
+            var pts = new System.Collections.Generic.List<Vec3>();
+            foreach (var (rx, rz, y) in new[] { (6.5, 4.5, -12.1), (6.5, 4.5, 4.15), (1.5, 1.5, 5.75) })
+                for (int i = 0; i < 24; i++) pts.Add(R(rx * System.Math.Cos(i * System.Math.PI / 12), y, rz * System.Math.Sin(i * System.Math.PI / 12)));
+            var h = ConvexHull3D.Build(pts, 1e-4);
+            Assert.True(h.Ok);
+            Assert.Equal(72, h.Vertices.Count);
+            Assert.Equal(2 * 72 - 4, h.FaceCount);
+            var v = OrbitalHull.Build(pts).Volume;
+            foreach (var p in pts) Assert.True(v.Contains(p, 0.001));
+            Assert.True(v.Contains(R(0, 5.1, 0), 0));
+            Assert.True(v.Contains(R(0, -12, 0), 0));
+            Assert.False(v.Contains(R(0, 6, 0), 0.1));
+            Assert.False(v.Contains(R(6.5, 0, 4.5), 0.1));
+        }
+
         [Fact]
         public void FindOutsideReturnsIndices()
         {

@@ -47,6 +47,8 @@ namespace KSPShipyard.Geometry
     public sealed class OrbitalHull : BuildVolume
     {
         public Hull3DResult Hull { get; }
+        /// <summary>The tolerance for points read from the game (single-precision positions).</summary>
+        public const double GameEps = 1e-4;
         private OrbitalHull(Hull3DResult hull) { Hull = hull; }
 
         public static BuildVolumeResult Build(IReadOnlyList<Vec3> markers, double eps = 1e-6)

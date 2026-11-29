@@ -146,13 +146,36 @@ namespace KSPShipyard.Geometry
 
             var visibleEdges = new HashSet<long>();
             var visible = new List<Face>();
+            var edgeFace = new Dictionary<long, Face>();
             foreach (int pi in order)
             {
                 var p = points[pi];
                 visible.Clear();
+                Face seed = null;
+                double far = e;
                 foreach (var f in faces)
-                    if (f.Alive && f.Dist(p) > e) visible.Add(f);
-                if (visible.Count == 0) continue; // inside or within e of the hull
+                {
+                    double d = f.Dist(p);
+                    if (d > far) { far = d; seed = f; }
+                }
+                if (seed == null) continue; // inside or within e of the hull
+
+                // The faces to replace: from the one seen best, across edges to every face that sees the point or is coplanar
+                // with it. Kept connected, and without coplanar faces on the rim (those would give slivers), so that many
+                // points in one plane stay sound despite rounding.
+                edgeFace.Clear();
+                foreach (var f in faces) { edgeFace[Key(f.A, f.B)] = f; edgeFace[Key(f.B, f.C)] = f; edgeFace[Key(f.C, f.A)] = f; }
+                seed.Alive = false;
+                visible.Add(seed);
+                for (int vi = 0; vi < visible.Count; vi++)
+                {
+                    var f = visible[vi];
+                    Grow(f.B, f.A); Grow(f.C, f.B); Grow(f.A, f.C);
+                }
+                void Grow(int a, int b)
+                {
+                    if (edgeFace.TryGetValue(Key(a, b), out var g) && g.Alive && g.Dist(p) > -e) { g.Alive = false; visible.Add(g); }
+                }
 
                 visibleEdges.Clear();
                 foreach (var f in visible)
@@ -161,13 +184,13 @@ namespace KSPShipyard.Geometry
                 }
                 foreach (var f in visible)
                 {
-                    f.Alive = false;
                     AddIfHorizon(f.A, f.B); AddIfHorizon(f.B, f.C); AddIfHorizon(f.C, f.A);
                 }
                 void AddIfHorizon(int a, int b)
                 {
                     if (!visibleEdges.Contains(Key(b, a))) Make(a, b, pi);
                 }
+                faces.RemoveAll(f => !f.Alive);
             }
 
             // Compact to hull vertices only.

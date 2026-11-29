@@ -159,7 +159,7 @@ namespace KSPShipyard
         {
             ClearMeshes();
             var r = Report;
-            root = BuildAreaVisual.Create("KSPShipyard BuildArea", r.Mode, r.Points, r.Ok ? r.Result.Volume : r.Flood?.Volume, flood: r.Flood);
+            root = BuildAreaVisual.Create("KSPShipyard BuildArea", r.Mode, r.LampPoints, r.Ok ? r.Result.Volume : r.Flood?.Volume, flood: r.Flood);
             root.transform.SetParent(ShownPort.part.transform, false);
             root.transform.SetPositionAndRotation(r.FramePosition, r.FrameRotation);
         }
