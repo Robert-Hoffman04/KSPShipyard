@@ -145,7 +145,7 @@ namespace KSPShipyard
             public Color ambientLight, ambientSky, ambientEquator, ambientGround;
             public float ambientIntensity, reflectionIntensity;
             public UnityEngine.Rendering.DefaultReflectionMode reflMode;
-            public Cubemap customReflection;
+            public Texture customReflection;
             public Material skybox;
             public bool fog;
             public Color fogColor;
@@ -195,7 +195,7 @@ namespace KSPShipyard
                 ambientIntensity = RenderSettings.ambientIntensity,
                 reflectionIntensity = RenderSettings.reflectionIntensity,
                 reflMode = RenderSettings.defaultReflectionMode,
-                customReflection = RenderSettings.customReflection,
+                customReflection = ReflectionTexture.Current,
                 skybox = RenderSettings.skybox,
                 fog = RenderSettings.fog,
                 fogColor = RenderSettings.fogColor,
@@ -809,7 +809,7 @@ namespace KSPShipyard
                 RenderSettings.ambientIntensity = s.ambientIntensity;
                 RenderSettings.reflectionIntensity = s.reflectionIntensity;
                 RenderSettings.defaultReflectionMode = s.reflMode;
-                RenderSettings.customReflection = s.customReflection;
+                ReflectionTexture.Current = s.customReflection;
                 RenderSettings.skybox = s.skybox;
                 RenderSettings.fog = s.fog;
                 RenderSettings.fogColor = s.fogColor;
@@ -1021,7 +1021,7 @@ namespace KSPShipyard
             private static Color sAmb, sSky, sEq, sGnd;
             private static float sAmbInt, sReflInt;
             private static UnityEngine.Rendering.DefaultReflectionMode sReflMode;
-            private static Cubemap sRefl;
+            private static Texture sRefl;
             private static UnityEngine.Rendering.SphericalHarmonicsL2 sProbe;
             private static readonly List<Light> lights = new List<Light>();
             private static readonly List<int> lightMasks = new List<int>();
@@ -1087,13 +1087,13 @@ namespace KSPShipyard
                 active = true;
                 sMode = RenderSettings.ambientMode; sAmb = RenderSettings.ambientLight; sSky = RenderSettings.ambientSkyColor;
                 sEq = RenderSettings.ambientEquatorColor; sGnd = RenderSettings.ambientGroundColor; sAmbInt = RenderSettings.ambientIntensity;
-                sReflInt = RenderSettings.reflectionIntensity; sReflMode = RenderSettings.defaultReflectionMode; sRefl = RenderSettings.customReflection;
+                sReflInt = RenderSettings.reflectionIntensity; sReflMode = RenderSettings.defaultReflectionMode; sRefl = ReflectionTexture.Current;
                 sProbe = RenderSettings.ambientProbe;
                 RenderSettings.ambientMode = mode; RenderSettings.ambientLight = amb; RenderSettings.ambientSkyColor = sky;
                 RenderSettings.ambientEquatorColor = eq; RenderSettings.ambientGroundColor = gnd; RenderSettings.ambientIntensity = ambInt;
                 RenderSettings.ambientProbe = probe;
                 RenderSettings.reflectionIntensity = reflInt;
-                if (refl != null) { RenderSettings.defaultReflectionMode = UnityEngine.Rendering.DefaultReflectionMode.Custom; RenderSettings.customReflection = refl; }
+                if (refl != null) { RenderSettings.defaultReflectionMode = UnityEngine.Rendering.DefaultReflectionMode.Custom; ReflectionTexture.Current = refl; }
                 int bit = 1 << Layer;
                 // Only the editor's own icon light ("PartList Light") lights the icons.
                 foreach (var l in allLights)
@@ -1113,7 +1113,7 @@ namespace KSPShipyard
                 RenderSettings.ambientMode = sMode; RenderSettings.ambientLight = sAmb; RenderSettings.ambientSkyColor = sSky;
                 RenderSettings.ambientEquatorColor = sEq; RenderSettings.ambientGroundColor = sGnd; RenderSettings.ambientIntensity = sAmbInt;
                 RenderSettings.ambientProbe = sProbe;
-                RenderSettings.reflectionIntensity = sReflInt; RenderSettings.defaultReflectionMode = sReflMode; RenderSettings.customReflection = sRefl;
+                RenderSettings.reflectionIntensity = sReflInt; RenderSettings.defaultReflectionMode = sReflMode; ReflectionTexture.Current = sRefl;
                 for (int i = 0; i < lights.Count; i++) if (lights[i] != null) lights[i].cullingMask = lightMasks[i];
                 lights.Clear(); lightMasks.Clear();
             }

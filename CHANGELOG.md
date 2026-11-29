@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.19
+
+- Fixed the design view failing to open on KSP Retooled (1.13.0-rc31, Unity 6.7) with "RenderSettings.customReflection
+  is currently not referencing a cubemap". The reflection texture is now read and restored through the newer engine's
+  property when it exists.
+
 ## 0.1.18
 
 - The stock Crew tab now works in the design view, to move crew from the construction craft into the craft being built.
