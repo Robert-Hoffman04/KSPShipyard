@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.17
+
+- The loading screen shown while the design view opens and closes is now drawn over everything. Its camera now renders
+  into a texture that is drawn in front of all UI, so mod windows and overlay canvases no longer show on top of it.
+
 ## 0.1.16
 
 - Merge in the design view (the Load dialog's Merge) now holds the merged craft at the cursor, as in the stock VAB.

@@ -46,6 +46,7 @@ namespace KSPShipyard
             if (!Up) uiWasHidden = ui != null && ui.uiCamera != null && !ui.uiCamera.enabled;
             why = reason;
             showM.Invoke(m, null);
+            Cover(m);
             Up = true;
             Frames = 0;
             LongestFrame = 0f;
@@ -76,6 +77,7 @@ namespace KSPShipyard
         {
             if (!Up) return;
             var m = Mask;
+            Uncover(m);
             if (m != null && hideM != null) hideM.Invoke(m, null);
             // LoadingBufferMask.Hide shows the UI again: the player's hidden UI (F2) stays hidden.
             var ui = KSP.UI.UIMasterController.Instance;
@@ -87,6 +89,28 @@ namespace KSPShipyard
             Log(line);
             Watch();
             watcher.StartCoroutine(watcher.After());
+        }
+
+        // Stock draws the loading screen with its own camera, so other UI (overlay canvases, IMGUI windows from mods) is
+        // drawn over it. While the cover is up its camera renders into a texture that is drawn last of all, in IMGUI at the
+        // front-most depth, so nothing is drawn on top of it.
+        private static RenderTexture rt;
+        private static Texture2D black;
+
+        private static void Cover(LoadingBufferMask m)
+        {
+            if (m == null || m.camera == null) return;
+            if (rt == null || rt.width != Screen.width || rt.height != Screen.height)
+            {
+                if (rt != null) { m.camera.targetTexture = null; rt.Release(); Object.Destroy(rt); }
+                rt = new RenderTexture(Screen.width, Screen.height, 24) { name = "KSPShipyard loading screen" };
+            }
+            m.camera.targetTexture = rt;
+        }
+
+        private static void Uncover(LoadingBufferMask m)
+        {
+            if (m != null && m.camera != null && m.camera.targetTexture == rt) m.camera.targetTexture = null;
         }
 
         private static void Watch()
@@ -108,6 +132,16 @@ namespace KSPShipyard
                 if (Frames > 1 && Time.unscaledDeltaTime > 0.05f) Log($"long frame under it: frame {Frames} took {Time.unscaledDeltaTime * 1000f:F0} ms ({why}{(EditorHost.Hosting ? (EditorHost.Ready ? ", editor ready" : ", editor not ready") : ", closed")})");
                 // A real scene change takes the loading screen over (LoadingBufferMask's own handling).
                 if (HighLogic.LoadedScene != GameScenes.FLIGHT) { Up = false; StopAllCoroutines(); Log("scene changed; stock handles the loading screen"); }
+            }
+
+            private void OnGUI()
+            {
+                GUI.depth = int.MinValue;
+                if (!Up || rt == null || Event.current.type != EventType.Repaint) return;
+                if (black == null) { black = new Texture2D(1, 1); black.SetPixel(0, 0, Color.black); black.Apply(); }
+                var r = new Rect(0, 0, Screen.width, Screen.height);
+                GUI.DrawTexture(r, black);
+                GUI.DrawTexture(r, rt, ScaleMode.StretchToFill, false);
             }
 
             public IEnumerator Settle(int minFrames, float maxSeconds)
