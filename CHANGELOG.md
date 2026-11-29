@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.18
+
+- The stock Crew tab now works in the design view, to move crew from the construction craft into the craft being built.
+  Its list of available kerbals shows only the kerbals aboard the construction craft, not the KSC roster. The editor no
+  longer fills seats on its own, and the Astronaut Complex button does nothing there.
+- The seats you choose are kept with the design: through a reopen (the VAB/SPH switch, or a save loaded while the design
+  view was open) and in the construction job. Nothing moves while you design or while the job runs. The kerbals stay on
+  the construction craft and can be used as normal.
+- When the craft spawns, each seated kerbal moves from their part on the construction craft into their seat on the new
+  craft, the same way a stock crew transfer works (portraits and the vessel's crew list are updated). If a kerbal is no
+  longer aboard by then (on EVA, transferred away or dead), their seat stays empty and a message says so.
+- Test (BF18): real clicks on the Crew tab and a kerbal's button. Checks that only the yard's kerbals are listed and the
+  seat is kept through a reopen. Then Begin and the spawn: the kerbal is in the new pod and gone from the yard's pod. A
+  seated kerbal who goes on EVA before the spawn leaves the seat empty, with a message.
+
 ## 0.1.17
 
 - The loading screen shown while the design view opens and closes is now drawn over everything. Its camera now renders

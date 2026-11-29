@@ -25,6 +25,7 @@ namespace KSPShipyard
             public Vessel Vessel;
             public Part Root;
             public List<Part> Parts = new List<Part>();
+            public int CrewMoved;
             public uint VesselPersistentIdBefore;
             /// <summary>Largest speed change of the construction vessel, m/s, over the watch after unpacking.</summary>
             public float MaxSpeedChange;
@@ -153,7 +154,7 @@ namespace KSPShipyard
             foreach (var extra in children.Where(x => x != rid)) { rootPart.AddValue("link", extra); Log("part " + extra + " was on the port itself; reattached to " + rootId); }
             outNode.AddNode(rootPart);
             foreach (var c in rest) outNode.AddNode(c);
-            foreach (var n in job.Design.nodes.Cast<ConfigNode>().Where(n => n.name != "PART")) outNode.AddNode(n.CreateCopy());
+            foreach (var n in job.Design.nodes.Cast<ConfigNode>().Where(n => n.name != "PART" && n.name != DesignCrew.NodeName)) outNode.AddNode(n.CreateCopy());
             if (rootNodeId == null) rootNodeId = "bottom";
             return outNode;
         }
@@ -317,6 +318,8 @@ namespace KSPShipyard
             float w0 = Time.realtimeSinceStartup;
             while (vessel.packed && Time.realtimeSinceStartup - w0 < 10) yield return null;
             yield return new WaitForFixedUpdate();
+            // The crew chosen in the design view board now, from the construction vessel (user request 2026-11-28).
+            if (vessel != null) res.CrewMoved = DesignCrew.MoveIn(DesignCrew.Read(job.Design), vessel, res.Parts, job.ShipName);
             var rel = res.Parts.Where(p => p != null).ToDictionary(p => p, p => portPart.transform.InverseTransformPoint(p.transform.position));
             Vector3 v0 = (Vector3)vessel.srf_velocity;
             // In orbit the velocity vector turns with gravity; a kick shows as a change of specific orbital energy.

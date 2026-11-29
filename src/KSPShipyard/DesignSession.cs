@@ -165,7 +165,9 @@ namespace KSPShipyard
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             if (design != null)
             {
-                design.Save(path);
+                var copy = design.CreateCopy();
+                copy.RemoveNodes(DesignCrew.NodeName);
+                copy.Save(path);
                 return path;
             }
             var p = port.part;
@@ -221,9 +223,9 @@ namespace KSPShipyard
             if (tip != null) tip.textString = Loc.T("#KSPShipyard_BeginConstruction");
             var stip = el.switchEditorBtn.GetComponent<KSP.UI.TooltipTypes.TooltipController_Text>();
             if (stip != null) stip.textString = Loc.T(EditorHost.Facility == EditorFacility.VAB ? "#KSPShipyard_SwitchToSPH" : "#KSPShipyard_SwitchToVAB");
-            // Placeholder parts carry no crew (PLAN §8); New would drop the port root.
-            InputLockManager.SetControlLock(ControlTypes.EDITOR_NEW | ControlTypes.EDITOR_CREW, LockId);
-            if (el.editorScreen == EditorScreen.Crew) el.SelectPanelParts();
+            // New would drop the port root. The Crew tab seats the construction vessel's kerbals (DesignCrew; user request 2026-11-28).
+            InputLockManager.SetControlLock(ControlTypes.EDITOR_NEW, LockId);
+            DesignCrew.Start(EditorHost.StartDesign);
 
             areaVisual = BuildAreaVisual.Create("KSPShipyard design build area", Context.Mode, Context.Points, Volume,
                 BuildAreaVisual.GroundDisplayHeight, 0.07f, report.Flood);
@@ -564,6 +566,7 @@ namespace KSPShipyard
                 if (pn.HasValue("pos")) pn.SetValue("pos", KSPUtil.WriteVector(inv.MultiplyPoint3x4(KSPUtil.ParseVector3(pn.GetValue("pos")))));
                 if (pn.HasValue("rot")) pn.SetValue("rot", KSPUtil.WriteQuaternion(invRot * KSPUtil.ParseQuaternion(pn.GetValue("rot"))));
             }
+            DesignCrew.Save(node, DesignCrew.Current());
             return node;
         }
 

@@ -89,6 +89,8 @@ namespace KSPShipyard
         public static Quaternion OpenCamRotBefore, OpenCamRotAfter;
         private static Runner runner;
         private static ConfigNode startDesign;
+        /// <summary>The design this open started from (null: the port alone).</summary>
+        internal static ConfigNode StartDesign => startDesign;
         private static System.Action afterClose;
 
         /// <summary>Set by the reopen after loading a save (it paused the game itself): closing then unpauses.</summary>
