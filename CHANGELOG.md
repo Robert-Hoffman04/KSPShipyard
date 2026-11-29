@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.23
+
+- Sterling Systems' Rocket Pad 25m and Construction Field now mark out a ground build area over their surface, with no
+  marker lamps needed. The field follows its size setting. They count on the construction craft, or on any landed craft
+  within 250 m of it. Their **Marker type** setting turns this off (None).
+- Work lamps left at None no longer count as ignored ground markers in messages.
+
 ## 0.1.22
 
 - Fixed the frame rate dropping to about 5-10 FPS in the design view when Hangar Extender is installed. It searched the whole

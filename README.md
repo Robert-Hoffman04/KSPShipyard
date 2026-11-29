@@ -35,6 +35,11 @@ Install `GameData/KSPShipyard` from the release zip into your GameData.
    can be built until it is closed and scanned again. The old marker parts
    (`KSPShipyard_Marker`, `KSPShipyard_GroundMarker`, `KSPShipyard_OrbitalMarker`) still load as hidden parts that
    use the stand lamp's model, keep their type and still mark, so earlier craft and vessels keep working.
+
+   Sterling Systems' *Rocket Pad 25m* and *Construction Field* work as ground markers by themselves: their surface is
+   the build area (the field's follows its size setting). The pad can be part of the construction craft or of any other
+   landed craft within 250 m. Pads and ground markers in range are joined into one area, so set the pad's **Marker type** to
+   None if you don't want it to count.
 2. **The construction craft** needs a free docking port (the build port), an engineer aboard (or any
    kerbal whose profession has a construction, repair or converter skill, such as an MKS Mechanic or Technician), and
    the materials: Ore (1 t per tonne of the new craft's dry mass) plus every resource the design

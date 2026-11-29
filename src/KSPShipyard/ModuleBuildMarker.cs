@@ -39,6 +39,12 @@ namespace KSPShipyard
         /// <summary>Marker point in world space.</summary>
         public Vector3 WorldPoint => markerTransform != null ? markerTransform.position : part.transform.position;
 
+        /// <summary>The points the marker adds to a build area, in world space.</summary>
+        public virtual IEnumerable<Vector3> WorldPoints { get { yield return WorldPoint; } }
+
+        /// <summary>The Marker type settings offered in the part menu.</summary>
+        protected virtual MarkerType[] Types => new[] { MarkerType.None, MarkerType.Ground, MarkerType.Orbital, MarkerType.Flood };
+
         /// <summary>Flood marker: the stored result of its last Scan Volume, in this part's frame (saved with the part).</summary>
         public FloodResult Scan { get; private set; }
         /// <summary>Changes with every stored scan.</summary>
@@ -111,11 +117,12 @@ namespace KSPShipyard
         public override void OnStart(StartState state)
         {
             markerTransform = part.FindModelTransform(markerTransformName);
-            markerType = Type.ToString();   // normalise saved values
+            markerType = (Types.Contains(Type) ? Type : MarkerType.None).ToString();   // normalise saved values
             var f = Fields[nameof(markerType)];
-            var names = new[] { MarkerType.None, MarkerType.Ground, MarkerType.Orbital, MarkerType.Flood }.Select(TypeName).ToArray();
-            if (f.uiControlEditor is UI_ChooseOption ce) ce.display = names;
-            if (f.uiControlFlight is UI_ChooseOption cf) cf.display = names;
+            var options = Types.Select(t => t.ToString()).ToArray();
+            var names = Types.Select(TypeName).ToArray();
+            if (f.uiControlEditor is UI_ChooseOption ce) { ce.options = options; ce.display = names; }
+            if (f.uiControlFlight is UI_ChooseOption cf) { cf.options = options; cf.display = names; }
         }
 
         public void Update()

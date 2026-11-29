@@ -87,7 +87,7 @@ namespace KSPShipyard
                 if (m.Type == type)
                 {
                     r.Markers.Add(m);
-                    r.Points.Add(ToVec3(toLocal.MultiplyPoint3x4(m.WorldPoint)));
+                    foreach (var p in m.WorldPoints) r.Points.Add(ToVec3(toLocal.MultiplyPoint3x4(p)));
                 }
             r.CraftMarkers = r.Markers.Count;
             if (mode == BuildMode.Flood)
@@ -121,7 +121,7 @@ namespace KSPShipyard
             string need = Loc.T(r.Mode == BuildMode.Orbital ? "#KSPShipyard_NeedOrbital" : "#KSPShipyard_NeedGround");
             switch (r.Result.Problem)
             {
-                case BuildAreaProblem.TooFewPoints: return Loc.T("#KSPShipyard_TooFew", kind, r.Markers.Count, need);
+                case BuildAreaProblem.TooFewPoints: return Loc.T("#KSPShipyard_TooFew", kind, r.Points.Count, need);
                 case BuildAreaProblem.Degenerate: return Loc.T("#KSPShipyard_Degenerate", kind, r.Result.Message, need);
                 default: return r.Result.Message;
             }
@@ -138,7 +138,8 @@ namespace KSPShipyard
             var onCraft = vessel.parts.SelectMany(p => p.FindModulesImplementing<ModuleBuildMarker>()).ToList();
             int orbitalOnCraft = onCraft.Count(m => m.Type == MarkerType.Orbital);
             int floodOnCraft = onCraft.Count(m => m.Type == MarkerType.Flood);
-            int groundOnCraft = onCraft.Count - orbitalOnCraft - floodOnCraft;
+            // For the notes on ignored markers: a launch pad aboard is not one the player placed as a marker.
+            int groundOnCraft = onCraft.Count(m => m.Type == MarkerType.Ground && !(m is ModuleBuildPad));
             // Flood markers on the craft make the area wherever there is one (landed or in space); other markers are ignored.
             if (r.Mode != BuildMode.None && floodOnCraft > 0) r.Mode = BuildMode.Flood;
 
@@ -148,7 +149,7 @@ namespace KSPShipyard
             void Add(ModuleBuildMarker m)
             {
                 r.Markers.Add(m);
-                r.Points.Add(ToVec3(toLocal.MultiplyPoint3x4(m.WorldPoint)));
+                foreach (var p in m.WorldPoints) r.Points.Add(ToVec3(toLocal.MultiplyPoint3x4(p)));
             }
 
             switch (r.Mode)
@@ -183,11 +184,15 @@ namespace KSPShipyard
                         r.Problems.Add(Loc.T("#KSPShipyard_OrbitalIgnored", orbitalOnCraft));
                     foreach (var v in FlightGlobals.VesselsLoaded)
                     {
-                        if (v == vessel || !IsPlacedGroundMarker(v)) continue;
-                        foreach (var p in v.parts)
+                        if (v == vessel || !v.LandedOrSplashed) continue;
+                        bool lamps = IsPlacedGroundMarker(v);
+                        foreach (var m in v.parts.SelectMany(p => p.FindModulesImplementing<ModuleBuildMarker>()))
                         {
-                            var m = p.FindModuleImplementing<ModuleBuildMarker>();
-                            double d = Vector3.Distance(m.WorldPoint, r.FramePosition);
+                            // A launch pad counts on any landed craft, a lamp only planted on its own.
+                            if (m.Type != MarkerType.Ground || !(lamps || m is ModuleBuildPad)) continue;
+                            var ds = m.WorldPoints.Select(p => (double)Vector3.Distance(p, r.FramePosition)).ToList();
+                            if (ds.Count == 0) continue;
+                            double d = ds.Min();
                             if (d <= s.GroundMarkerRange) { Add(m); r.PlacedMarkers++; }
                             else
                             {
