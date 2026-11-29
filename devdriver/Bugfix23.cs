@@ -59,6 +59,7 @@ public partial class ShipyardDevDriver
             Step("BF23");
             string craft = Path.Combine(KSPUtil.ApplicationRootPath, "saves/" + Save + "/Ships/VAB/ShipyardTestPadYard.craft");
             File.WriteAllText(craft, BuildCraft("ShipyardTestPadYard", GroundMarker, new (float, float, float)[0], crewAndOre: true));
+            if (Flag("shipyard-dev-bugfix23-own")) { yield return Bf23Own(craft); yield break; }
             CheatOptions.NoCrashDamage = true; CheatOptions.UnbreakableJoints = true;
             yield return LaunchYard(craft, "Runway");
             const double circle = 485.2;   // 24-gon of radius 12.5
@@ -129,30 +130,62 @@ public partial class ShipyardDevDriver
                 if (pv != null) { ShipyardFlight.Instance.Hide(); pv.Die(); yield return Wait(2, "removed"); }
             }
 
-            // The pad under the yard itself: the area holds the port, and the design view opens on it.
-            Step("BF23 own");
-            string own = Path.Combine(KSPUtil.ApplicationRootPath, "saves/" + Save + "/Ships/VAB/ShipyardTestOwnPad.craft");
-            var text = File.ReadAllText(craft).Replace("ShipyardTestPadYard", "ShipyardTestOwnPad");
-            var sb = new System.Text.StringBuilder(text.Replace("link = dockingPort2_2", "link = dockingPort2_2\n\tlink = strl-site-circ-pad01_50"));
-            var off = new Vector3(0, -3.3f, 0);
-            Part(sb, "strl-site-circ-pad01_50", new Vector3(0, 10, 0) + off, Quaternion.identity, off, 1, new List<string>(), new string[0], "srfAttach,Rockomax32.BW_1");
-            File.WriteAllText(own, sb.ToString());
-            EditorFacility fac = EditorFacility.VAB;
-            HighLogic.LoadScene(GameScenes.SPACECENTER);
-            yield return WaitScene(GameScenes.SPACECENTER);
-            yield return Wait(3, "space center");
-            yield return LaunchYard(own, "Runway");
-            r = Bf23Collect("own pad");
-            Check(r.Ok && r.CraftMarkers == 1 && Math.Abs(Bf23Area(r) - circle) < 2, "BF23 pad on the yard itself: " + fac + " area " + Bf23Area(r));
-            Shot("bf23-3-own"); yield return Wait(1, "shot");
-            yield return OpenByMenu("BF23");
-            yield return Wait(3, "editor");
-            var made = new List<Part>();
-            yield return Bf21Place("fuelTankSmallFlat", made);
-            yield return Wait(2, "check");
-            L("BF23 design blocks: " + string.Join(" | ", DesignSession.Instance.BlockReasons.ToArray()));
-            Check(EditorHost.Hosting && DesignSession.Instance.CanBegin, "BF23 a tank on the port can be begun inside the pad's area");
-            Shot("bf23-4-design"); yield return Wait(1, "shot");
+            yield return Bf23Own(craft);
+        }
+
+        /// <summary>A yard standing on each pad, launched normally on the runway: its area in flight, and a tank on the port in the
+        /// design view.</summary>
+        IEnumerator Bf23Own(string craft)
+        {
+            CheatOptions.NoCrashDamage = false; CheatOptions.UnbreakableJoints = false;
+            foreach (bool rect in new[] { false, true })
+            {
+                string tag = rect ? "field" : "circle", pad = rect ? "strl-site-rect-field01" : "strl-site-circ-pad01", node = rect ? "top01" : "top";
+                Step("BF23 own " + tag);
+                if (HighLogic.LoadedScene != GameScenes.SPACECENTER)
+                {
+                    HighLogic.LoadScene(GameScenes.SPACECENTER);
+                    yield return WaitScene(GameScenes.SPACECENTER);
+                    yield return Wait(3, "space center");
+                }
+                string own = Path.Combine(KSPUtil.ApplicationRootPath, "saves/" + Save + "/Ships/VAB/ShipyardTestOwnPad.craft");
+                string text = File.ReadAllText(craft).Replace("ShipyardTestPadYard", "ShipyardTestOwnPad");
+                int at = text.IndexOf("\tattN = top,", text.IndexOf("part = mk1pod.v2_30\n"));
+                text = text.Insert(at, "\tlink = " + pad + "_50\n");
+                at = text.IndexOf("\n", text.IndexOf("\tattN = top,", at)) + 1;
+                text = text.Insert(at, "\tattN = bottom," + pad + "_50\n");
+                var sb = new System.Text.StringBuilder(text);
+                var rel = new Vector3(0, -0.4050379f - 0.3f, 0);
+                var pos = new Vector3(0, 10 - 1.86f - 0.6423756f, 0) + rel;
+                string sub(string id, string v) => "\tMODULE\n\t{\n\t\tname = ModuleB9PartSwitch\n\t\tisEnabled = True\n\t\tmoduleID = " + id + "\n\t\tcurrentSubtype = " + v + "\n\t}\n";
+                Part(sb, pad + "_50", pos, Quaternion.identity, rel, 0, new List<string>(), new[] { node + ",mk1pod.v2_30" }, null,
+                    (rect ? sub("Span", "25a") : sub("BlastShield", "On")) + sub("Underground", "Off"));
+                File.WriteAllText(own, sb.ToString());
+                yield return LaunchYard(own, "Runway");
+                var v = FlightGlobals.ActiveVessel;
+                var r = Bf23Collect("own " + tag);
+                var under = v.parts.First(p => p.partInfo.name == pad);
+                L("BF23 own parts " + v.parts.Count + " " + v.situation + ", pad underground shown " + (under.FindModelTransform("Underground")?.gameObject.activeInHierarchy));
+                Check(v.parts.Count == 5 && r.Ok && r.CraftMarkers == 1 && Math.Abs(Bf23Area(r) - (rect ? 1250 : 485.2)) < 3, "BF23 " + tag + " under the yard: area " + Bf23Area(r).ToString("F1"));
+                ShipyardFlight.Instance.Show(Port());
+                Cam(rect ? 48 : 38, 0.4f, 0.6f);
+                yield return Wait(4, "camera");
+                Shot("pic2-" + tag + "-flight"); yield return Wait(1, "shot");
+                Port().DesignCraftHere();
+                yield return WaitReady("BF23 " + tag);
+                var made = new List<Part>();
+                yield return Bf21Place("fuelTankSmallFlat", made);
+                yield return Wait(2, "check");
+                L("BF23 design blocks: " + string.Join(" | ", DesignSession.Instance.BlockReasons.ToArray()));
+                Check(EditorHost.Hosting && DesignSession.Instance.CanBegin, "BF23 " + tag + ": a tank on the port can be begun in the design view");
+                var app = ShipyardApp.Instance;
+                Shot("pic2-" + tag + "-editor-a"); yield return Wait(1, "shot");
+                foreach (var c in FindObjectsOfType<VABCamera>()) c.SetCamCoordsFromPosition(EditorLogic.RootPart.transform.position + new Vector3(0.7f, 0.5f, 0.7f).normalized * (rect ? 48 : 38));
+                yield return Wait(3, "camera");
+                Shot("pic2-" + tag + "-editor-b"); yield return Wait(1, "shot");
+                EditorLogic.fetch.exitBtn.onClick.Invoke();
+                yield return Wait(2, "exit");
+            }
         }
 
         static void Bf23Switch(PartModule sw, string name)
