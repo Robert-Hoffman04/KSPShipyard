@@ -43,6 +43,16 @@ namespace KSPShipyard.Geometry.Tests
         }
 
         [Fact]
+        public void BuilderSkillDecidesWhoBuilds()
+        {
+            var s = new ShipyardSettings();
+            Assert.True(JobRules.HasBuilderSkill(s, new[] { "GeeForceTolerance", "RepairSkill" }));   // Engineer, MKS Mechanic
+            Assert.True(JobRules.HasBuilderSkill(s, new[] { "ConverterSkill", "FundsBoost" }));       // MKS Technician
+            Assert.False(JobRules.HasBuilderSkill(s, new[] { "ScienceSkill", "AutopilotSkill" }));
+            Assert.False(JobRules.HasBuilderSkill(s, new string[0]));
+        }
+
+        [Fact]
         public void TotalCostMerges()
         {
             var t = JobRules.TotalCost(new Dictionary<string, double> { ["Ore"] = 100 },

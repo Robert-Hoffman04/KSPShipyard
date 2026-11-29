@@ -173,9 +173,9 @@ namespace KSPShipyard
             var p = port.part;
             string variant = p.variants != null && p.variants.SelectedVariant != null ? p.variants.SelectedVariant.Name : "";
             var sb = new StringBuilder();
-            sb.Append("ship = ").Append(port.vessel.vesselName).Append(" addition\n")
+            sb.Append("ship = ").Append(Loc.T("#KSPShipyard_DefaultName", port.vessel.vesselName)).Append('\n')
               .Append("version = ").Append(Versioning.version_major).Append('.').Append(Versioning.version_minor).Append('.').Append(Versioning.Revision).Append('\n')
-              .Append("description = KSPShipyard design for ").Append(port.vessel.vesselName).Append('\n')
+              .Append("description = ").Append(Loc.T("#KSPShipyard_DefaultDescription", port.vessel.vesselName)).Append('\n')
               .Append("type = ").Append(port.DesignInSPH ? "SPH" : "VAB").Append('\n')
               .Append("size = 1,1,1\nsteamPublishedFileId = 0\npersistentId = 0\nrot = 0,0,0,1\nmissionFlag = Squad/Flags/default\nvesselType = Ship\n");
             sb.Append("PART\n{\n\tpart = ").Append(p.partInfo.name).Append("_4294967295\n\tpartName = Part\n\tpersistentId = 0\n")
@@ -539,7 +539,9 @@ namespace KSPShipyard
                     c.Contained[r.resourceName] = prev + r.amount;
                 }
             }
-            var mat = JobRules.MaterialCost(s, c.DryMass, name => PartResourceLibrary.Instance?.GetDefinition(name)?.density ?? 0);
+            var mat = JobRules.MaterialCost(s, c.DryMass, name => PartResourceLibrary.Instance?.GetDefinition(name)?.density ?? 0,
+                (code, res) => Loc.T(code == "NoResource" ? "#KSPShipyard_MaterialError_NoResource"
+                    : code == "OneOf" ? "#KSPShipyard_MaterialError_OneOf" : "#KSPShipyard_MaterialError_Massless", res));
             c.MaterialError = mat.Error;
             c.Materials = mat.Amounts;
             c.Substitutes = JobRules.ApplySubstitutes(s, c.Contained);

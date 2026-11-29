@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.20
+
+- Who can build now depends on a kerbal's skills, not on the profession's name. Any profession with ConstructionSkill,
+  ELConstructionSkill, RepairSkill or ConverterSkill counts (the stock Engineer, MKS Mechanics and Technicians, ...).
+  The list is `BUILDER_SKILLS` in `KSPShipyard.cfg`.
+- Fixed no kerbal counting as an engineer when the game isn't in English: the check compared the profession's translated title.
+- The last texts that could not be translated (a new design's name and description, material setting errors) now can be. The README explains how to
+  contribute a translation. The Shipyard panel says "Begin" instead of "Launch".
+
 ## 0.1.19
 
 - Fixed the design view failing to open on KSP Retooled (1.13.0-rc31, Unity 6.7) with "RenderSettings.customReflection

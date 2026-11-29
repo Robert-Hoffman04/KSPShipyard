@@ -103,8 +103,16 @@ namespace KSPShipyard
             return c;
         }
 
-        public static bool IsEngineer(ProtoCrewMember crew) =>
-            (crew.experienceTrait != null ? crew.experienceTrait.TypeName : crew.trait) == "Engineer";
+        /// <summary>A kerbal who can build: their profession has one of the BUILDER_SKILLS effects (never its name: mods add
+        /// professions, and ExperienceTrait.TypeName is the localised title).</summary>
+        public static bool IsEngineer(ProtoCrewMember crew)
+        {
+            var trait = crew?.experienceTrait;
+            if (trait == null) return false;
+            return JobRules.HasBuilderSkill(ShipyardConfig.Settings,
+                trait.Effects.Where(e => e != null).Select(e => e.Name)
+                    .Concat(trait.Config?.Effects?.Where(e => e != null).Select(e => e.Name) ?? Enumerable.Empty<string>()));
+        }
 
         public string Describe() =>
             $"vessel '{VesselName}' id {VesselPersistentId}, port {PortPartName} ('{PortPartTitle}') id {PortPartPersistentId} node '{PortNodeId}' "

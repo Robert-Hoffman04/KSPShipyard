@@ -31,6 +31,8 @@ namespace KSPShipyard.Geometry
         public double WorkHoursPerTonne = 5;
         public double WorkHoursPerPart = 0.5;
         public double EngineerRate = 1;
+        /// <summary>Experience effects (EXPERIENCE_TRAIT/EFFECT names); a kerbal with any of them can build.</summary>
+        public List<string> BuilderSkills = new List<string> { "ConstructionSkill", "ELConstructionSkill", "RepairSkill", "ConverterSkill" };
         /// <summary>Flood marker: edge (m) of the cube around the marker its space must fit in (a leak beyond).</summary>
         public double FloodMaxSize = 40;
         /// <summary>Flood marker: voxel edge (m) of the fill.</summary>
@@ -94,17 +96,18 @@ namespace KSPShipyard.Geometry
         public const double AmountEpsilon = 1e-6;
 
         /// <param name="density">Resource name → tonnes per unit (KSP PartResourceDefinition.density).</param>
-        public static MaterialCostResult MaterialCost(ShipyardSettings s, double dryMass, Func<string, double> density)
+        /// <param name="errorText">Localised text for an error: (code, resource) where code is NoResource, OneOf or Massless.</param>
+        public static MaterialCostResult MaterialCost(ShipyardSettings s, double dryMass, Func<string, double> density, Func<string, string, string> errorText = null)
         {
             var r = new MaterialCostResult();
             var errors = new List<string>();
             foreach (var m in s.Materials)
             {
-                if (string.IsNullOrEmpty(m.Resource)) { errors.Add("MATERIAL without resource"); continue; }
+                if (string.IsNullOrEmpty(m.Resource)) { errors.Add(errorText?.Invoke("NoResource", "") ?? "MATERIAL without resource"); continue; }
                 double units;
                 if (m.TonnesPerTonne.HasValue == m.UnitsPerTonne.HasValue)
                 {
-                    errors.Add($"MATERIAL {m.Resource}: set exactly one of tonnesPerTonne or unitsPerTonne");
+                    errors.Add(errorText?.Invoke("OneOf", m.Resource) ?? $"MATERIAL {m.Resource}: set exactly one of tonnesPerTonne or unitsPerTonne");
                     continue;
                 }
                 if (m.UnitsPerTonne.HasValue)
@@ -114,7 +117,7 @@ namespace KSPShipyard.Geometry
                     double d = density(m.Resource);
                     if (!(d > 0))
                     {
-                        errors.Add($"MATERIAL {m.Resource}: massless resource needs unitsPerTonne");
+                        errors.Add(errorText?.Invoke("Massless", m.Resource) ?? $"MATERIAL {m.Resource}: massless resource needs unitsPerTonne");
                         continue;
                     }
                     units = m.TonnesPerTonne.Value * dryMass / d;
@@ -208,6 +211,13 @@ namespace KSPShipyard.Geometry
         /// <summary>Engineer-hours: workBaseHours + workHoursPerTonne·dryMass + workHoursPerPart·partCount.</summary>
         public static double WorkHours(ShipyardSettings s, double dryMass, int partCount) =>
             s.WorkBaseHours + s.WorkHoursPerTonne * dryMass + s.WorkHoursPerPart * partCount;
+
+        /// <summary>True when any of the kerbal's experience effects is a builder skill.</summary>
+        public static bool HasBuilderSkill(ShipyardSettings s, IEnumerable<string> effects)
+        {
+            foreach (var e in effects) if (s.BuilderSkills.Contains(e)) return true;
+            return false;
+        }
 
         /// <summary>Work-hours per game hour: Σ engineerRate·(1 + level).</summary>
         public static double Rate(ShipyardSettings s, IEnumerable<int> engineerLevels)

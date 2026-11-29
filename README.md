@@ -35,7 +35,8 @@ Install `GameData/KSPShipyard` from the release zip into your GameData.
    can be built until it is closed and scanned again. The old marker parts
    (`KSPShipyard_Marker`, `KSPShipyard_GroundMarker`, `KSPShipyard_OrbitalMarker`) still load as hidden parts that
    use the stand lamp's model, keep their type and still mark, so earlier craft and vessels keep working.
-2. **The construction craft** needs a free docking port (the build port), an engineer aboard, and
+2. **The construction craft** needs a free docking port (the build port), an engineer aboard (or any
+   kerbal whose profession has a construction, repair or converter skill, such as an MKS Mechanic or Technician), and
    the materials: Ore (1 t per tonne of the new craft's dry mass) plus every resource the design
    contains. Right-click the port and use *Show build area* to check the markers, in flight or already in the VAB/SPH
    (there it previews the area the craft's own markers make).
@@ -54,6 +55,13 @@ Install `GameData/KSPShipyard` from the release zip into your GameData.
 
 Other construction materials: see `GameData/KSPShipyard/Patches/Examples` (CRP MaterialKits, EL
 RocketParts; inactive until renamed to `.cfg`). Settings are in `GameData/KSPShipyard/KSPShipyard.cfg`.
+
+## Translating
+
+All text is in `GameData/KSPShipyard/Localization/en-us.cfg`. To translate it, copy that file to your language's code
+(such as `ru.cfg`, `es-es.cfg`, `de-de.cfg` or `zh-cn.cfg`), change the `en-us` node inside to the same code, and translate
+the text after each `=`. Keep the `#KSPShipyard_...` keys and the `<<1>>` placeholders; their order in the sentence can
+change. Save it as UTF-8. Lines you leave out stay in English. Pull requests are welcome.
 
 ## Development
 

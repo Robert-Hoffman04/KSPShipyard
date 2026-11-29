@@ -102,6 +102,17 @@ public partial class ShipyardDevDriver
         {
             const string M = "BF18";
             // ---------------- moved: seat the yard's engineer, reopen, Begin, spawn
+            Step("BF20 professions");
+            foreach (var t in new[] { "Engineer+", "Pilot-", "Scientist-", "Tourist-", "ShipyardTestTechnician+", "ShipyardTestMechanic+", "ShipyardTestMedic-" })
+            {
+                string name = t.Substring(0, t.Length - 1);
+                var pcm = HighLogic.CurrentGame.CrewRoster.GetNewKerbal(name == "Tourist" ? ProtoCrewMember.KerbalType.Tourist : ProtoCrewMember.KerbalType.Crew);
+                if (name != "Tourist") KerbalRoster.SetExperienceTrait(pcm, name);
+                bool is_ = ConstructionContext.IsEngineer(pcm);
+                Check(pcm.experienceTrait.Config.Name == name && is_ == t.EndsWith("+"),
+                    "BF20: " + name + " (TypeName '" + pcm.experienceTrait.TypeName + "', title '" + pcm.experienceTrait.Title + "') can build: " + is_);
+                HighLogic.CurrentGame.CrewRoster.Remove(pcm.name);
+            }
             Step(M + " moved");
             yield return LaunchYard(yardCraft);
             yield return FocusKsp();

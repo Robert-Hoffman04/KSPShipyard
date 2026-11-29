@@ -31,6 +31,24 @@ namespace KSPShipyard.Geometry.Tests
             Assert.True(missing.Count == 0, "undefined keys: " + string.Join(", ", missing));
         }
 
+        /// <summary>A contributed translation may leave keys out (KSP shows the English), but has no unknown keys and the same
+        /// placeholders as the English text.</summary>
+        [Fact]
+        public void TranslationsMatchEnglish()
+        {
+            string dir = Path.Combine(Repo(), "GameData/KSPShipyard/Localization");
+            System.Collections.Generic.Dictionary<string, string> Keys(string f) =>
+                Regex.Matches(File.ReadAllText(f), @"^\s*(#KSPShipyard_\w+)\s*=(.*)$", RegexOptions.Multiline).ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value);
+            string Args(string v) => string.Join(",", Regex.Matches(v, @"<<[^>]*?(\d+)[^>]*>>").Select(m => m.Groups[1].Value).Distinct().OrderBy(x => x));
+            var en = Keys(Path.Combine(dir, "en-us.cfg"));
+            foreach (var f in Directory.GetFiles(dir, "*.cfg").Where(f => !f.EndsWith("en-us.cfg")))
+                foreach (var kv in Keys(f))
+                {
+                    Assert.True(en.ContainsKey(kv.Key), Path.GetFileName(f) + ": unknown key " + kv.Key);
+                    Assert.True(Args(kv.Value) == Args(en[kv.Key]), Path.GetFileName(f) + ": placeholders differ in " + kv.Key);
+                }
+        }
+
         [Fact]
         public void NoDuplicateKeys()
         {

@@ -28,7 +28,7 @@ namespace KSPShipyard
                 Debug.LogWarning($"[{ShipyardVersion.Name}] {nodes.Length} {NodeName} nodes found; using the first");
             Apply(nodes[0], s);
             Debug.Log($"[{ShipyardVersion.Name}] settings: groundBuildHeight={s.GroundBuildHeight} groundTolerance={s.GroundTolerance} "
-                + $"orbitalTolerance={s.OrbitalTolerance} groundMarkerRange={s.GroundMarkerRange} flood max {s.FloodMaxSize} voxel {s.FloodVoxelSize} gap {s.FloodGapClose} tolerance {s.FloodTolerance} materials={s.Materials.Count} "
+                + $"orbitalTolerance={s.OrbitalTolerance} groundMarkerRange={s.GroundMarkerRange} flood max {s.FloodMaxSize} voxel {s.FloodVoxelSize} gap {s.FloodGapClose} tolerance {s.FloodTolerance} materials={s.Materials.Count} builderSkills=[{string.Join(", ", s.BuilderSkills.ToArray())}] "
                 + $"ignoreHiddenResources={s.IgnoreHiddenResources} ignoreIntakeResources={s.IgnoreIntakeResources} ignored=[{string.Join(", ", s.IgnoredResources.ToArray())}]");
             return s;
         }
@@ -47,6 +47,9 @@ namespace KSPShipyard
             Read(n, "floodVoxelSize", ref s.FloodVoxelSize);
             Read(n, "floodGapClose", ref s.FloodGapClose);
             Read(n, "floodTolerance", ref s.FloodTolerance);
+
+            var skills = n.GetNode("BUILDER_SKILLS");
+            if (skills != null) s.BuilderSkills = skills.GetValues("skill").Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
 
             var mats = n.GetNodes("MATERIAL");
             if (mats.Length > 0)
