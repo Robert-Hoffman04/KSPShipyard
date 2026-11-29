@@ -57,6 +57,8 @@ namespace KSPShipyard.Geometry
         public bool IgnoreIntakeResources = true;
         /// <summary>More resources to leave out, by name (IGNORE_RESOURCE nodes).</summary>
         public List<string> IgnoredResources = new List<string>();
+        /// <summary>Resources named by some part's KSPSHIPYARD_COST (PLAN §9.4): always materials, like those of MATERIAL nodes.</summary>
+        public HashSet<string> PartCostResources = new HashSet<string>();
     }
 
     /// <summary>The design's contained resources split by the SUBSTITUTE rules.</summary>
@@ -86,7 +88,19 @@ namespace KSPShipyard.Geometry
         /// <summary>Only resources with a positive loss.</summary>
         public Dictionary<string, double> Lost { get; } = new Dictionary<string, double>();
         /// <summary>True when anything would be lost: show the "Not enough storage" dialog first.</summary>
-        public bool NeedsConfirmation => Lost.Count > 0;
+        public bool NeedsConfirmation => Lost.Count > 0 || PartsLost.Count > 0;
+        /// <summary>Ingredient parts (by part name) that no cargo container has room for; only positive counts.</summary>
+        public Dictionary<string, int> PartsLost { get; } = new Dictionary<string, int>();
+
+        /// <summary>True when this plan loses nothing beyond what <paramref name="accepted"/> does.</summary>
+        public bool NoWorseThan(RefundPlan accepted)
+        {
+            foreach (var kv in Lost)
+                if (!accepted.Lost.TryGetValue(kv.Key, out double l) || kv.Value > l + 1e-3) return false;
+            foreach (var kv in PartsLost)
+                if (!accepted.PartsLost.TryGetValue(kv.Key, out int n) || kv.Value > n) return false;
+            return true;
+        }
     }
 
     /// <summary>Job cost, work and time formulas (PLAN §9). Pure functions.</summary>
@@ -139,6 +153,7 @@ namespace KSPShipyard.Geometry
         public static bool IsIgnoredResource(ShipyardSettings s, string name, bool hidden, bool intake)
         {
             if (string.IsNullOrEmpty(name)) return true;
+            if (s?.PartCostResources != null && s.PartCostResources.Contains(name)) return false;
             if (s?.IgnoredResources != null && s.IgnoredResources.Contains(name)) return true;
             if (s?.Materials != null) foreach (var m in s.Materials) if (m?.Resource == name) return false;   // a material is never left out
             if ((s == null || s.IgnoreIntakeResources) && intake) return true;

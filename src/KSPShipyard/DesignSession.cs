@@ -17,6 +17,12 @@ namespace KSPShipyard
         public Dictionary<string, double> Contained = new Dictionary<string, double>();
         /// <summary>Contained resources split by the SUBSTITUTE rules (SolidFuel → Ore ×2 by default).</summary>
         public SubstituteResult Substitutes = new SubstituteResult();
+        /// <summary>The parts' own costs (KSPSHIPYARD_COST, PLAN §9.4): resources, ingredient parts by name, work, and the dry
+        /// mass that replaceDefault leaves out of <see cref="Materials"/>.</summary>
+        public Dictionary<string, double> PartResources = new Dictionary<string, double>();
+        public Dictionary<string, int> Parts = new Dictionary<string, int>();
+        public double PartWorkHours;
+        public double ReplacedMass;
         public Dictionary<string, double> Total = new Dictionary<string, double>();
         public string MaterialError;
         public double WorkHours;
@@ -387,6 +393,12 @@ namespace KSPShipyard
                 if (kv.Value > have + JobRules.AmountEpsilon)
                     BlockReasons.Add(Loc.T("#KSPShipyard_NotEnough", ShipyardApp.ResName(kv.Key), kv.Value.ToString("F1"), have.ToString("F1")));
             }
+            foreach (var kv in Cost.Parts)
+            {
+                Context.AvailableParts.TryGetValue(kv.Key, out int have);
+                if (kv.Value > have)
+                    BlockReasons.Add(Loc.T("#KSPShipyard_NotEnoughParts", PartCosts.PartTitle(kv.Key), kv.Value.ToString(), have.ToString()));
+            }
             // Disabled the stock way: an EDITOR_LAUNCH input lock, which EditorLogic.OnInputLocksModified turns into
             // launchBtn.interactable = false. Setting interactable directly fought that handler (it re-enables the button on
             // every lock change, e.g. when hovering raises a tooltip), so the button flickered.
@@ -396,6 +408,7 @@ namespace KSPShipyard
 
             var summary = $"parts {parts.Count} outside [{string.Join(", ", OutsideParts.Select(p => p.partInfo.name))}] overlap [{string.Join(", ", hitNames.ToArray())}] dry {Cost.DryMass:F3} t "
                 + $"work {Cost.WorkHours:F1} h cost [{string.Join(", ", Cost.Total.Select(kv => kv.Key + " " + kv.Value.ToString("F2", CultureInfo.InvariantCulture)))}] "
+                + (Cost.Parts.Count > 0 ? $"parts [{ShipyardScenario.FormatParts(Cost.Parts)}] " : "")
                 + $"canBegin {CanBegin} reasons [{string.Join(" | ", BlockReasons)}]";
             if (summary != lastLogged) { lastLogged = summary; Log("check: " + summary); }
         }
@@ -525,12 +538,14 @@ namespace KSPShipyard
         {
             var s = ShipyardConfig.Settings;
             var c = new DesignCost { PartCount = parts.Count };
+            var partErrors = new List<string>();
             foreach (var p in parts)
             {
                 // As the editor does it (ShipConstruct.GetShipMass): Part.UpdateMass, then the part's mass (prefab plus what the
                 // modules add: variants, B9, TweakScale).
                 p.UpdateMass();
                 c.DryMass += p.mass;
+                if (PartCosts.Add(p, c, partErrors)) c.ReplacedMass += p.mass;
                 foreach (var r in p.Resources)
                 {
                     // Not materials: hidden pseudo-resources (Kerbalism processes) and IGNORE_RESOURCE (PLAN §9.1).
@@ -539,14 +554,16 @@ namespace KSPShipyard
                     c.Contained[r.resourceName] = prev + r.amount;
                 }
             }
-            var mat = JobRules.MaterialCost(s, c.DryMass, name => PartResourceLibrary.Instance?.GetDefinition(name)?.density ?? 0,
+            var mat = JobRules.MaterialCost(s, System.Math.Max(0, c.DryMass - c.ReplacedMass), name => PartResourceLibrary.Instance?.GetDefinition(name)?.density ?? 0,
                 (code, res) => Loc.T(code == "NoResource" ? "#KSPShipyard_MaterialError_NoResource"
                     : code == "OneOf" ? "#KSPShipyard_MaterialError_OneOf" : "#KSPShipyard_MaterialError_Massless", res));
-            c.MaterialError = mat.Error;
+            c.MaterialError = partErrors.Count == 0 ? mat.Error : string.Join("; ", (mat.Error != null ? new[] { mat.Error } : new string[0]).Concat(partErrors).ToArray());
             c.Materials = mat.Amounts;
+            if (c.ReplacedMass > 0)
+                foreach (var k in c.Materials.Where(kv => kv.Value <= JobRules.AmountEpsilon).Select(kv => kv.Key).ToList()) c.Materials.Remove(k);
             c.Substitutes = JobRules.ApplySubstitutes(s, c.Contained);
-            c.Total = JobRules.TotalCost(c.Materials, c.Substitutes);
-            c.WorkHours = parts.Count == 0 ? 0 : JobRules.WorkHours(s, c.DryMass, c.PartCount);
+            c.Total = JobRules.TotalCost(JobRules.TotalCost(c.Materials, c.Substitutes), c.PartResources);
+            c.WorkHours = parts.Count == 0 ? 0 : JobRules.WorkHours(s, c.DryMass, c.PartCount) + c.PartWorkHours;
             c.Rate = JobRules.Rate(s, ctx.EngineerLevels);
             c.EstimatedHours = JobRules.EstimatedHours(c.WorkHours, 0, c.Rate);
             return c;
@@ -621,6 +638,8 @@ namespace KSPShipyard
                 ShipName = ship.shipName,
                 Design = SaveDesign(),
                 Cost = new Dictionary<string, double>(Cost.Total),
+                CostParts = new Dictionary<string, int>(Cost.Parts),
+                PartCostResources = new HashSet<string>(Cost.PartResources.Keys),
                 WorkRequired = Cost.WorkHours,
                 DryMass = Cost.DryMass,
                 PartCount = Cost.PartCount,

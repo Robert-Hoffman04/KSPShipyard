@@ -178,10 +178,11 @@ namespace KSPShipyard
                 var parts = new List<string>();
                 if (c.Materials.ContainsKey(kv.Key)) parts.Add(Loc.T("#KSPShipyard_App_Material"));
                 if (c.Substitutes.Direct.ContainsKey(kv.Key)) parts.Add(Loc.T("#KSPShipyard_App_Contained"));
+                if (c.PartResources.ContainsKey(kv.Key)) parts.Add(Loc.T("#KSPShipyard_App_PartCost"));
                 foreach (var sub in c.Substitutes.Rules.Values.Where(r => r.PayWith == kv.Key)) parts.Add(Loc.T("#KSPShipyard_App_For", ResName(sub.Resource)));
                 string why = string.Join(" + ", parts.ToArray());
                 keys.Append("\n  " + ResName(kv.Key) + " " + Grey("(" + why + ")"));
-                string v = N(kv.Value) + " / " + N(have);
+                string v = N(kv.Value) + "\u00a0/\u00a0" + N(have);
                 vals.Append("\n" + (ok ? v : C(Bad, v)));
             }
             foreach (var kv in c.Substitutes.Rules.OrderBy(k => k.Key))
@@ -189,6 +190,15 @@ namespace KSPShipyard
                 c.Contained.TryGetValue(kv.Key, out double units);
                 keys.Append("\n  " + ResName(kv.Key) + " \u2192 " + ResName(kv.Value.PayWith) + " (" + kv.Value.Factor.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "\u00d7) " + Grey(Loc.T("#KSPShipyard_App_NotTransferable")));
                 vals.Append("\n" + N(units) + " \u2192 " + N(kv.Value.Factor * units) + " " + ResName(kv.Value.PayWith));
+            }
+            foreach (var kv in c.Parts.OrderBy(k => k.Key))
+            {
+                ctx.AvailableParts.TryGetValue(kv.Key, out int have);
+                // Two lines each: part titles are long, and a wrapped line would put the numbers out of step.
+                string title = PartCosts.PartTitle(kv.Key);
+                keys.Append("\n  " + (title.Length > 30 ? title.Substring(0, 29) + "…" : title) + "\n      " + Grey("(" + Loc.T("#KSPShipyard_App_CargoPart") + ")"));
+                string v = kv.Value + "\u00a0/\u00a0" + have;
+                vals.Append("\n\n" + (kv.Value <= have ? v : C(Bad, v)));
             }
             Set("resources", keys.ToString(), vals.ToString());
             string area = s.Volume == null ? C(Bad, Loc.T("#KSPShipyard_App_NotValid"))

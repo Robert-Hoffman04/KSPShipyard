@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.21
+
+- Construction costs can be configured per part: a Module Manager patch adds a `KSPSHIPYARD_COST` node to any part, with
+  resources per tonne, per m3, per m2 or per part, extra work hours, and ingredient parts taken from the construction
+  craft's cargo containers. It can add to the normal cost or replace it. The Shipyard panel shows what is needed, and
+  cancelling returns the parts too. Example: `Patches/Examples/PartCosts.cfg.example`. Without such patches nothing changes.
+
 ## 0.1.20
 
 - Who can build now depends on a kerbal's skills, not on the profession's name. Any profession with ConstructionSkill,

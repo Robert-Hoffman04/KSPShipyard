@@ -54,7 +54,9 @@ Install `GameData/KSPShipyard` from the release zip into your GameData.
    stock *Undock* to release it. It takes the design's name.
 
 Other construction materials: see `GameData/KSPShipyard/Patches/Examples` (CRP MaterialKits, EL
-RocketParts; inactive until renamed to `.cfg`). Settings are in `GameData/KSPShipyard/KSPShipyard.cfg`.
+RocketParts; inactive until renamed to `.cfg`). Single parts can be given their own cost with a Module Manager patch:
+extra or replacement resources by mass, volume, area or part, work hours, and ingredient parts taken from the
+construction craft's cargo containers (`PartCosts.cfg.example`). Settings are in `GameData/KSPShipyard/KSPShipyard.cfg`.
 
 ## Translating
 

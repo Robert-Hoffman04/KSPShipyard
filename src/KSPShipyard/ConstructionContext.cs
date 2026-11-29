@@ -51,6 +51,8 @@ namespace KSPShipyard
         public Quaternion FrameLocalRotation = Quaternion.identity;
         /// <summary>Vessel-wide resource amounts on the construction craft.</summary>
         public Dictionary<string, double> Available = new Dictionary<string, double>();
+        /// <summary>Parts in the construction craft's cargo containers, by part name (never kerbals' own inventories).</summary>
+        public Dictionary<string, int> AvailableParts = new Dictionary<string, int>();
         /// <summary>Experience level of each engineer aboard.</summary>
         public List<int> EngineerLevels = new List<int>();
         public double CapturedUT;
@@ -98,6 +100,7 @@ namespace KSPShipyard
                     c.Available.TryGetValue(r.resourceName, out double prev);
                     c.Available[r.resourceName] = prev + r.amount;
                 }
+            c.AvailableParts = CargoStore.Count(v);
             foreach (var crew in v.GetVesselCrew())
                 if (IsEngineer(crew)) c.EngineerLevels.Add(crew.experienceLevel);
             return c;
@@ -153,6 +156,11 @@ namespace KSPShipyard
             foreach (var lvl in EngineerLevels) n.AddValue("engineerLevel", lvl);
             var res = n.AddNode("AVAILABLE");
             foreach (var kv in Available) res.AddValue(kv.Key, F(kv.Value));
+            if (AvailableParts.Count > 0)
+            {
+                var ap = n.AddNode("AVAILABLE_PARTS");
+                foreach (var kv in AvailableParts) ap.AddValue(kv.Key, kv.Value);
+            }
         }
 
         public static ConstructionContext Load(ConfigNode n)
@@ -179,6 +187,9 @@ namespace KSPShipyard
             var res = n.GetNode("AVAILABLE");
             if (res != null)
                 foreach (ConfigNode.Value v in res.values) c.Available[v.name] = D(v.value);
+            var ap = n.GetNode("AVAILABLE_PARTS");
+            if (ap != null)
+                foreach (ConfigNode.Value v in ap.values) if (int.TryParse(v.value, out int count)) c.AvailableParts[v.name] = count;
             return c;
         }
     }

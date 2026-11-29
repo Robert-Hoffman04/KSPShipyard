@@ -1,0 +1,39 @@
+// Example (inactive until renamed to .cfg): parts with their own construction cost. Stock parts and resources only.
+
+// The nuclear engine costs its own mix instead of Ore for its mass, extra work, and three repair kits from a cargo container.
+@PART[nuclearEngine]:AFTER[KSPShipyard]
+{
+	KSPSHIPYARD_COST
+	{
+		replaceDefault = true
+		workHours = 10
+		RESOURCE
+		{
+			name = Ore
+			perTonne = 150
+		}
+		RESOURCE
+		{
+			name = LiquidFuel
+			perPart = 20
+		}
+		PART
+		{
+			name = evaRepairKit
+			count = 3
+		}
+	}
+}
+
+// Heat shields cost some MonoPropellant (binder) per square metre on top of the normal cost.
+@PART[*]:HAS[@MODULE[ModuleAblator]]:AFTER[KSPShipyard]
+{
+	KSPSHIPYARD_COST
+	{
+		RESOURCE
+		{
+			name = MonoPropellant
+			perArea = 0.5
+		}
+	}
+}

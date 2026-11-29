@@ -107,9 +107,12 @@ namespace KSPShipyard
 
         /// <summary>A resource that is not a construction material (PLAN §9.1): hidden by its definition (Kerbalism processes)
         /// or listed in IGNORE_RESOURCE.</summary>
-        public static bool Ignored(string resource) =>
-            JobRules.IsIgnoredResource(Settings, resource, PartResourceLibrary.Instance?.GetDefinition(resource) is PartResourceDefinition d && !d.isVisible,
+        public static bool Ignored(string resource)
+        {
+            PartCosts.All();   // resources named in part costs are materials
+            return JobRules.IsIgnoredResource(Settings, resource, PartResourceLibrary.Instance?.GetDefinition(resource) is PartResourceDefinition d && !d.isVisible,
                 IntakeResources().Contains(resource));
+        }
 
         private static HashSet<string> intakeResources;
 

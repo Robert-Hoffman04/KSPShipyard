@@ -22,6 +22,12 @@ namespace KSPShipyard
         public Dictionary<string, double> Cost = new Dictionary<string, double>();
         /// <summary>Exactly what was taken from the construction craft (PLAN §9.2); empty while Pending.</summary>
         public Dictionary<string, double> Ledger = new Dictionary<string, double>();
+        /// <summary>Ingredient parts the job needs, by part name (PLAN §9.4).</summary>
+        public Dictionary<string, int> CostParts = new Dictionary<string, int>();
+        /// <summary>Exactly the ingredient parts taken from the construction craft's containers; empty while Pending.</summary>
+        public List<TakenPart> LedgerParts = new List<TakenPart>();
+        /// <summary>Resources a part's own cost named: charged and refunded even if hidden or ignored otherwise.</summary>
+        public HashSet<string> PartCostResources = new HashSet<string>();
         public double WorkRequired;
         public double WorkDone;
         public double DryMass;
@@ -64,6 +70,13 @@ namespace KSPShipyard
             foreach (var kv in Cost) cost.AddValue(kv.Key, F(kv.Value));
             var ledger = n.AddNode("LEDGER");
             foreach (var kv in Ledger) ledger.AddValue(kv.Key, F(kv.Value));
+            foreach (var r in PartCostResources) n.AddValue("partCostResource", r);
+            if (CostParts.Count > 0)
+            {
+                var cp = n.AddNode("COST_PARTS");
+                foreach (var kv in CostParts) cp.AddValue(kv.Key, kv.Value);
+            }
+            foreach (var t in LedgerParts) t.Save(n.AddNode("LEDGER_PART"));
             if (Design != null)
             {
                 var d = n.AddNode("DESIGN");
@@ -89,6 +102,10 @@ namespace KSPShipyard
             if (cost != null) foreach (ConfigNode.Value v in cost.values) j.Cost[v.name] = D(v.value);
             var ledger = n.GetNode("LEDGER");
             if (ledger != null) foreach (ConfigNode.Value v in ledger.values) j.Ledger[v.name] = D(v.value);
+            foreach (var r in n.GetValues("partCostResource")) j.PartCostResources.Add(r);
+            var cp = n.GetNode("COST_PARTS");
+            if (cp != null) foreach (ConfigNode.Value v in cp.values) if (int.TryParse(v.value, out int count) && count > 0) j.CostParts[v.name] = count;
+            foreach (var t in n.GetNodes("LEDGER_PART").Select(TakenPart.Load)) if (t.Quantity > 0) j.LedgerParts.Add(t);
             j.Design = n.GetNode("DESIGN");
             return j;
         }
@@ -97,6 +114,7 @@ namespace KSPShipyard
             $"job {Id} {State} '{ShipName}' vessel {VesselPersistentId} port {PortPartPersistentId} parts {PartCount} dry {DryMass:F3} t "
             + $"work {WorkRequired:F1} h cost [{string.Join(", ", Cost.Select(kv => kv.Key + " " + kv.Value.ToString("F2", CultureInfo.InvariantCulture)))}] "
             + $"ledger [{string.Join(", ", Ledger.Select(kv => kv.Key + " " + kv.Value.ToString("F2", CultureInfo.InvariantCulture)))}] "
+            + (CostParts.Count > 0 ? $"parts [{ShipyardScenario.FormatParts(CostParts)}] taken [{ShipyardScenario.FormatParts(ShipyardScenario.CountParts(LedgerParts))}] " : "")
             + $"design {(Design != null ? Design.GetNodes("PART").Length + " parts" : "none")}";
     }
 
@@ -141,19 +159,30 @@ namespace KSPShipyard
             var have = new Dictionary<string, double>();
             foreach (var p in v.parts) foreach (var r in p.Resources) { have.TryGetValue(r.resourceName, out double h); have[r.resourceName] = h + r.amount; }
             // A job saved before pseudo-resources were left out may still list them: they are never taken (or refunded).
-            foreach (var k in job.Cost.Keys.Where(ShipyardConfig.Ignored).ToList())
+            foreach (var k in job.Cost.Keys.Where(k => ShipyardConfig.Ignored(k) && !job.PartCostResources.Contains(k)).ToList())
             {
                 Debug.Log($"[{ShipyardVersion.Name}] charge: '{k}' is not a construction material (hidden or ignored resource); not taken");
                 job.Cost.Remove(k);
             }
             var shortBy = job.Cost.Where(kv => kv.Value > (have.TryGetValue(kv.Key, out double h) ? h : 0) + JobRules.AmountEpsilon).Select(kv => kv.Key).ToList();
-            if (shortBy.Count > 0)
+            var haveParts = job.CostParts.Count > 0 ? CargoStore.Count(v) : new Dictionary<string, int>();
+            var shortParts = job.CostParts.Where(kv => kv.Value > (haveParts.TryGetValue(kv.Key, out int n) ? n : 0)).Select(kv => kv.Key).ToList();
+            // The parts first: nothing is taken unless every resource and every part is there.
+            List<TakenPart> taken = null;
+            if (shortBy.Count == 0 && shortParts.Count == 0)
+            {
+                taken = CargoStore.Take(v, job.CostParts);
+                if (taken == null) shortParts.AddRange(job.CostParts.Keys);
+            }
+            if (taken == null)
             {
                 Jobs.Remove(job);
-                ScreenMessages.PostScreenMessage("<color=orange>" + Loc.T("#KSPShipyard_CancelledShort", string.Join(", ", shortBy.Select(ShipyardApp.ResName).ToArray())) + "</color>", 8f, ScreenMessageStyle.UPPER_CENTER);
-                Debug.LogWarning($"[{ShipyardVersion.Name}] charge failed (short of {string.Join(", ", shortBy.ToArray())}); job discarded: {job.Describe()}");
+                ScreenMessages.PostScreenMessage("<color=orange>" + Loc.T("#KSPShipyard_CancelledShort", string.Join(", ", shortBy.Select(ShipyardApp.ResName).Concat(shortParts.Select(PartCosts.PartTitle)).ToArray())) + "</color>", 8f, ScreenMessageStyle.UPPER_CENTER);
+                Debug.LogWarning($"[{ShipyardVersion.Name}] charge failed (short of {string.Join(", ", shortBy.Concat(shortParts).ToArray())}); job discarded: {job.Describe()}");
                 return false;
             }
+            job.LedgerParts.Clear();
+            job.LedgerParts.AddRange(taken);
             job.Ledger.Clear();
             foreach (var kv in job.Cost)
             {
@@ -172,7 +201,7 @@ namespace KSPShipyard
             job.State = JobState.Running;
             job.LastUT = Planetarium.GetUniversalTime();
             Debug.Log($"[{ShipyardVersion.Name}] charged: {job.Describe()}");
-            ScreenMessages.PostScreenMessage(Loc.T("#KSPShipyard_Started", string.Join(", ", job.Ledger.Select(kv => ShipyardApp.ResName(kv.Key) + " " + kv.Value.ToString("F1", CultureInfo.InvariantCulture)).ToArray())), 6f, ScreenMessageStyle.UPPER_CENTER);
+            ScreenMessages.PostScreenMessage(Loc.T("#KSPShipyard_Started", string.Join(", ", job.Ledger.Select(kv => ShipyardApp.ResName(kv.Key) + " " + kv.Value.ToString("F1", CultureInfo.InvariantCulture)).Concat(PartTexts(CountParts(job.LedgerParts))).ToArray())), 6f, ScreenMessageStyle.UPPER_CENTER);
             return true;
         }
 
@@ -488,6 +517,20 @@ namespace KSPShipyard
             return free;
         }
 
+        public static Dictionary<string, int> CountParts(IEnumerable<TakenPart> parts)
+        {
+            var r = new Dictionary<string, int>();
+            foreach (var t in parts) { r.TryGetValue(t.Name, out int n); r[t.Name] = n + t.Quantity; }
+            return r;
+        }
+
+        private static IEnumerable<string> PartTexts(IEnumerable<KeyValuePair<string, int>> parts) =>
+            parts.OrderBy(k => k.Key).Select(kv => Loc.T("#KSPShipyard_PartCount", PartCosts.PartTitle(kv.Key), kv.Value.ToString()));
+
+        public static string FormatParts(IEnumerable<KeyValuePair<string, int>> parts) => string.Join(" · ", PartTexts(parts).ToArray());
+
+        private static string Join(string a, string b) => a.Length == 0 ? b : b.Length == 0 ? a : a + " · " + b;
+
         public static string FormatAmounts(IEnumerable<KeyValuePair<string, double>> amounts)
         {
             string U(double d) => d.ToString("#,0.#", CultureInfo.InvariantCulture).Replace(",", " ");
@@ -508,7 +551,7 @@ namespace KSPShipyard
 
         /// <summary>The ledger without resources that are not construction materials (never charged by this version).</summary>
         private static Dictionary<string, double> Refundable(ShipyardJob job) =>
-            job.Ledger.Where(kv => !ShipyardConfig.Ignored(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+            job.Ledger.Where(kv => !ShipyardConfig.Ignored(kv.Key) || job.PartCostResources.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
 
         /// <summary>The open "Not enough storage" dialog, if any (for checks).</summary>
         public static PopupDialog RefundDialog { get; private set; }
@@ -522,19 +565,33 @@ namespace KSPShipyard
         {
             if (!CanCancel(job, out string why)) { Note(Loc.T("#KSPShipyard_CantCancel", why)); return; }
             Locate(job, out var v, out _, out _);
-            var plan = JobRules.RefundSplit(Refundable(job), FreeCapacity(v));
+            var plan = PlanRefund(job, v);
             LastRefundPlan = plan;
             if (!plan.NeedsConfirmation) { DoCancel(job); return; }
             if (RefundDialog != null) RefundDialog.Dismiss();
-            string lost = FormatAmounts(plan.Lost.OrderBy(k => k.Key));
+            string lost = Join(FormatAmounts(plan.Lost.OrderBy(k => k.Key)), FormatParts(plan.PartsLost));
             Debug.Log($"[{ShipyardVersion.Name}] job: cancel needs confirmation; would lose {lost}");
             RefundDialog = PopupDialog.SpawnPopupDialog(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
                 new MultiOptionDialog("KSPShipyardRefund",
                     Loc.T("#KSPShipyard_RefundLostBody") + "\n" + lost,
                     Loc.T("#KSPShipyard_RefundLostTitle"), HighLogic.UISkin,
                     new DialogGUIButton(Loc.T("#KSPShipyard_KeepBuilding"), () => { RefundDialog = null; Note(Loc.T("#KSPShipyard_Continues"), false); }, true),
-                    new DialogGUIButton(Loc.T("#KSPShipyard_CancelLoseExcess"), () => { RefundDialog = null; DoCancel(job); }, true)),
+                    new DialogGUIButton(Loc.T("#KSPShipyard_CancelLoseExcess"), () => { RefundDialog = null; ConfirmCancel(job, plan); }, true)),
                 false, HighLogic.UISkin);
+        }
+
+        private static RefundPlan PlanRefund(ShipyardJob job, Vessel v)
+        {
+            var plan = JobRules.RefundSplit(Refundable(job), FreeCapacity(v));
+            if (job.LedgerParts.Count > 0) foreach (var kv in CargoStore.WouldLose(v, job.LedgerParts)) plan.PartsLost[kv.Key] = kv.Value;
+            return plan;
+        }
+
+        /// <summary>The player accepted the dialog's losses: cancel, unless more would be lost by now (then ask again).</summary>
+        private void ConfirmCancel(ShipyardJob job, RefundPlan accepted)
+        {
+            if (Jobs.Contains(job) && CanCancel(job, out _) && Locate(job, out var v, out _, out _) && !PlanRefund(job, v).NoWorseThan(accepted)) RequestCancel(job);
+            else DoCancel(job);
         }
 
         /// <summary>Refund everything that fits now, log what is lost, and remove the job.</summary>
@@ -553,9 +610,11 @@ namespace KSPShipyard
                 refunded[kv.Key] = kv.Value - left;
                 if (left > 0) lost[kv.Key] = left;
             }
+            var partsBack = job.LedgerParts.Count > 0 ? CargoStore.Store(v, job.LedgerParts) : new Dictionary<string, int>();
+            var partsLost = CountParts(job.LedgerParts);
             Jobs.Remove(job);
-            Note(refunded.Count > 0 ? Loc.T("#KSPShipyard_CancelledReturned", FormatAmounts(refunded.OrderBy(k => k.Key))) : Loc.T("#KSPShipyard_CancelledNothing"));
-            if (lost.Count > 0) Note(Loc.T("#KSPShipyard_LostNoStorage", FormatAmounts(lost.OrderBy(k => k.Key))), false);
+            Note(refunded.Count + partsBack.Count > 0 ? Loc.T("#KSPShipyard_CancelledReturned", Join(FormatAmounts(refunded.OrderBy(k => k.Key)), FormatParts(partsBack))) : Loc.T("#KSPShipyard_CancelledNothing"));
+            if (lost.Count + partsLost.Count > 0) Note(Loc.T("#KSPShipyard_LostNoStorage", Join(FormatAmounts(lost.OrderBy(k => k.Key)), FormatParts(partsLost))), false);
             Debug.Log($"[{ShipyardVersion.Name}] job cancelled: refunded [{string.Join(", ", refunded.Select(k => k.Key + " " + k.Value.ToString("R", CultureInfo.InvariantCulture)).ToArray())}] lost [{string.Join(", ", lost.Select(k => k.Key + " " + k.Value.ToString("R", CultureInfo.InvariantCulture)).ToArray())}]: {job.Describe()}");
         }
 
@@ -592,7 +651,7 @@ namespace KSPShipyard
 
         /// <summary>Part-menu line: what the job has taken (refunded in full on cancel).</summary>
         public static string ChargedText(ShipyardJob job)
-            => job.Ledger.Count > 0 ? string.Join(", ", job.Ledger.OrderBy(k => k.Key).Select(k => ShipyardApp.ResName(k.Key) + " " + k.Value.ToString("F1", CultureInfo.InvariantCulture)).ToArray()) : Loc.T("#KSPShipyard_NothingYet");
+            => job.Ledger.Count + job.LedgerParts.Count > 0 ? string.Join(", ", job.Ledger.OrderBy(k => k.Key).Select(k => ShipyardApp.ResName(k.Key) + " " + k.Value.ToString("F1", CultureInfo.InvariantCulture)).Concat(PartTexts(CountParts(job.LedgerParts))).ToArray()) : Loc.T("#KSPShipyard_NothingYet");
 
         public static string StatusText(ShipyardJob job)
         {
