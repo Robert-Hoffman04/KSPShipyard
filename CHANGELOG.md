@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.22
+
+- Fixed the frame rate dropping to about 5-10 FPS in the design view when Hangar Extender is installed. It searched the whole
+  scene every frame for a VAB/SPH building, which the design view doesn't have. It now stays off there.
+
 ## 0.1.21
 
 - Construction costs can be configured per part: a Module Manager patch adds a `KSPSHIPYARD_COST` node to any part, with

@@ -40,6 +40,8 @@ namespace KSPShipyard
             "Deferred.EditorLighting",
             "Kopernicus.Components.EditorMaterialFixer",
             "KSPShaderTools.Addon.EditorReflectionUpdate",
+            // Hangar Extender: enlarges the VAB/SPH building. There is none here, and it searches the whole scene for it every frame.
+            "FShangarExtender.FSeditorExtender",
         };
 
         private static readonly HashSet<GameObject> editorObjects = new HashSet<GameObject>();
@@ -102,7 +104,7 @@ namespace KSPShipyard
                 if (sk.Contains(t.FullName)) { SkippedAddons.Add(t.FullName); continue; }
                 editorAddons.Add(t);
             }
-            Log($"editor addons: [{string.Join(", ", editorAddons.Select(t => t.FullName).ToArray())}]; skipped (rendering): [{string.Join(", ", SkippedAddons.ToArray())}]");
+            Log($"editor addons: [{string.Join(", ", editorAddons.Select(t => t.FullName).ToArray())}]; skipped: [{string.Join(", ", SkippedAddons.ToArray())}]");
             return editorAddons;
         }
 
