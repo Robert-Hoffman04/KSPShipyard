@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.26
+
+- Fixed parts being trashed at once when clicked in the part list, in the design view and afterwards in the VAB/SPH, with Janitor's Closet installed. Mod addons that KSP starts only once per game run were started again each time the design view opened.
+
 ## 0.1.25
 
 - Keridian Dynamics (KDVA): the KD-Keronica marks out a ground build area over its 2.5 m top, wide enough for 2.5 m parts.

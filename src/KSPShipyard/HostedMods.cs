@@ -160,6 +160,34 @@ namespace KSPShipyard
         public static bool IsEditorInstance(object o) => o is Component c && c != null && editorObjects.Contains(c.gameObject);
         public static bool IsEditorObject(GameObject g) => g != null && editorObjects.Contains(g);
 
+        // ---------------------------------------------------------------- run-once addons (KSPAddon once)
+
+        /// <summary>
+        /// An addon KSP starts only once per game run (Janitor's Closet's icon click handler: a second start made every click on
+        /// a part icon count twice, in the VAB too). KSP's AddonLoader keeps the list of those already started; the hosted
+        /// editor follows it and adds to it.
+        /// </summary>
+        private static bool RanOnce(Type t)
+        {
+            var la = Loaded(t);
+            return AddonLoader.Instance != null && la != null
+                && (bool)AccessTools.Method(typeof(AddonLoader), "LoadedOnceContains").Invoke(AddonLoader.Instance, new object[] { t, la });
+        }
+
+        private static void MarkRanOnce(Type t)
+        {
+            var la = Loaded(t);
+            if (AddonLoader.Instance == null || la == null) return;
+            var list = (System.Collections.IList)AccessTools.Field(typeof(AddonLoader), "loadedOnceList").GetValue(AddonLoader.Instance);
+            list.Add(Activator.CreateInstance(AccessTools.Inner(typeof(AddonLoader), "LoadedBehaviour"), t, la));
+        }
+
+        private static AssemblyLoader.LoadedAssembly Loaded(Type t) => AssemblyLoader.loadedAssemblies.FirstOrDefault(a => a.assembly == t.Assembly);
+
+        /// <summary>A run-once addon that made itself live across scenes: KSP wouldn't start it again, so it stays.</summary>
+        private static bool Lives(GameObject go) =>
+            go.scene.name == "DontDestroyOnLoad" && go.GetComponents<MonoBehaviour>().Any(m => m != null && Addon(m.GetType())?.once == true);
+
         // ---------------------------------------------------------------- open and close
 
         /// <summary>Starts the editor addons (in the editor context, as AddonLoader would for the editor scene).</summary>
@@ -181,6 +209,8 @@ namespace KSPShipyard
                     PauseFlightForm(t);
                 }
                 else if (existing.Length > 0) { already.Add(t.FullName); continue; }
+                bool once = Addon(t).once;
+                if (once && RanOnce(t)) { already.Add(t.FullName + " (runs once)"); continue; }
                 ScopeAddon(t);
                 EditorHostPatches.EditorScope.Enter();
                 try
@@ -191,6 +221,7 @@ namespace KSPShipyard
                     editorObjects.Add(go);
                     go.AddComponent(t);
                     started.Add(t.FullName);
+                    if (once) MarkRanOnce(t);
                 }
                 catch (Exception e) { Debug.LogError($"[{ShipyardVersion.Name}] hosted editor: starting editor addon {t.FullName} failed: {e}"); }
                 finally { EditorHostPatches.EditorScope.Exit(); }
@@ -205,6 +236,7 @@ namespace KSPShipyard
         {
             var al = ApplicationLauncher.Instance;
             var gone = new List<string>();
+            editorObjects.RemoveWhere(go => go != null && Lives(go));
             if (al != null)
                 foreach (var b in HostedLauncher.AllButtons())
                 {
