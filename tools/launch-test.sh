@@ -14,7 +14,7 @@
 #           (state/root-upper/shipyard-shots) into the run folder
 set -u
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-R=/path/to/KSPLauncher/graphical-launcher-test-v2
+R=$(dirname "$REPO")/KSPLauncher/graphical-launcher-test-v2
 I=$R/data/instances/shipyard-dev
 L=$I/state/root-upper/KSP.log
 RUN=$REPO/runs/$(date +%Y%m%d-%H%M%S)
