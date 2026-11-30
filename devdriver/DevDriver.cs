@@ -131,6 +131,7 @@ public partial class ShipyardDevDriver : MonoBehaviour
 
             SceneManager.sceneLoaded += OnSceneLoaded;
             if (Flag("shipyard-dev-bugfix24")) { yield return Bugfix24(); yield break; }
+            if (Flag("shipyard-dev-bugfix28")) { yield return Bugfix28(); yield break; }
             if (Flag("shipyard-dev-bugfix26")) { yield return Bugfix26(); yield break; }
             if (Flag("shipyard-dev-bugfix23")) { yield return Bugfix23(); yield break; }
             if (Flag("shipyard-dev-perf")) { yield return Perf(yardCraft); yield break; }

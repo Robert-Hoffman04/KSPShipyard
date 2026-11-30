@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.28
+
+- Ablator is no longer taken from the construction craft: each unit costs one unit of Ore instead, like solid fuel (2 units). The example patches for other materials pay for it with theirs.
+
 ## 0.1.27
 
 - Fixed a mod's flight toolbar button showing next to its editor one in the design view (two Kerbal Engineer buttons) with Janitor's Closet installed.

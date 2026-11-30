@@ -47,7 +47,7 @@ Install `GameData/KSPShipyard` from the release zip into your GameData.
 2. **The construction craft** needs a free docking port (the build port), an engineer aboard (or any
    kerbal whose profession has a construction, repair or converter skill, such as an MKS Mechanic or Technician), and
    the materials: Ore (1 t per tonne of the new craft's dry mass) plus every resource the design
-   contains. Right-click the port and use *Show build area* to check the markers, in flight or already in the VAB/SPH
+   contains (solid fuel and ablator are paid in Ore instead: 2 units per unit of solid fuel, 1 per unit of ablator). Right-click the port and use *Show build area* to check the markers, in flight or already in the VAB/SPH
    (there it previews the area the craft's own markers make).
 3. **Design.** Right-click the port and choose *Design craft here*. KSP's own VAB/SPH editor opens in
    place, with the port as the root of the design. Build as in the VAB. Parts outside the area turn

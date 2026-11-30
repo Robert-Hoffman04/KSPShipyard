@@ -15,7 +15,7 @@ namespace KSPShipyard
         public double DryMass;
         public Dictionary<string, double> Materials = new Dictionary<string, double>();
         public Dictionary<string, double> Contained = new Dictionary<string, double>();
-        /// <summary>Contained resources split by the SUBSTITUTE rules (SolidFuel → Ore ×2 by default).</summary>
+        /// <summary>Contained resources split by the SUBSTITUTE rules (SolidFuel → Ore ×2, Ablator → Ore ×1 by default).</summary>
         public SubstituteResult Substitutes = new SubstituteResult();
         /// <summary>The parts' own costs (KSPSHIPYARD_COST, PLAN §9.4): resources, ingredient parts by name, work, and the dry
         /// mass that replaceDefault leaves out of <see cref="Materials"/>.</summary>

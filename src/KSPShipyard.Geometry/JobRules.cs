@@ -12,7 +12,7 @@ namespace KSPShipyard.Geometry
     }
 
     /// <summary>One SUBSTITUTE node (PLAN §9.1): a contained resource that can't be transferred or made on site
-    /// (stock: SolidFuel) is not taken from the construction craft; it costs Factor units of PayWith per unit instead.</summary>
+    /// (stock: SolidFuel, Ablator) is not taken from the construction craft; it costs Factor units of PayWith per unit instead.</summary>
     public sealed class SubstituteSpec
     {
         public string Resource;
@@ -48,6 +48,7 @@ namespace KSPShipyard.Geometry
         public List<SubstituteSpec> Substitutes = new List<SubstituteSpec>
         {
             new SubstituteSpec { Resource = "SolidFuel", PayWith = "Ore", Factor = 2 },
+            new SubstituteSpec { Resource = "Ablator", PayWith = "Ore", Factor = 1 },
         };
         /// <summary>Resources whose definition is hidden (isVisible = false) are not materials: mods use them as internal
         /// state (Kerbalism's processes: _FuelCell, _Scrubber, ...). Left out of cost, checks, charging and refunds.</summary>

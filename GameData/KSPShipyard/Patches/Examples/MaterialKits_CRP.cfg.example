@@ -10,4 +10,8 @@
 	{
 		@payWith = MaterialKits
 	}
+	@SUBSTITUTE:HAS[#resource[Ablator]]
+	{
+		@payWith = MaterialKits
+	}
 }

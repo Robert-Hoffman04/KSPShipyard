@@ -10,4 +10,8 @@
 	{
 		@payWith = RocketParts
 	}
+	@SUBSTITUTE:HAS[#resource[Ablator]]
+	{
+		@payWith = RocketParts
+	}
 }

@@ -155,6 +155,14 @@ namespace KSPShipyard.Geometry.Tests
         }
 
         [Fact]
+        public void AblatorCostsItsUnitsInOreByDefault()
+        {
+            var sub = JobRules.ApplySubstitutes(new ShipyardSettings(), new Dictionary<string, double> { ["Ablator"] = 200, ["SolidFuel"] = 10 });
+            Assert.Empty(sub.Direct);
+            Assert.Equal(220, sub.Charged["Ore"], 9);
+        }
+
+        [Fact]
         public void SubstituteIsConfigurable()
         {
             var s = new ShipyardSettings();
