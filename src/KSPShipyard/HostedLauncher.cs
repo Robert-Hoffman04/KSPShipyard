@@ -58,7 +58,8 @@ namespace KSPShipyard
             // keeps the button in a field of its own owns it.
             foreach (var mb in UnityEngine.Object.FindObjectsOfType<MonoBehaviour>())
             {
-                if (mb == null || mb.GetType().Assembly == typeof(Part).Assembly) continue;
+                // Not a helper some mod put on the button itself (Janitor's Closet's click handler keeps its own button).
+                if (mb == null || mb.gameObject == b.gameObject || mb.GetType().Assembly == typeof(Part).Assembly) continue;
                 foreach (var f in ButtonFields(mb.GetType()))
                     if (ReferenceEquals(f.GetValue(mb), b)) return mb.gameObject;
             }
@@ -225,7 +226,7 @@ namespace KSPShipyard
             foreach (var b in AllButtons())
             {
                 var o = Owner(b);
-                if (o != null && o.scene == flightScene) { parked.Add(new KeyValuePair<ApplicationLauncherButton, ApplicationLauncher.AppScenes>(b, b.VisibleInScenes)); b.VisibleInScenes = ApplicationLauncher.AppScenes.NEVER; }
+                if (o != null && o.scene == flightScene && !HostedMods.RunsInEveryScene(o)) { parked.Add(new KeyValuePair<ApplicationLauncherButton, ApplicationLauncher.AppScenes>(b, b.VisibleInScenes)); b.VisibleInScenes = ApplicationLauncher.AppScenes.NEVER; }
             }
             Log($"{parked.Count} flight-scene button(s) parked: [{string.Join(", ", parked.ConvertAll(kv => Describe(kv.Key) + "<-" + kv.Value).ToArray())}]");
             Run(true, e => flightListeners != null && flightListeners.Contains(e));

@@ -80,6 +80,13 @@ namespace KSPShipyard
             catch { return null; }
         }
 
+        /// <summary>An addon KSP starts in every scene: the flight one serves the hosted editor too (none is started beside it), so its button stays.</summary>
+        internal static bool RunsInEveryScene(GameObject g) => g.GetComponents<MonoBehaviour>().Any(m =>
+        {
+            var a = m != null && !Stock(m.GetType().Assembly) ? Addon(m.GetType()) : null;
+            return a != null && (a.startup == KSPAddon.Startup.EveryScene || a.startup == KSPAddon.Startup.AllGameScenes);
+        });
+
         private static HashSet<string> Skip()
         {
             if (skip != null) return skip;

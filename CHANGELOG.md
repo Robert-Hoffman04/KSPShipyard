@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.27
+
+- Fixed a mod's flight toolbar button showing next to its editor one in the design view (two Kerbal Engineer buttons) with Janitor's Closet installed.
+- Toolbar buttons of addons that run in every scene (Click Through Blocker) stay in the design view.
+
 ## 0.1.26
 
 - Fixed parts being trashed at once when clicked in the part list, in the design view and afterwards in the VAB/SPH, with Janitor's Closet installed. Mod addons that KSP starts only once per game run were started again each time the design view opened.
