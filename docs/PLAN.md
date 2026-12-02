@@ -483,3 +483,22 @@ Each milestone ends with an in-game check on a launcher instance:
 | **M6** | Spawn test (§10), with a choice between attach and fallback. Can be pulled forward right after M1. | A 200-part craft spawns attached, in orbit and landed, without explosions. The stock Undock entry releases it. |
 | **M7** | Full completion path: Ready-on-load, ground terrain check, ports disabled during the job. | End-to-end career test in `shipyard-dev` (KSPShipyard is only tested there, never in with-mod). |
 | **M8** | Polish: real marker models, localisation, MM examples for other materials, CKAN metadata. | Playtest feedback addressed. |
+
+## 14. Refit: completed ships back into the editor
+
+Any vessel docked to a valid build port (built by KSPShipyard or not) can be taken back into the
+design view, changed, and rebuilt as a refit job.
+
+- **Eligible:** a ship docked (or PreAttached) to a build port of a construction craft, whose parts
+  pass the build-area check. The port's part menu offers *Refit docked ship*.
+- **Crew:** on entering the refit, crew aboard the docked ship move to free seats on the
+  construction craft. If there aren't enough seats, the refit is refused with a message.
+- **Design view:** opens with the docked ship loaded onto the port as the design, exactly like
+  loading a craft (§8), so all editing works the same.
+- **Cost (pay the difference):** parts added are charged like a normal job; parts removed are
+  refunded into the construction craft using the Cancel refund rules (§9.2), including the
+  too-full warning. Kept parts keep their tank contents; removed parts' contents go back to the
+  construction craft.
+- **During the job:** at Begin, the original ship is removed into the job (stored in it) and the
+  port is disabled as for any job. On completion the modified ship spawns on the same port
+  (§10). Cancel restores the original ship exactly and refunds what was charged.
