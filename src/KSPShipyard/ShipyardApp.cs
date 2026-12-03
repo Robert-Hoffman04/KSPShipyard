@@ -163,7 +163,7 @@ namespace KSPShipyard
             if (s == null || s.Cost == null || s.Context == null || rows.Count == 0) return;
             var c = s.Cost; var ctx = s.Context;
             Set("craft", Loc.T("#KSPShipyard_App_Craft"), ctx.VesselName + "\n" + Grey(Loc.T(ctx.Mode == BuildMode.Ground ? "#KSPShipyard_App_GroundArea" : ctx.Mode == BuildMode.Flood ? "#KSPShipyard_App_FloodArea" : "#KSPShipyard_App_OrbitalArea")));
-            Set("parts", Loc.T("#KSPShipyard_App_Parts"), c.PartCount.ToString());
+            Set("parts", Loc.T("#KSPShipyard_App_Parts"), c.PartCount + (c.IsRefit ? "\n" + Grey(Loc.T("#KSPShipyard_App_RefitParts", c.Kept, c.Added, c.Removed)) : ""));
             Set("mass", Loc.T("#KSPShipyard_App_DryMass"), Loc.T("#KSPShipyard_App_Tonnes", N(c.DryMass, "F3")));
             Set("work", Loc.T("#KSPShipyard_App_Work"), Loc.T("#KSPShipyard_App_EngineerHours", N(c.WorkHours)));
             Set("engineers", Loc.T("#KSPShipyard_App_Engineers"), ctx.Engineers > 0 ? Loc.T("#KSPShipyard_App_EngineerRate", ctx.Engineers, N(c.Rate)) : C(Bad, Loc.T("#KSPShipyard_App_None")));
@@ -199,6 +199,13 @@ namespace KSPShipyard
                 keys.Append("\n  " + (title.Length > 30 ? title.Substring(0, 29) + "…" : title) + "\n      " + Grey("(" + Loc.T("#KSPShipyard_App_CargoPart") + ")"));
                 string v = kv.Value + "\u00a0/\u00a0" + have;
                 vals.Append("\n\n" + (kv.Value <= have ? v : C(Bad, v)));
+            }
+            // Refit (PLAN §14): what the removed parts (and emptied tanks) give back, netted against the charge above.
+            if (c.IsRefit && c.Refund.Count + c.RefundParts.Count > 0)
+            {
+                keys.Append("\n" + Loc.T("#KSPShipyard_App_Returned")); vals.Append("\n");
+                foreach (var kv in c.Refund.OrderBy(k => k.Key)) { keys.Append("\n  " + ResName(kv.Key)); vals.Append("\n" + C(Good, "+" + N(kv.Value))); }
+                foreach (var kv in c.RefundParts.OrderBy(k => k.Key)) { keys.Append("\n  " + PartCosts.PartTitle(kv.Key)); vals.Append("\n" + C(Good, "+" + kv.Value)); }
             }
             Set("resources", keys.ToString(), vals.ToString());
             string area = s.Volume == null ? C(Bad, Loc.T("#KSPShipyard_App_NotValid"))

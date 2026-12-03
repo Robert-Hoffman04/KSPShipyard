@@ -489,8 +489,23 @@ Each milestone ends with an in-game check on a launcher instance:
 Any vessel docked to a valid build port (built by KSPShipyard or not) can be taken back into the
 design view, changed, and rebuilt as a refit job.
 
-- **Eligible:** a ship docked (or PreAttached) to a build port of a construction craft, whose parts
-  pass the build-area check. The port's part menu offers *Refit docked ship*.
+- **Eligible:** a ship docked (or PreAttached) to a build port of a construction craft. The port's
+  part menu offers *Refit docked ship*. The ship may extend outside the build area.
+- **Frozen parts:** parts outside the build area are frozen: they can't be moved, removed or
+  tweaked, and they are neither charged nor refunded. Frozen as well, so nothing can be moved
+  that couldn't be put back: every part on the attachment path from the build port to a frozen
+  part (moving it would drag the frozen part along), and every part attached directly to a
+  frozen part. Frozen parts show as locked in the design view. New parts may still attach to
+  frozen parts, on free nodes or surface-attached to their sides, if the new parts lie inside the
+  area (even when the frozen part itself is partly outside). Begin requires every non-frozen
+  part to be inside the area.
+- **Asteroids and comets:** a docked side holding an asteroid or comet (stock, or reshaped by
+  Volumetric Asteroids) can be refitted. The asteroid is always frozen, wherever it is, and is
+  carried through the design view, Begin, completion and Cancel exactly as it was (its own saved
+  state, not KSP's craft save, which can't hold it). It shows in the design view so parts can be
+  placed on it. Parts surface-attached to an asteroid are not frozen just for touching it: they
+  can be moved or removed and surface-attached to it again, so the asteroid's surface is a
+  normal place to build.
 - **Crew:** on entering the refit, crew aboard the docked ship move to free seats on the
   construction craft. If there aren't enough seats, the refit is refused with a message.
 - **Design view:** opens with the docked ship loaded onto the port as the design, exactly like

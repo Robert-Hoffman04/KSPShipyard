@@ -59,6 +59,19 @@ namespace KSPShipyard
             if (Scanning || Type != MarkerType.Flood) return;
             IList<Part> parts = HighLogic.LoadedSceneIsEditor ? (EditorLogic.fetch != null && EditorLogic.fetch.ship != null ? EditorLogic.fetch.ship.parts : null) : vessel != null ? vessel.parts : null;
             if (parts == null) return;
+            // Ships docked to the craft's build ports aren't walls (PLAN §14: a docked ship is refitted inside the area).
+            if (HighLogic.LoadedSceneIsFlight && vessel != null)
+            {
+                var skip = new HashSet<Part>();
+                foreach (var port in vessel.FindPartModulesImplementing<ModuleShipyardPort>())
+                {
+                    var other = RefitState.FindOther(port);
+                    if (other == null) continue;
+                    var docked = RefitState.DockedParts(port, other);
+                    if (!docked.Contains(part) && !docked.Contains(vessel.rootPart)) skip.UnionWith(docked);
+                }
+                if (skip.Count > 0) parts = parts.Where(p => !skip.Contains(p)).ToList();
+            }
             Scanning = true;
             FloodArea.Scan(this, parts, ShipyardConfig.Settings, r => scanFinished = r);
         }

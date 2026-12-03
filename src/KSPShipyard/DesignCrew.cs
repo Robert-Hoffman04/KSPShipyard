@@ -65,7 +65,7 @@ namespace KSPShipyard
             {
                 var pcm = m.GetPartCrewManifest(s.CraftId);
                 var crew = aboard.FirstOrDefault(c => c.name == s.Name);
-                if (pcm == null || crew == null || s.Index >= pcm.partCrew.Length) { Log("seat for " + s.Name + " not restored (part or kerbal gone)"); continue; }
+                if (pcm == null || crew == null || s.Index < 0 || s.Index >= pcm.partCrew.Length) { Log("seat for " + s.Name + " not restored (part or kerbal gone)"); continue; }
                 pcm.AddCrewToSeat(crew, s.Index);
                 kept++;
             }
@@ -146,7 +146,7 @@ namespace KSPShipyard
                 if (target == null) { Log($"{s.Name}: seat part {s.CraftId} is not in the craft; skipped"); continue; }
                 if (source == null) { skipped.Add(s.Name); Log($"{s.Name}: no longer aboard '{vessel.vesselName}'; the seat on {target.partInfo.title} stays empty"); continue; }
                 source.RemoveCrewmember(crew);
-                bool ok = s.Index < target.CrewCapacity && target.protoModuleCrew.All(c => c.seatIdx != s.Index) ? target.AddCrewmemberAt(crew, s.Index) : target.AddCrewmember(crew);
+                bool ok = s.Index >= 0 && s.Index < target.CrewCapacity && target.protoModuleCrew.All(c => c.seatIdx != s.Index) ? target.AddCrewmemberAt(crew, s.Index) : target.AddCrewmember(crew);
                 if (!ok) { source.AddCrewmember(crew); Log($"{s.Name}: {target.partInfo.title} has no free seat; stays in {source.partInfo.title}"); continue; }
                 GameEvents.onCrewTransferred.Fire(new GameEvents.HostedFromToAction<ProtoCrewMember, Part>(crew, source, target));
                 Log($"{s.Name} moved from {source.partInfo.title} to {target.partInfo.title} seat {crew.seatIdx}");

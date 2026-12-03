@@ -61,6 +61,14 @@ Install `GameData/KSPShipyard` from the release zip into your GameData.
    part menu shows the progress, and *Cancel construction* refunds everything.
 5. **Release.** When the job completes, the craft appears attached to the build port. Use the port's
    stock *Undock* to release it. It takes the design's name.
+6. **Refit.** A ship docked to a build port (built there or not) can be changed: right-click the port and choose
+   *Refit docked ship*. Its crew moves to free seats on the construction craft (there must be enough), and the design
+   view opens with the ship as the design. You pay the difference: added parts cost as usual, removed parts and emptied
+   tanks are refunded into the construction craft (with the same warning when it can't hold it all), and kept parts keep
+   their contents. At *Begin* the ship leaves the port into the job; the refitted ship appears on the port when the job
+   completes. *Cancel construction* puts the original ship back as it was and refunds what was taken.
+   Parts of the ship outside the build area are frozen (tinted blue): they can't be changed and come back as they were.
+   A grappled asteroid or comet (stock or Volumetric Asteroids) is frozen too, and new parts can be built onto it.
 
 Other construction materials: see `GameData/KSPShipyard/Patches/Examples` (CRP MaterialKits, EL
 RocketParts; inactive until renamed to `.cfg`). Single parts can be given their own cost with a Module Manager patch:

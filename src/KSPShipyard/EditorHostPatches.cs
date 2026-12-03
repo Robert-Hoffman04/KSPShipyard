@@ -250,11 +250,14 @@ namespace KSPShipyard
             {
                 var el = EditorLogic.fetch;
                 if (!Hosting || EditorHost.Frame == null || el == null || el.ship == null || el.ship.Parts.Count == 0) return true;
-                var c = EditorHost.ToEditor(ShipConstruction.FindCraftCenter(el.ship, true));
-                float fit = KSPCameraUtil.GetDistanceToFit(ShipConstruction.CalculateCraftSize(el.ship), __instance.GetComponent<Camera>().fieldOfView * 0.4f);
+                EditorHost.FitCameraToDesign("load");
+                // framed on the build area, not the craft (a grabbed asteroid can be a kilometre across)
+                if (!EditorHost.AreaBounds(out var lo, out var hi, out _)) return true;
+                var c = (lo + hi) * 0.5f;
+                float fit = KSPCameraUtil.GetDistanceToFit(hi - lo, __instance.GetComponent<Camera>().fieldOfView * 0.4f);
                 if (__instance is VABCamera vab) vab.PlaceCamera(Vector3.up * c.y, Mathf.Max(fit, vab.camInitialMinDistance));
                 else if (__instance is SPHCamera sph) sph.PlaceCamera(Vector3.up * c.y, fit);
-                Log($"camera placed on the ship's centre in editor space (height {c.y:F1} m) after a load or merge");
+                Log($"camera placed on the build area's centre in editor space (height {c.y:F1} m) after a load or merge");
                 return false;
             }
         }
@@ -353,8 +356,38 @@ namespace KSPShipyard
             {
                 if (!Hosting || __result == null) return;
                 if (!IsDesignPart(__result)) __result = null;
+                else if (RefitState.FrozenNow(__result))
+                {
+                    // pickPart also runs for hover; stock picks on the button's release (or press while holding), so a click
+                    // is either edge of the left button in this frame.
+                    if (Input.GetMouseButtonDown(0) || Input.GetMouseButtonUp(0)) FrozenRefused(__result, "pick");
+                    __result = null;
+                }
             }
         }
+
+        private static float frozenMsgAt = -1f;
+
+        /// <summary>A change to a frozen part was refused: says so on screen, at most every 2 s (PLAN §14).</summary>
+        private static void FrozenRefused(Part p, string what)
+        {
+            if (Time.unscaledTime < frozenMsgAt) return;
+            frozenMsgAt = Time.unscaledTime + 2f;
+            ScreenMessages.PostScreenMessage(Loc.T("#KSPShipyard_PartFrozen"), 3f, ScreenMessageStyle.UPPER_CENTER);
+            Log($"{what} of frozen part {p?.partInfo?.name} refused");
+        }
+
+        /// <summary>The prefix result for a refusable action on <paramref name="p"/>; a frozen part also gets the message.</summary>
+        private static bool AllowOrTell(Part p, bool allowed, string what)
+        {
+            if (!allowed && RefitState.FrozenNow(p)) FrozenRefused(p, what);
+            return allowed;
+        }
+
+        /// <summary>Not changeable in the hosted editor: the root, and a refit's frozen parts (PLAN §14).</summary>
+        private static bool Locked(Part p) => IsRoot(p) || RefitState.FrozenNow(p);
+
+        private static bool Editable(Part p) => !Hosting || (IsDesignPart(p) && !RefitState.FrozenNow(p));
 
         /// <summary>A design part (not the root, which is the real build port, and never a flight part). Loose parts dropped
         /// unattached count too: in stock they aren't in the ship but stay pickable (and open part menus).</summary>
@@ -372,31 +405,31 @@ namespace KSPShipyard
         [HarmonyPatch(typeof(UIPartActionController), "SelectPart", new[] { typeof(Part), typeof(bool), typeof(bool) })]
         private static class NoFlightPartMenuSelect
         {
-            private static bool Prefix(Part part) => !Hosting || IsDesignPart(part);
+            private static bool Prefix(Part part) => AllowOrTell(part, Editable(part), "part menu");
         }
 
         [HarmonyPatch(typeof(UIPartActionController), nameof(UIPartActionController.SpawnPartActionWindow), new[] { typeof(Part) })]
         private static class NoFlightPartMenuSpawn
         {
-            private static bool Prefix(Part part) => !Hosting || IsDesignPart(part);
+            private static bool Prefix(Part part) => Editable(part);
         }
 
         [HarmonyPatch(typeof(UIPartActionController), nameof(UIPartActionController.SpawnPartActionWindow), new[] { typeof(Part), typeof(bool) })]
         private static class NoFlightPartMenuSpawn2
         {
-            private static bool Prefix(Part part) => !Hosting || IsDesignPart(part);
+            private static bool Prefix(Part part) => Editable(part);
         }
 
         [HarmonyPatch(typeof(EditorLogic), "deletePart")]
         private static class LockRootDelete
         {
-            private static bool Prefix(Part part) => !IsRoot(part);
+            private static bool Prefix(Part part) => AllowOrTell(part, !Locked(part), "delete");
         }
 
         [HarmonyPatch(typeof(EditorLogic), "deletePartAndSymmetryParts")]
         private static class LockRootDeleteSym
         {
-            private static bool Prefix(Part part) => !IsRoot(part);
+            private static bool Prefix(Part part) => AllowOrTell(part, !Locked(part) && (part == null || !part.symmetryCounterparts.Any(Locked)), "delete");
         }
 
         /// <summary>

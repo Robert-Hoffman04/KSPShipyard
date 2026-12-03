@@ -34,13 +34,13 @@ namespace KSPShipyard
     /// inventories never count: EVA kerbals (also in a command seat), command seats, and the crew's (kept on a separate object).</summary>
     public static class CargoStore
     {
-        public static List<ModuleInventoryPart> Containers(Vessel v)
+        public static List<ModuleInventoryPart> Containers(Vessel v, ICollection<Part> exclude = null)
         {
             var r = new List<ModuleInventoryPart>();
             if (v == null || v.isEVA) return r;
             foreach (var p in v.parts)
             {
-                if (p == null || p.State == PartStates.DEAD || p.isKerbalEVA() || p.isKerbalSeat()) continue;
+                if (p == null || p.State == PartStates.DEAD || p.isKerbalEVA() || p.isKerbalSeat() || (exclude != null && exclude.Contains(p))) continue;
                 foreach (PartModule m in p.Modules)
                     if (m is ModuleInventoryPart inv && !inv.kerbalMode && inv.storedParts != null) r.Add(inv);
             }
@@ -56,10 +56,10 @@ namespace KSPShipyard
         private static string NameOf(StoredPart sp) => PartCostRules.NormalizePartName(sp.partName);
 
         /// <summary>Part name → how many are stored.</summary>
-        public static Dictionary<string, int> Count(Vessel v)
+        public static Dictionary<string, int> Count(Vessel v, ICollection<Part> exclude = null)
         {
             var r = new Dictionary<string, int>();
-            foreach (var inv in Containers(v))
+            foreach (var inv in Containers(v, exclude))
                 foreach (var sp in Usable(inv))
                 {
                     r.TryGetValue(NameOf(sp), out int n);
@@ -157,10 +157,10 @@ namespace KSPShipyard
         }
 
         /// <summary>Part name → how many would not fit back into the containers now.</summary>
-        public static Dictionary<string, int> WouldLose(Vessel v, List<TakenPart> parts)
+        public static Dictionary<string, int> WouldLose(Vessel v, List<TakenPart> parts, ICollection<Part> exclude = null)
         {
             var lost = new Dictionary<string, int>();
-            var plan = Plan(Containers(v), parts);
+            var plan = Plan(Containers(v, exclude), parts);
             for (int i = 0; i < parts.Count; i++)
             {
                 if (plan.Left[i] <= 0) continue;

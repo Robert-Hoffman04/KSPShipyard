@@ -471,6 +471,7 @@ namespace KSPShipyard
                     var session = new GameObject("KSPShipyard design session");
                     session.transform.SetParent(transform, false);
                     session.AddComponent<DesignSession>().Init(Port);
+                    FitCameraToDesign("area");
                     HostedLauncher.SpawnEditorApps(Scene, saved.activeScene);
                     ShipyardApp.Create(Scene);   // the design panel, a launcher app like Engineer's Report
                     HostedLauncher.EnterEditor(saved.activeScene);
@@ -502,6 +503,7 @@ namespace KSPShipyard
                 var sph = ec != null ? ec.GetComponent<SPHCamera>() : null;
                 if (vab != null) { vab.minHeight = -40f; vab.maxHeight = 60f; }
                 if (sph != null) { sph.minHeight = -40f; sph.maxHeight = 60f; }
+                FitCameraToDesign("open");
                 if (FlightCamera.fetch != null) FlightCamera.fetch.enabled = false;
                 // The editor's gizmo camera (markerCam: the offset/rotate gizmos' layer, drawn over the scene with a depth clear,
                 // and the camera Unity's mouse events reach the gizmo handles through) keeps rendering, as in the VAB.
@@ -1124,6 +1126,59 @@ namespace KSPShipyard
         internal static Quaternion ToWorld(Quaternion q) => Frame != null ? Frame.rotation * q : q;
         internal static Vector3 ToEditor(Vector3 p) => Frame != null ? Frame.InverseTransformPoint(p) : p;
         internal static Quaternion ToEditor(Quaternion q) => Frame != null ? Quaternion.Inverse(Frame.rotation) * q : q;
+
+        /// <summary>
+        /// The editor camera's own limits (VABCamera/SPHCamera max distance and height range, EditorBounds camera distance and
+        /// offset box) grown to the design's bounds plus a margin, frozen parts and grabbed asteroids included, the way a bigger
+        /// hangar gives the stock camera bigger limits. Never shrunk below the hosted defaults.
+        /// </summary>
+        /// <summary>The build area's bounds in editor space (its displayed mesh): the camera's framing and limits come from
+        /// it only, never from the design (a grabbed 1 km asteroid would zoom the camera far out).</summary>
+        internal static bool AreaBounds(out Vector3 lo, out Vector3 hi, out float reach)
+        {
+            lo = hi = Vector3.zero; reach = 0f;
+            var s = DesignSession.Instance;
+            if (s == null || s.Volume == null || s.Port == null) return false;
+            s.Port.GetFrame(out var fp, out var fr);
+            var m = Matrix4x4.TRS(fp, fr, Vector3.one);
+            bool any = false;
+            foreach (var v in s.Volume.GetMesh(BuildAreaVisual.GroundDisplayHeight).Vertices)
+            {
+                var c = ToEditor(m.MultiplyPoint3x4(BuildAreaCollector.ToVector3(v)));
+                if (!any) { lo = hi = c; any = true; }
+                lo = Vector3.Min(lo, c); hi = Vector3.Max(hi, c);
+                reach = Mathf.Max(reach, c.magnitude);
+            }
+            return any;
+        }
+
+        internal static void FitCameraToDesign(string why)
+        {
+            var el = EditorLogic.fetch;
+            var ec = EditorCamera.Instance;
+            if (!Hosting || el == null || ec == null || el.ship == null || el.ship.Parts.Count == 0) return;
+            if (!AreaBounds(out var lo, out var hi, out float reach)) return;
+            const float margin = 10f;
+            float size = (hi - lo).magnitude;
+            var cam = ec.GetComponent<Camera>();
+            float fit = KSPCameraUtil.GetDistanceToFit(Vector3.one * size, (cam != null ? cam.fieldOfView : 60f) * 0.4f);
+            float maxD = Mathf.Max(reach + size * 0.5f, fit) + margin;
+            float minH = Mathf.Min(-40f, lo.y - margin), maxH = Mathf.Max(60f, hi.y + margin);
+            var vab = ec.GetComponent<VABCamera>();
+            var sph = ec.GetComponent<SPHCamera>();
+            if (vab != null) { vab.maxDistance = Mathf.Max(vab.maxDistance, maxD); vab.minHeight = Mathf.Min(vab.minHeight, minH); vab.maxHeight = Mathf.Max(vab.maxHeight, maxH); }
+            if (sph != null) { sph.maxDistance = Mathf.Max(sph.maxDistance, maxD); sph.minHeight = Mathf.Min(sph.minHeight, minH); sph.maxHeight = Mathf.Max(sph.maxHeight, maxH); }
+            var b = EditorBounds.Instance;
+            if (b != null)
+            {
+                b.cameraMaxDistance = Mathf.Max(b.cameraMaxDistance, maxD);
+                float ext = Mathf.Max(Mathf.Abs(lo.x), Mathf.Abs(hi.x), Mathf.Abs(lo.z), Mathf.Abs(hi.z)) + margin;
+                var e = b.cameraOffsetBounds.extents;
+                b.cameraOffsetBounds = new Bounds(b.cameraOffsetBounds.center, new Vector3(Mathf.Max(e.x, ext), Mathf.Max(e.y, (hi.y - lo.y) * 0.5f + margin), Mathf.Max(e.z, ext)) * 2f);
+            }
+            Log($"camera limits fitted to the build area ({why}): bounds {lo:F1}..{hi:F1}, max distance {(vab != null ? vab.maxDistance : sph != null ? sph.maxDistance : 0f):F1} m, "
+                + $"height {(vab != null ? vab.minHeight : sph.minHeight):F1}..{(vab != null ? vab.maxHeight : sph.maxHeight):F1}, bounds distance {(b != null ? b.cameraMaxDistance : 0f):F1}");
+        }
 
         /// <summary>EditorBounds for the hosted editor, in editor space around the port (the building normally provides it).</summary>
         internal static void CreateBounds()

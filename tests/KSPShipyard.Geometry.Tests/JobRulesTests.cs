@@ -81,6 +81,23 @@ namespace KSPShipyard.Geometry.Tests
         }
 
         [Fact]
+        public void RefitNetsChargeAgainstRefund()
+        {
+            JobRules.NetDifference(new Dictionary<string, double> { ["Ore"] = 10, ["LiquidFuel"] = 5, ["Oxidizer"] = 3 },
+                new Dictionary<string, double> { ["Ore"] = 4, ["LiquidFuel"] = 5.0000000001, ["MonoPropellant"] = 7, ["Oxidizer"] = 9 },
+                out var charge, out var refund);
+            Assert.Equal(6, charge["Ore"], 9);
+            Assert.False(charge.ContainsKey("LiquidFuel") || refund.ContainsKey("LiquidFuel"));
+            Assert.Equal(7, refund["MonoPropellant"], 9);
+            Assert.Equal(6, refund["Oxidizer"], 9);
+            Assert.Single(charge);
+            JobRules.NetDifference(new Dictionary<string, int> { ["a"] = 2, ["b"] = 1 }, new Dictionary<string, int> { ["b"] = 3, ["c"] = 1 }, out var pc, out var pr);
+            Assert.Equal(2, pc["a"]);
+            Assert.Equal(2, pr["b"]);
+            Assert.Equal(1, pr["c"]);
+        }
+
+        [Fact]
         public void RefundAllFits()
         {
             var plan = JobRules.RefundSplit(new Dictionary<string, double> { ["Ore"] = 100, ["LiquidFuel"] = 50 },

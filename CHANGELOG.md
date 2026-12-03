@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.1.29
+
+- Refit (GitHub issue #4): a ship docked to a build port, built by KSPShipyard or not, can be changed and rebuilt.
+  *Refit docked ship* in the port's part menu opens the design view with the ship loaded as the design. Its crew moves
+  to free seats on the construction craft first (the refit is refused with a message if there aren't enough seats).
+- A refit costs the difference: added parts are charged as in a new job, removed parts and emptied tanks are refunded
+  into the construction craft, and kept parts keep their contents. If the refund doesn't fit, a dialog lists what would
+  be lost before Begin (*Keep designing* or *Begin and lose the excess*).
+- At Begin the ship leaves the port and is stored in the job; when the job completes, the refitted ship appears on the
+  port. *Cancel construction* puts the original ship back as it was (its crew returns to their seats) and refunds the
+  charge; what the refit returned at Begin is taken back.
+- Exit leaves the ship and its crew as they were.
+- A docked ship that sticks out of the build area can still be refitted. Its parts outside the area are frozen, and so
+  are the parts that hold them to the port and the parts attached directly to them. Frozen parts are tinted blue in the
+  design view. They can't be picked up, moved, removed or changed, they cost nothing and are not refunded, and they come
+  back exactly as they were. New parts may attach to them if they are inside the area.
+- A refitted ship can hold a grappled asteroid or comet, stock or Volumetric Asteroids (dug tunnels included). The rock
+  is frozen: it shows in the design view as it is, and new parts can be built onto it inside the build area. The editor
+  camera is framed on the build area, and parts placed on a rock don't snap to its bounds or to angle steps.
+- Fixed crew portraits missing after leaving a refit with Exit, and the rock disappearing on undo/redo.
+- Fixed parts attached to a rock (such as an SSPX greenhouse) becoming unclickable in the design view.
+- A Flood marker's *Scan Volume* no longer treats ships docked to the craft's build ports as walls, so a docked ship can
+  be refitted inside a Flood area (scan again after docking if the area was scanned with the ship aboard).
+- Fixed a build port that could no longer dock after a construction job finished (its docking type was lost).
+
 ## 0.1.28
 
 - Ablator is no longer taken from the construction craft: each unit costs one unit of Ore instead, like solid fuel (2 units). The example patches for other materials pay for it with theirs.

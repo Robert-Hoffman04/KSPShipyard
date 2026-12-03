@@ -70,9 +70,12 @@ namespace KSPShipyard
             else if (!block && savedNodeTypes != null)
             {
                 d.nodeTypes.Clear();
-                foreach (var t in savedNodeTypes) d.nodeTypes.Add(t);
+                // The saved set can be empty (the block can come before the node's OnStart fills its types), so the
+                // types come back from the node's own nodeType setting, the way ModuleDockingNode.OnStart reads it.
+                foreach (var t in d.nodeType.Split(new[] { ',', ' ' }, System.StringSplitOptions.RemoveEmptyEntries)) d.nodeTypes.Add(t);
+                if (d.nodeTypes.Count == 0) foreach (var t in savedNodeTypes) d.nodeTypes.Add(t);
                 savedNodeTypes = null;
-                Debug.Log($"[KSPShipyard] port {part.persistentId}: docking allowed again");
+                Debug.Log($"[KSPShipyard] port {part.persistentId}: docking allowed again (node types {string.Join(",", d.nodeTypes)})");
             }
         }
 
@@ -80,6 +83,7 @@ namespace KSPShipyard
 
         private float nextDesignCheck;
         private bool designAvailable;
+        private bool refitAvailable;
 
         // Every event sets guiActiveUncommand: KSPEvent.requireFullControl defaults to true, so without it the PAW hides
         // our entries on a craft that has no crew or probe core (a construction craft parked with nobody aboard), and
@@ -93,6 +97,13 @@ namespace KSPShipyard
         public void DesignCraftHere()
         {
             DesignSession.Enter(this);
+        }
+
+        /// <summary>PLAN §14: the ship docked (or PreAttached) here back into the design view, to be changed and rebuilt.</summary>
+        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiName = "#KSPShipyard_RefitDockedShip", active = false)]
+        public void RefitDockedShip()
+        {
+            RefitState.Enter(this);
         }
 
         [KSPEvent(guiActive = true, guiActiveUncommand = true, guiActiveEditor = true, guiName = "#KSPShipyard_DesignStyleVAB")]
@@ -156,10 +167,13 @@ namespace KSPShipyard
             jobTimeLeft = job != null ? ShipyardScenario.TimeLeftText(job) : "";
             jobCharged = job != null ? ShipyardScenario.ChargedText(job) : "";
             if (vessel != FlightGlobals.ActiveVessel) { if (jobChanged) UpdateEvents(); return; }
-            bool ok = job == null && IsPortFree(out _) && BuildAreaCollector.Collect(this, ShipyardConfig.Settings).Ok;
-            if (ok != designAvailable || jobChanged)
+            bool free = IsPortFree(out _);
+            bool area = job == null && (free || RefitState.FindOther(this) != null) && BuildAreaCollector.Collect(this, ShipyardConfig.Settings).Ok;
+            bool ok = area && free, refit = area && !free;
+            if (ok != designAvailable || refit != refitAvailable || jobChanged)
             {
                 designAvailable = ok;
+                refitAvailable = refit;
                 UpdateEvents();
             }
         }
@@ -192,6 +206,7 @@ namespace KSPShipyard
             Events[nameof(ShowBuildArea)].active = where && !shown;
             Events[nameof(HideBuildArea)].active = where && shown;
             Events[nameof(DesignCraftHere)].active = HighLogic.LoadedSceneIsFlight && designAvailable;
+            Events[nameof(RefitDockedShip)].active = HighLogic.LoadedSceneIsFlight && refitAvailable && !EditorHost.Hosting;
             var job = HighLogic.LoadedSceneIsFlight ? Job : null;
             Fields[nameof(jobStatus)].guiActive = job != null;
             Fields[nameof(jobTimeLeft)].guiActive = job != null;

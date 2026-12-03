@@ -172,3 +172,334 @@ The remaining 0.15 m/s peak is not a kick: in the first 10 physics steps after t
 0.001-0.013 m/s and the parts moving fastest relative to the root are the base's own (`Benjee10.base.HDU.attic`,
 `nflv-docking-5-1`, 0.2-0.4 m/s), not the new parts; it builds up later as the 325-part base settles on its joints. BF10's
 strict 0.1 m/s check still reports it.
+
+## Refit of docked ships (PLAN §14, issue #4, 0.1.29)
+
+Working notes for `Refit.cs` (`RefitState`).
+
+- **The docked ship.** The part on the port: the other docking node (`otherNode`, a stock dock), else the part on the
+  port's reference node (PreAttached, e.g. a craft this mod spawned), else the part with `dockedPartUId`. The ship is every
+  part reachable from it in the vessel's part tree without passing the port, so it works whichever side holds the
+  vessel's root.
+- **The design.** KSP's own `ShipConstruct.SaveShip` on `[port, ship parts...]` (a `new ShipConstruct(facility)` with
+  those flight parts), with session craft ids written into the parts for the call and restored after it. The output is
+  shaped into the design form `DesignSession.SaveDesign` writes: proxy root first (a bare copy of the port, its variant
+  only), poses relative to the port, the tree's `link`s re-rooted at the port, references to construction-craft parts
+  dropped, docked pairs joined on their attach nodes (a stock dock is not on either attach node, so `attN` would say
+  `Null`), and docking states `Ready` as in a saved craft. The editor opens it through the normal reopen path
+  (`EditorHost.Open(port, design)`, a craft file), so all editing is stock.
+- **Kept, added, removed.** `ShipConstruct.LoadShip` keeps `craftID` from the file (`part.craftID = uint.Parse(...)`), and
+  the editor's undo and reopen go through SaveShip/LoadShip, so a design part with a session id and the same part name is
+  a kept part. New parts (from the list, symmetry copies, loaded craft) get instance ids.
+- **Cost.** Per original part (in flight, before the editor opens) `DesignSession.ComputeCost([part])`: dry mass,
+  contents, its `KSPSHIPYARD_COST`. Charged: added parts as a normal job, a kept part's extra dry mass as material, more
+  contents. Refunded: removed parts' material, contents, part-cost resources and ingredient parts, a kept part's lost
+  dry mass, less contents. Substitutes apply on both sides (removed solid fuel returns Ore). Netted per resource
+  (`JobRules.NetDifference`). Work: base + per tonne of added and changed mass + per added or removed part.
+- **Resources available** to a refit exclude the docked ship's tanks and containers (they leave with it).
+- **Begin.** The refund is planned against the construction craft's free space (`JobRules.RefundSplit`, the
+  `CargoStore` plan for ingredient parts); if anything would be lost the stock-styled dialog asks *Keep designing* /
+  *Begin and lose the excess*. After the close, the ship is released with the stock `ModuleDockingNode.Undock` (Docked) or
+  `Decouple` (PreAttached) with `undockEjectionForce` 0 for the call, the active vessel kept on the construction craft,
+  and the released vessel removed with `Vessel.Die` (its crew left at Begin's open). The port's FSM is put back to Ready.
+  Then the job is charged and the refund paid (what really went back is `Refunded`).
+- **Cancel.** Refunds the ledger (Cancel rules) and takes back `Refunded` (Cancel is refused with a message if that is no
+  longer aboard: the ship comes back whole, so its refund can't be kept). The job then becomes a Ready job whose design
+  is the stored original, placed by the §10 spawn once the craft is settled; the original's crew seats are in its design,
+  so they move back in. The original comes back attached PreAttached (released with Undock, like a built craft), not in
+  the stock Docked state.
+- **Save while open.** `OPEN_DESIGN` holds a `REFIT` node (session id -> part persistentId, crew moves, the original
+  design); the reopen resumes the refit before the design view opens.
+- **Flood areas.** The Flood fill uses the craft's colliders, which include the docked ship: its parts are walls, not
+  free space, so a ship docked inside a Flood area is usually refused as outside the area.
+
+### Refit finished (0.1.29)
+
+- `Bugfix29Docked` now gets a real stock **Docked** state: the test ship is a Clamp-O-Tron on the T100's far end, so after
+  the zero-force undock its port faces away from the yard. The test turns the whole ship around its port (every part's
+  transform and rigidbody together; `Vessel.SetRotation`/`SetPosition` with pristine coords jumbled the parts because their
+  `orgPos` still referred to the old vessel) to 0.35 m in front of the yard's port, and the stock magnets dock it.
+- That run found a real bug: `ModuleShipyardPort.BlockDocking` saved the node types before the docking node's `OnStart`
+  filled them, so after a job the port's `nodeTypes` came back empty and nothing could dock to it again. The types are
+  now restored from the node's `nodeType` setting.
+- Flood: a marker's scan in flight leaves out ships docked to the vessel's build ports (`RefitState.DockedParts`), unless
+  the marker or the vessel root is on that side. A scan stored while the ship was aboard must be redone.
+- The null `ShipyardApp.Instance` at BF29's `app text` line was a test bug: the driver kept the first design view's panel,
+  which is destroyed with that view. It now re-reads the instance (checked).
+- Runs: BF29 + docked `runs/20261202-141354` (47 checks, 0 failed).
+
+### Handoff (0.1.29, branch `refit-wip`, not merged, not released)
+
+**Passed:** unit tests 70/70; BF29 + BF29 docked `runs/20261202-141354` (47 ok, 0 failed, screenshots in `shots/`).
+Full suite `runs/20261202-141946` (no flags): M4a, M4b, M4c, M5, M6 passed (551 ok before the BF suites), then the
+watchdog's 1800 s limit (`launch-test.sh` passes 1800 to `watchdog.sh`) killed KSP in BF9. Failures in that run:
+BF open (an `app-launcher-icon` FlightAppLauncher button x2 in the design view's launcher), BF3 stock/hosted icon click
+held nothing (+3 follow-ons), BF5 key 2/3 (stock VAB gizmo not visible). All are stock-VAB/real-input checks, none touch
+refit code; they look order/focus dependent.
+Part 2 `runs/20261202-145031` (skip m4a..m6, bugfix16/17/18/21/29, m7, m8): BF open and BF3 **passed** this time
+(47 ok, 0 failed), but KSP exited at `BF5 reopen` (15:01:42; the log ends in stock `ManeuverTool` / `AppUIInputPanel`
+NullReferenceException spam, 14896 [EXC] lines; watchdog didn't kill it). Cause not investigated.
+
+**Remaining:**
+1. Re-enable the dev driver mapping in shipyard-dev `instance.toml`. Run the suite in chunks under 30 min with
+   `shipyard-dev-skip-*` flags: (a) bugfix suite from BF5 onwards (BF, BF3, BF4 already passed in part 2): find why KSP
+   exited at BF5 reopen; (b) bugfix11..bugfix21 + bugfix29 + m7 + m8. If BF open's launcher check fails again, check whether
+   that FlightAppLauncher icon is new (compare to 0.1.28) before calling it flaky.
+2. Flood fix (`ModuleBuildMarker.ScanVolume`) is only covered indirectly (BF11/BF13 Flood scans must still pass); no
+   in-game test of a Flood refit yet.
+3. Ship per the task: merge into main, `tools/package.sh`, private-info grep (commits, zip, DLLs), push, `gh release create
+   v0.1.29 dist/KSPShipyard-0.1.29.zip` with the CHANGELOG section as notes (GH_CONFIG_DIR set to the gh config, outside
+   the sandbox), commit message "Closes #4". Install in with-mod: `data/mod/KSPShipyard/0.1.29/` (content + mod.json),
+   `mods.lock.json` version/source, `state-v2/cow-dirs/GameData%2FKSPShipyard/source.json` (fingerprint: FNV-1a over
+   the sorted tree, per `.crates-before-sandbox/core/src/cow.rs`; a Python port that reproduces 0.1.28's `dd1b87ba70a55b3f`
+   is easy: path bytes, 0, 'd'/'f', then size u64 LE and mtime ns u128 LE for files), DLLs into `upper/Plugins`; delete 0.1.28.
+
+### Frozen parts (PLAN §14, 0.1.29)
+
+- `RefitState.Freeze` (at Enter, in flight): outside parts (`FindOutside`, as the old refusal check), every part on the
+  port-rooted tree path to one, every part attached directly to one (parent/children), plus symmetry counterparts. Stored
+  as session craft ids (`Frozen`, saved as `frozen` values in `REFIT`). Enter no longer refuses parts outside the area
+  (`#KSPShipyard_RefitOutside` replaced by `#KSPShipyard_PartFrozen`).
+- Editor locks (`EditorHostPatches`): `pickPart` postfix returns null for frozen parts (no pick, move, gizmo, copy);
+  part menus refused; `deletePart`/`deletePartAndSymmetryParts` refused; re-root was already refused. Stock surface
+  attach casts its own ray (not `pickPart`), so new parts can still surface-attach or stack onto frozen parts.
+- Tint: `DesignSession.FrozenColor` (blue) via the same AlwaysOn highlight as the red/yellow ones.
+- Cost: frozen parts are skipped in `RefitState.Cost` (not kept/added/removed; `DesignCost.Frozen` counts them). Area and
+  overlap checks skip them.
+- Begin: `RefitState.WithFrozen` copies the original PART nodes of frozen parts into the job design (keeping only
+  link/attN/srfN/sym from the editor), so their state and pose come back exactly. Cancel uses the original as before.
+- Test: `Bf29Frozen` at the end of BF29 lowers `GroundBuildHeight` so the pod is outside. Run
+  `runs/20261202-151755` (BF29 + docked): 62 ok, 0 failed; shots `bf29-frozen-design.png`, `bf29-frozen-refitted.png`.
+
+**Handoff gaps:** the "Frozen" screen message on a refused click didn't show (the pick postfix checks
+`Input.GetMouseButtonDown`, apparently false at that point); the blue tint isn't obvious in the screenshot (hover
+highlight overrides it); the stricter surface-attach assertion (parent == frozen tank, SRF_ATTACH) was added after the
+run and has not been run yet (that run's log shows the RCS port attached to the frozen tank). No case with a free kept
+part next to frozen ones was tested.
+
+### Frozen-part gaps fixed (0.1.29, not run in game)
+
+- Message: `pickPart` also runs for hover and stock picks on the left button's release, so the postfix now posts
+  `#KSPShipyard_PartFrozen` on either edge (`GetMouseButtonDown(0) || GetMouseButtonUp(0)`), via `FrozenRefused`
+  (throttled to once per 2 s, logged as "<what> of frozen part X refused"). The part-menu (`SelectPart`) and delete
+  refusals of frozen parts post it too (`AllowOrTell`).
+- Tint: `DesignSession.LateUpdate` re-applies the frozen colour (AlwaysOn) to frozen parts whose highlight the editor's hover
+  changed (only when colour/type/active differ). `FrozenColor` is now a saturated cyan `(0, 0.85, 1)`.
+- Driver: `Bf29FrozenFree` (after `Bf29Frozen`) reopens the refitted ship (tank + pod + RCS port on the tank) with the pod
+  outside: tank and pod frozen, RCS port free and kept (cost frozen 2 / kept 1); a real click on the pod shows the
+  message and the tint is still `FrozenColor` under the mouse; a real right click on the RCS port opens its menu and a
+  real left click picks it up; then the editor is closed without Begin. Shots `bf29-frozen-free-tint.png`,
+  `bf29-frozen-free-picked.png`. Builds clean, unit tests 70/70. **Not run** (no KSP runs approved): run BF29 + docked
+  to check these and the stricter surface-attach assertion from the previous section.
+
+### Refit stuck after a failed Enter (0.1.29, BF30)
+
+User report (with-mod): "Refit docked ship" opened nothing, the next click said "The design view is already open". The
+craft was two `dockingPort2` stacked top to top in the VAB (both `PreAttached`); the non-root one carried a claw holding
+a 1 km asteroid with six ground markers on it. `FindOther` on the root port correctly returns the other port (its
+`referenceNode` part), so the "docked ship" was that port + claw + asteroid + its markers (which is why `PotatoRoid` and
+6x `groundLight1` were logged as outside the area). No Harmony patch is at fault: `SaveShip_Patch2` only wraps KSPCF's
+`ModUpgradePipeline` postfix and `ConfigNodePerf` prefix/postfix.
+
+- **Root cause:** an asteroid part's `partInfo.partPrefab` is null (probed in game: SaveShip of the `PotatoRoid` alone
+  throws NRE, every other field fine), and stock `ShipConstruct.SaveShip` reads `part.partInfo.partPrefab.mass`. Stock
+  never saves an asteroid in a craft. Enter set `Current` before `Capture`, so the exception left the refit stuck.
+- **Fix:** Enter refuses when the docked side holds a part with no prefab or a `ModuleAsteroid`/`ModuleComet`
+  (`#KSPShipyard_RefitAsteroid`). Everything after the checks (name, Capture, Freeze, crew, Hide, editor open) runs in a
+  try/catch; any failure goes through `Failed`: Abandon (renderers shown, crew back), `Current` cleared, error logged and
+  shown (`#KSPShipyard_RefitFailed`).
+- **Test:** `devdriver/Bugfix30.cs`, flag file `shipyard-dev-bf30` (`saveFolder|saveName`), run in with-mod on a copy of
+  `1km-asteroid/Refit glitch here.sfs` (the save has Kerbalism parts, so it can't load in shipyard-dev). Two real clicks
+  on "Refit docked ship". With only the cleanup: both clicks failed cleanly (NRE logged, no stuck state). With the
+  refusal: both clicks refused with the asteroid message, no state left, renderers 121/121 unchanged, crew unchanged.
+  Flag, save copy and the with-mod dev driver mapping removed/commented afterwards.
+- Installed into with-mod as 0.1.29 (content replaced, Plugins DLLs, fingerprint `b64da08c6fc8487b`).
+
+### Asteroids and comets in a refit, phase 1 (0.1.29, in progress, not installed)
+
+PLAN §14 "Asteroids and comets" replaces the BF30 refusal (`#KSPShipyard_RefitAsteroid` removed).
+
+- **Prefab finding (stock, shipyard-dev):** the database `PotatoRoid` (`PartLoader.getPartInfoByName`) *has* a prefab, but a
+  live asteroid's `part.partInfo` is a **different** `AvailablePart` whose `partPrefab` is null (logged in both BF31 runs).
+  So SaveShip fails on the live part; LoadShip by name uses the database prefab and should work.
+- **Code (`RockParts.cs`, builds, not yet exercised in game):** Harmony on `ShipConstruct.SaveShip`: a part with no prefab
+  gets itself as its `partInfo.partPrefab` for the call (SaveShip only reads `.mass`), restored in a finalizer. On every
+  `ShipConstruct.LoadShip(ConfigNode, ...)`: a part name whose database prefab is null gets an inactive copy of a live part
+  of that name (generated `PAsteroid` mesh and joints stripped) for the call. `ModuleAsteroid/ModuleComet.OnStart` finalizer
+  drops exceptions on vessel-less parts (the design view: mesh and collider are made before the vessel-only steps).
+  The rock's state (seed, `prefabBaseURL`, `currentState`, resources, module fields) is in its SaveShip PART node, and
+  `WithFrozen` copies that original node into the job design at Begin, so completion respawns it from its own state.
+- **Refit.cs:** `Freeze` always freezes rocks (`RockParts.IsRock`: no prefab or `ModuleAsteroid`/`ModuleComet`) plus the
+  path from the port; neighbours are frozen as before except parts surface-attached to a rock (`parent == rock`,
+  `SRF_ATTACH`, not themselves outside the area). `CaptureCosts` gives a rock an empty cost (never charged/refunded; it is
+  frozen so `Cost` skips it anyway).
+- **Test `devdriver/Bugfix31.cs`** (flag `shipyard-dev-bugfix31`): orbital yard builds dockingPort2 + `GrapplingDevice`,
+  completes, spawns a class-A asteroid ~60 m ahead (`DiscoverableObjectsUtil.SpawnAsteroid`), arms the claw, places the rock
+  0.3 m in front of the grapple node, then the refit / surface attach / Begin / complete / second refit (real pick) /
+  Begin / Cancel checks with shots `bf31-*`. `Bugfix30.cs` is updated to expect the refit to open with the asteroid drawn
+  and frozen (not run).
+- **Runs:** `runs/20261202-181112` and `runs/20261202-181807`: both failed in the **fixture**, before any refit code ran:
+  the claw never grabbed. Run 1: magnets didn't catch (claw `Ready`). Run 2 added a direct stock `Grapple` call, but by then
+  the claw's forward ray no longer hit the rock ("gap now no hit"): the rock drifts off after `Vessel.SetPosition` +
+  `ChangeWorldVelocity` (probably wrong velocity frame, or SetPosition on an unpacked vessel doesn't stick).
+  Stopped there (approach failed twice). Dev mapping commented out again, flag removed, KSP closed.
+
+**Next (phase 1 still to do):** fix the fixture: e.g. keep the rock packed/on rails until placed, place it with
+`orbit`-consistent velocity (`av.SetWorldVelocity(yard.obt_velocity ...)`), or do the grab in the same physics frame as
+the placement; or build the grabbed state in a save (claw `ModuleGrappleNode` state `Grappled` + `dockUId`, rock PART
+linked to the claw). Then run BF31, then the with-mod BF30 on a save copy, then install 0.1.29. Not installed into
+with-mod (the code is unverified in game). Comet not attempted.
+**For phase 2 (Volumetric Asteroids):** the rock is rebuilt from its seed by `ModuleAsteroid.OnStart` both in the design view
+and at completion; a dug (reshaped) mesh must be restored from VA's own saved module data in the PART node, and the
+design-view copy needs VA's collider for surface attach. The LoadShip live-copy fallback strips `PAsteroid` children,
+which may not cover VA's mesh object.
+
+### Asteroid refit, phase 1: BF31 from a save (0.1.29, not installed)
+
+- **Fixture:** the claw-grab fixture is replaced by a save. `tools/bf31-fixture.py <src.sfs> <dest>` turns a copy of the
+  with-mod save `1km-asteroid/Refit glitch here.sfs` into `shipyard-dev/.../saves/shipyard-dev-bf31/persistent.sfs`: only the
+  active vessel (two `dockingPort2` top to top, claw `Grappled`, `PotatoRoid`), mod-only modules stripped (TU, MechJeb,
+  CryoTanks, `ModuleVolumetricAsteroid`), the six markers on the VA rock dropped, the rock made stock `PA_C` 16 m out, the
+  yard's four Orbital markers moved into a tetrahedron around the rock (the original four are coplanar: degenerate hull),
+  Ore 300/400 added to the cargo unit. Flag `shipyard-dev-bf31` (`shipyard-dev-bf31|persistent`) runs `Bugfix31Save`, which
+  loads it, targets the flight camera on the port and runs the refit part (`Bf31Refit`); the old claw-grab fixture is kept
+  behind `shipyard-dev-bugfix31` but unused.
+- **Runs:** `runs/20261202-185516` (last; shots `bf31-grabbed/design/attached/refitted/picked/cancelled`), earlier
+  `20261202-183053`, `-183520`, `-183832`, `-184745` (fixture/test fixes). Passing in game: the refit opens with the rock in
+  the design, drawn (35.6 m, 31 colliders) and frozen with claw and port; a linearRcs surface-attaches to the rock and is
+  free; cost only the new part (rock neither charged nor refunded); Begin, completion spawns port + claw + rock + RCS on
+  the rock; rock seed/class/mass/resources unchanged; second refit: the RCS on the rock is free and the rock frozen; Begin
+  and Cancel bring everything back, rock unchanged, yard Ore unchanged. **No mod code change was needed.**
+- Test fixes: the yard-resources check after Cancel now compares Ore only (Kerbalism life support uses EC/O2 meanwhile).
+- **Still failing (one check): a real click picks up the part on the asteroid.** Real gap in the mod: the design view's
+  editor camera has `maxDistance` 28 m (VAB camera), so with a 36 m rock the camera can't get outside the rock to see a part on
+  its far side (part at (-14.4, 13, 0.9), camera stuck inside/against the rock; tried 32 views). Two attempts failed, so
+  stopped. Fix to do: in `EditorHost` (where `minHeight/maxHeight` are set, ~line 503) raise the VAB/SPH camera
+  `maxDistance` (and `maxHeight`) to fit the design's bounds when it holds a rock (or always to the ship's bounds), then
+  rerun BF31.
+- **Not done:** BF30 in with-mod and the 0.1.29 install (both gated on BF31 passing). Dev mapping commented out, flag
+  removed, KSP closed. The fixture save is left in shipyard-dev (`saves/shipyard-dev-bf31`).
+
+### Asteroid refit, phase 1: editor camera limits fitted to the design (0.1.29, installed)
+
+- **Fix:** `EditorHost.FitCameraToDesign` (called at open and from the `SetInitialCameraPosition` patch after a load/merge)
+  grows the stock camera limits to the design's renderer bounds (editor space, frozen parts and rocks included) plus 10 m:
+  `VABCamera/SPHCamera.maxDistance`, `minHeight/maxHeight`, and `EditorBounds.cameraMaxDistance`/`cameraOffsetBounds`.
+  Never shrinks below the hosted defaults. BF31: max distance 28 -> 137 m; 1 km save: 1869 m, height up to 712 m.
+- **BF31 (shipyard-dev):** `runs/20261202-190530` passes, including the real click picking the RCS on the rock
+  (`bf31-picked`). Test fix: the view search works in editor space (`EditorHost.Frame`), looking from the part's side.
+  `runs/20261202-190120` was the same fix with the old world-space search (camera outside the rock, click missed).
+- **BF30 (with-mod, copy of `Refit glitch here.sfs`):** `runs/20261202-191001`: the refit opens with the asteroid drawn
+  and frozen (9 frozen), camera limits 1869 m, camera placed 145 m from the rock (`bf30-design`). One check failed in the
+  test: it closed with a raw `EditorHost.Close` (no Exit callback), so the refit state was only cleared by `Refit.Watch`
+  10 s later (logged), after the 5 s check. Test changed to close with `RefitState.AfterExit` (not rerun). Save copy removed.
+- Installed into with-mod as 0.1.29 (content replaced, Plugins DLLs, fingerprint `8aa4ca5ebf27cc9c`). Dev mappings
+  commented out, flags removed.
+
+### Asteroid refit, phase 2: Volumetric Asteroids (dug) rocks (0.1.29, installed)
+
+- **Approach (KSPShipyard only, no VA change):** `RockParts.PatchVolumetric` (soft, by type name) skips
+  `ModuleVolumetricAsteroid.OnStart` on a vessel-less part, so VA does nothing on the design-view copy (its loaded fields:
+  digs file name, recipe, centre are saved back unchanged). `DugShape.Copy` (from the `ModuleAsteroid.OnStart` finalizer)
+  finds the live rock (`RefitState.ById[craftID]`), and copies into a `ShipyardDugShape` child of the design rock: VA's surface
+  pieces (renderers, mesh copies) and VA's streamed full-resolution chunk colliders (`Collision.Colliders`), in the part's
+  own space. Stock's rock renderers and all its colliders are switched off and moved to Ignore Raycast (again for 3 frames:
+  stock's colliders appear one frame after OnStart). Begin/completion/Cancel needed nothing new: the frozen rock's node is
+  the original's (VA's `digs` name included), so the respawned rock reads the same `.vad`.
+- **Fixture:** `tools/bf32-fixture.py` (as bf31, but keeps a fresh `ModuleVolumetricAsteroid`). Driver `devdriver/Bugfix32.cs`
+  (flag `shipyard-dev-bf32` = `shipyard-dev-bf32|persistent`) digs an 8 m tunnel (r 2.5) via `DigCapsule`, saves, refits.
+  shipyard-dev got a VA mapping (deploy-user copy, readonly, as with-mod).
+- **Runs:** `runs/20261202-193012` passes (19 checks, shots `bf32-dug/design/attached/refitted/cancelled`): design ray into
+  the tunnel hits at the dug depth (199.33 vs stock 188.88); linearRcs attached on the tunnel wall 4 m inside, free; Begin +
+  completion and second refit Begin + Cancel: same `.vad` name and bytes, same single file in the folder, mass and Ore unchanged,
+  tunnel there. Earlier `-192155` (stock colliders not found under PAsteroid) and `-192607` (collider from LOD surface
+  meshes: no tunnel) failed the dug-shape check.
+- **Gaps:** only VA chunks streamed near vessels (30 m) are copied as colliders, so a big rock's far side has no colliders in
+  the design (no attach there). The design's copy is a snapshot taken at open (LOD of that moment). The tunnel isn't visible
+  in the shots from the default camera (checked by raycast). Not tested: comets (out of scope), Retooled, the with-mod BF30.
+- Installed into with-mod as 0.1.29 (fingerprint `60c5d2dd174c045f`). Dev mapping commented out, flag removed, KSP closed.
+
+### Asteroid refit, phase 2b: VA itself shows the design's rock (0.1.29, not installed)
+
+- **Approach:** `DugShape.Copy` (snapshot of render pieces + near-vessel collider chunks) is gone. `DugShape.Show` adds a
+  `DesignRock` to the design's rock, which calls VA's new `ModuleVolumetricAsteroid.ShowOn(part, eyes, out collision)`
+  (VA branch `shipyard-design-twin`): VA builds its own `AsteroidSurface` (LOD following the editor camera via `EyesFrom`)
+  and its own `AsteroidCollision` (`Still()`: colliders on, no vessel streaming) on the design part, from the live rock's
+  `DensityField` (shared, not copied). `DesignRock` then calls VA's `AsteroidCollision.Ensure` for every 8 m chunk of the
+  rock inside the build area (nearest the camera first, 6 ms/frame), then `Physics.SyncTransforms`. VA's module still
+  doesn't start on the vessel-less part (its OnStart is too vessel-bound for a minimal change).
+- **VA branch `shipyard-design-twin`** (worktree `../VA-shipyard-twin`): commit 1 = snapshot of VA main's uncommitted
+  plugin source (what `deploy-user` was built from); commit 2 = the hook (`ModuleVolumetricAsteroid.ShowOn`,
+  `AsteroidSurface.EyesFrom`/`Lod`, `AsteroidCollision.Still`, null-vessel guard in `IgnoreOwnVessel`). Builds stock + retooled.
+  Test build deployed at `../VA-shipyard-twin/deploy-shipyard` (shipyard-dev mapping pointed there for the run, then restored).
+- **Fixture:** rock moved 16 -> 30 m out (`tools/bf32-fixture.py`) so its far side is > 30 m from every other part; the test
+  asks the live rock's VA (`Ensure`) for colliders along the tunnel axis (the live side is now beyond VA's 30 m streaming).
+- **BF32 far-side case:** ray from beyond the rock's far side (away from the claw) hits the design rock; nearest other part
+  36.9 m; live rock has 0 colliders there; point inside the build area; surface-attach a linearRcs there.
+- **Runs:** `runs/20261202-195157`: 22 ok, 1 failed. All real checks pass (VA colliders 88/88 chunks in the area, tunnel
+  hit 199.33 = live, tunnel-wall attach, far-side wall found, far attach logged "attached linearRcs x1 to PotatoRoid",
+  completion spawns **both** RCS on the rock, digs/mass/ore unchanged, refit 2 + Cancel). The one failure was a test bug
+  (`PickAndAttach` clears the result list, so the far part was read as none); fixed, **not rerun**.
+  Earlier: `-193910` (live tunnel ray missed: rock now out of VA's streaming; test fix), `-194508` (design colliders not
+  hit: DesignRock added twice and the second ShowOn took a template already moved to Ignore Raycast + no transform sync; fixed).
+- **Not done:** rerun BF32 once to confirm the far-side check; then install 0.1.29 into with-mod (needs the VA hook too: the
+  shipped VA has no `ShowOn`, and then the design keeps stock's undug shape). Dev mapping commented out, flag removed, KSP closed.
+- **Rerun:** `runs/20261202-195732` passes (23 checks, no failure), including the far-side wall, the far-side attach and
+  both parts spawning on the rock. Installed into with-mod as 0.1.29 (fingerprint `b6f875836a8a8069`; with-mod's VA copy
+  already carries `ShowOn`). Dev mapping commented out, VA mapping back on deploy-user, flag removed, KSP closed.
+
+### Refit fixes from manual play: portraits, undo keeps the rock, no angle snap on rocks (0.1.29, installed)
+
+- **Portraits after Exit:** `MoveCrewBack` despawns/respawns the IVA crew, but the portrait gallery only rebuilds on a
+  vessel change, so it stayed empty. `Refit.SpawnNext` now calls `KerbalPortraitGallery.StartReset(v)` a frame after
+  `SpawnCrew`. BF29 checks portraits after Exit (`runs/` BF29 run at 20:57: 1 portrait for 1 crew).
+- **Undo/redo:** stock `EditorLogic.RestoreState` rebuilds every part, the rock too, whose new VA surface takes frames.
+  A prefix (hosted only) makes `RockGhost`: mesh copies of the old rock in place, removed once a rock of the rebuilt
+  design is drawn (+0.5 s), 15 s cap. BF32 presses real ctrl+Z / ctrl+Y: 0 frames without the rock drawn; after redo the
+  rock is frozen, VA shows it with colliders.
+- **Angle snap on rocks:** transpiler on `EditorLogic.checkAttach` replaces its one `GameSettings.VAB_USE_ANGLE_SNAP` read
+  with `RockParts.SnapHere(el)`: false when the editor's `hit` is on a rock (`IsRock`), i.e. the no-snap path. BF32 checks it.
+- Installed into with-mod as 0.1.29 (fingerprint `b0e219b3413e7c5a`; VA unchanged). Dev mapping commented out, flags removed, KSP closed.
+- **Runs:** BF32 `runs/20261202-205209` passes (27 checks). BF29 run (20:56) portrait check passes; the never-before-run
+  `Bf29FrozenFree` real right/left click on the free RCS port failed (click landed on the frozen tank: aim issue in the
+  test, unrelated to these changes; open); run aborted on idle heartbeats after BF29 docked.
+
+### Refit with a 1 km rock: camera from the build area; offset gizmo on a rock part (in progress, not installed)
+
+- **Camera:** `EditorHost.FitCameraToDesign` and the load/merge placement (`CameraOnLoad`) now use only the build area's
+  mesh (`EditorHost.AreaBounds`, from `DesignSession.Volume`), never the parts (the 1 km rock gave a 2.7-11 km max distance
+  in the user's log). Also fitted right after the session's Init ("area").
+- **Gizmo vanish, cause:** stock `onOffsetGizmoUpdate` snaps the part back toward its parent by
+  `EditorGeometryUtil.TestPartBoundsSeparate` (closest points between layer-0 collider bounds). The design rock's stock
+  colliders are off/Ignore Raycast and VA's exist only in the build area, so the gap is measured to the wrong place and the
+  part is thrown into/beyond the rock. Fix: Harmony prefix `RockParts.NoBoundsSnapOnRockPatch` skips the snap when the
+  parent is a rock (hosted), logging what stock would have moved. Pre-fix run on the small (stale) fixture: offset drag
+  moved the part 0.00 m (snapped back), rotate fine.
+- **Test:** `Bf32Gizmos` in BF32 (real keys 2/3, real click, real handle drag; asserts moved/turned, parent rock, drawn, no
+  later drift). Fixture regenerated from with-mod `1km-asteroid/Refit glitch here.sfs`. Run `runs/20261202-231232` with the
+  fix was started and cut off at handoff: **not verified**. Not committed-as-passing, not installed as 0.1.29 yet.
+- Next: rerun BF32 (re-enable dev mapping lines 30-32 of shipyard-dev instance.toml, flag `shipyard-dev-bf32|persistent`),
+  confirm the gizmo checks and the camera log, then install 0.1.29 into with-mod (VA unchanged).
+- **Verified:** BF32 `runs/` 23:24 run passes (32 checks, no failure). Camera log: "camera limits fitted to the build area
+  (area): bounds (-60,-10.3,-60)..(60,69.7,60), max distance 451.3 m" (area-sized, not rock-sized). Offset gizmo on the rock
+  part: moved 0.30 m and stays, attached and drawn; the patch logged "stock's bounds snap would move it 6.50 m; skipped".
+  Rotate check also passes (turned 60 deg, no move); the user's rotate-vanish report was not investigated further (user to
+  reassess). Note: `bf32-fixture.py` turns the 1 km PA_F rock into a class C (16 m) rock, so the gizmo checks ran on a
+  16 m rock, not a km-scale one. Test changes: ray start distance from VA's `Extent`; far-side direction search (first
+  direction whose wall is in the area, > 30 m from parts); the gizmo grab takes the handle covering most screen (the first
+  hit was an arrow seen end-on: the click fell through to the frozen rock). Earlier attempt 23:14 failed only the offset
+  grab; 23:19 timed out opening the refit (no mod log after the click; not reproduced). Installed into with-mod as 0.1.29 (fingerprint `b50af3c4b515d111`). Dev mapping commented out, flag removed, KSP closed.
+
+### SSPX greenhouse on the rock can't be right-clicked (0.1.29, installed)
+
+- **Cause:** `DesignRock.StockOff` (every 30 frames) turned off every non-trigger collider under the rock's transform and moved it to
+  Ignore Raycast. In the editor, attached parts are transform children of their parent, so every part attached to the design rock
+  lost its colliders too (BF33 measured it for the greenhouse and a stock linearRcs: `colliders 8 enabled 0 layers [0T,2off]`).
+  The click then fell through to the rock ("part menu of frozen part PotatoRoid refused" in the user's log).
+- **Fix:** `StockOff` only touches colliders whose owning part is the rock itself.
+- **Test:** `devdriver/Bugfix33.cs` (flag `shipyard-dev-bf33|persistent`, fixture = `bf32-fixture.py` output, SSPX mapped into
+  shipyard-dev for the run). Greenhouse surface-attached on the rock and one on the claw: same colliders/renderers/layers on both
+  (renderers 26/41 enabled either way: SSPX variant switching, not us); real right click opens the menu on both.
+  Pre-fix run (00:17) reproduced it: 0 enabled colliders, the right click hit the rock; with the fix `runs/20261203-002346` passes (10 checks).
+  BF32 rerun on a regenerated fixture `runs/20261203-003114` passes (32 checks).
+- Installed into with-mod as 0.1.29 (fingerprint `766f6ebcd59ffc00`). Dev mapping/SSPX mapping back as before, flags removed, KSP closed.

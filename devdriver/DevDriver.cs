@@ -90,6 +90,38 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 while (r12.MoveNext()) yield return r12.Current;
                 yield break;
             }
+            var bf30 = Bf30Spec();
+            if (bf30 != null)
+            {
+                SceneManager.sceneLoaded += OnSceneLoaded;
+                var r30 = Bugfix30(bf30);
+                while (r30.MoveNext()) yield return r30.Current;
+                yield break;
+            }
+            var bf31 = Bf31Spec();
+            if (bf31 != null)
+            {
+                SceneManager.sceneLoaded += OnSceneLoaded;
+                var r31 = Bugfix31Save(bf31);
+                while (r31.MoveNext()) yield return r31.Current;
+                yield break;
+            }
+            var bf33 = Bf33Spec();
+            if (bf33 != null)
+            {
+                SceneManager.sceneLoaded += OnSceneLoaded;
+                var r33 = Bugfix33Save(bf33);
+                while (r33.MoveNext()) yield return r33.Current;
+                yield break;
+            }
+            var bf32 = Bf32Spec();
+            if (bf32 != null)
+            {
+                SceneManager.sceneLoaded += OnSceneLoaded;
+                var r32 = Bugfix32Save(bf32);
+                while (r32.MoveNext()) yield return r32.Current;
+                yield break;
+            }
             var repro = ReproSpec();
             if (repro != null)
             {
@@ -131,6 +163,8 @@ public partial class ShipyardDevDriver : MonoBehaviour
 
             SceneManager.sceneLoaded += OnSceneLoaded;
             if (Flag("shipyard-dev-bugfix24")) { yield return Bugfix24(); yield break; }
+            if (Flag("shipyard-dev-bugfix31")) { yield return Bugfix31(orbitalYardCraft); yield break; }
+            if (Flag("shipyard-dev-bugfix29")) { if (!Flag("shipyard-dev-bugfix29-docked-only")) yield return Bugfix29(yardCraft); yield return Bugfix29Docked(orbitalYardCraft); yield break; }
             if (Flag("shipyard-dev-bugfix28")) { yield return Bugfix28(); yield break; }
             if (Flag("shipyard-dev-bugfix26")) { yield return Bugfix26(); yield break; }
             if (Flag("shipyard-dev-bugfix23")) { yield return Bugfix23(); yield break; }
@@ -277,6 +311,14 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 while (bf21.MoveNext()) yield return bf21.Current;
             }
             else L("bug-fix 21 checks skipped (shipyard-dev-skip-bugfix21)");
+            if (!Flag("shipyard-dev-skip-bugfix29"))
+            {
+                var bf29 = Bugfix29(yardCraft);
+                while (bf29.MoveNext()) yield return bf29.Current;
+                var bf29d = Bugfix29Docked(orbitalYardCraft);
+                while (bf29d.MoveNext()) yield return bf29d.Current;
+            }
+            else L("bug-fix 29 checks skipped (shipyard-dev-skip-bugfix29)");
             if (!Flag("shipyard-dev-skip-m7"))
             {
                 var m7 = M7(yardCraft, orbitalYardCraft);

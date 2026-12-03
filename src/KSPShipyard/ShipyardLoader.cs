@@ -29,6 +29,7 @@ namespace KSPShipyard
             HostedMods.PatchScenarios();
             EditorHostPatches.EditorScope.Patch(harmony);
             EditorHostPatches.PatchAsteroidSpawner(harmony);
+            try { RockParts.PatchVolumetric(harmony); } catch (System.Exception e) { Debug.LogError($"[{Geometry.ShipyardVersion.Name}] Volumetric Asteroids patch failed: {e.Message}"); }
             UnityEngine.SceneManagement.SceneManager.sceneLoaded += EditorHost.SceneLoaded;
             // Every scene load is logged, so a run's log shows whether the VAB/SPH scenery was ever loaded.
             UnityEngine.SceneManagement.SceneManager.sceneLoaded += (scene, mode) =>

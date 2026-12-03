@@ -224,6 +224,48 @@ namespace KSPShipyard.Geometry
             return total;
         }
 
+        /// <summary>
+        /// Refit (PLAN §14, pay the difference): what the changes cost against what the removed parts give back, netted per
+        /// resource. Positive differences are charged, negative ones refunded; amounts below <see cref="AmountEpsilon"/> drop.
+        /// </summary>
+        public static void NetDifference(IReadOnlyDictionary<string, double> charge, IReadOnlyDictionary<string, double> refund,
+            out Dictionary<string, double> netCharge, out Dictionary<string, double> netRefund)
+        {
+            netCharge = new Dictionary<string, double>();
+            netRefund = new Dictionary<string, double>();
+            var keys = new HashSet<string>();
+            if (charge != null) keys.UnionWith(charge.Keys);
+            if (refund != null) keys.UnionWith(refund.Keys);
+            foreach (var k in keys)
+            {
+                double c = 0, r = 0;
+                if (charge != null) charge.TryGetValue(k, out c);
+                if (refund != null) refund.TryGetValue(k, out r);
+                double n = c - r;
+                if (n > AmountEpsilon) netCharge[k] = n;
+                else if (n < -AmountEpsilon) netRefund[k] = -n;
+            }
+        }
+
+        /// <summary><see cref="NetDifference(IReadOnlyDictionary{string,double},IReadOnlyDictionary{string,double},out Dictionary{string,double},out Dictionary{string,double})"/> for part counts.</summary>
+        public static void NetDifference(IReadOnlyDictionary<string, int> charge, IReadOnlyDictionary<string, int> refund,
+            out Dictionary<string, int> netCharge, out Dictionary<string, int> netRefund)
+        {
+            netCharge = new Dictionary<string, int>();
+            netRefund = new Dictionary<string, int>();
+            var keys = new HashSet<string>();
+            if (charge != null) keys.UnionWith(charge.Keys);
+            if (refund != null) keys.UnionWith(refund.Keys);
+            foreach (var k in keys)
+            {
+                int c = 0, r = 0;
+                if (charge != null) charge.TryGetValue(k, out c);
+                if (refund != null) refund.TryGetValue(k, out r);
+                if (c > r) netCharge[k] = c - r;
+                else if (r > c) netRefund[k] = r - c;
+            }
+        }
+
         /// <summary>Engineer-hours: workBaseHours + workHoursPerTonne·dryMass + workHoursPerPart·partCount.</summary>
         public static double WorkHours(ShipyardSettings s, double dryMass, int partCount) =>
             s.WorkBaseHours + s.WorkHoursPerTonne * dryMass + s.WorkHoursPerPart * partCount;

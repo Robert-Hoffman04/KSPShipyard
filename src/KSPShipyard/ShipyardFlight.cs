@@ -58,6 +58,7 @@ namespace KSPShipyard
             port.designInSPH = o.Sph;
             port.UpdateEvents();
             Debug.Log($"[{ShipyardVersion.Name}] reopen: re-frozen after {Time.realtimeSinceStartup - t0:F1} s; reopening the design view with {(o.Design != null ? o.Design.GetNodes("PART").Length : 0)} part(s)");
+            if (o.Refit != null) RefitState.Resume(port, o.Refit);
             if (!DesignSession.Enter(port, o.Design))
                 Debug.LogWarning($"[{ShipyardVersion.Name}] reopen: the design view could not be reopened");
         }

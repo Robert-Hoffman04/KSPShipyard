@@ -28,6 +28,11 @@ namespace KSPShipyard
         public double WorkHours;
         public double Rate;
         public double EstimatedHours;
+        /// <summary>Refit (PLAN §14): <see cref="Total"/> is the net charge; this is the net refund into the construction craft.</summary>
+        public bool IsRefit;
+        public Dictionary<string, double> Refund = new Dictionary<string, double>();
+        public Dictionary<string, int> RefundParts = new Dictionary<string, int>();
+        public int Kept, Added, Removed, Frozen;
     }
 
     /// <summary>An oriented box (centre plus three half-axis vectors), for the overlap warning (PLAN §7.2).</summary>
@@ -85,11 +90,16 @@ namespace KSPShipyard
         private const float PeriodicCheck = 1f;
         public static readonly Color OutsideColor = new Color(1f, 0.1f, 0.05f);
         public static readonly Color OverlapColor = new Color(1f, 0.85f, 0.1f);
+        /// <summary>Frozen refit parts (PLAN §14): locked, a saturated ice cyan, distinct from the out-of-area red and the
+        /// editor's green/yellow hover highlight.</summary>
+        public static readonly Color FrozenColor = new Color(0f, 0.85f, 1f);
         public const float OverlapTolerance = 0.05f;
 
         public static DesignSession Instance { get; private set; }
 
         public ModuleShipyardPort Port { get; private set; }
+        /// <summary>The refit this session edits (PLAN §14), or null for a new design.</summary>
+        public RefitState Refit { get; private set; }
         public ConstructionContext Context { get; private set; }
         public BuildVolume Volume { get; private set; }
         public DesignCost Cost { get; private set; }
@@ -99,6 +109,8 @@ namespace KSPShipyard
         public bool CanBegin => BlockReasons.Count == 0 && !leaving;
         /// <summary>The job Begin created (for the dev driver), until the next session.</summary>
         public static ShipyardJob LastBegun { get; private set; }
+        /// <summary>The refit's "Not enough storage" dialog at Begin, while open.</summary>
+        public static PopupDialog RefitDialog { get; private set; }
 
         private GameObject areaVisual;
         private readonly List<Obb> worldBoxes = new List<Obb>();
@@ -112,7 +124,7 @@ namespace KSPShipyard
         private int lastPartCount = -1;
         private Vector3 lastPoseSum;
         private readonly HashSet<Part> redParts = new HashSet<Part>();
-        private readonly Dictionary<Part, bool> redOutside = new Dictionary<Part, bool>();
+        private readonly Dictionary<Part, Color> redColor = new Dictionary<Part, Color>();
         private readonly HashSet<string> overlapNames = new HashSet<string>();
         private float nextCheck;
         private string lastLogged;
@@ -131,7 +143,8 @@ namespace KSPShipyard
             if (!HighLogic.LoadedSceneIsFlight) { problems.Add(Loc.T("#KSPShipyard_OnlyInFlight")); return problems; }
             var v = port.vessel;
             if (v == null || v != FlightGlobals.ActiveVessel) problems.Add(Loc.T("#KSPShipyard_MustBeActive"));
-            if (!port.IsPortFree(out var why)) problems.Add(Loc.T("#KSPShipyard_PortNotFree", why));
+            bool refit = RefitState.Current != null && RefitState.Current.Port == port;
+            if (!refit && !port.IsPortFree(out var why)) problems.Add(Loc.T("#KSPShipyard_PortNotFree", why));
             var job = ShipyardScenario.Instance?.JobForPort(port.part.persistentId);
             if (job != null) problems.Add(Loc.T("#KSPShipyard_PortHasJob", ShipyardScenario.ProgressText(job)));
             if (v != null)
@@ -204,15 +217,17 @@ namespace KSPShipyard
             LastBegun = null;
             var report = BuildAreaCollector.Collect(port, ShipyardConfig.Settings);
             Context = ConstructionContext.Capture(port, report, ShipyardConfig.Settings, EditorHost.Facility);
+            Refit = RefitState.Current != null && RefitState.Current.Port == port ? RefitState.Current : null;
+            Refit?.AdjustContext(Context);
             ConstructionContext.Set(Context);
             var vr = Context.BuildVolume();
             Volume = vr.Ok ? vr.Volume : null;
 
             // The real world's vessels, for the overlap warning; they don't move while frozen.
-            // The build port itself is excluded: the design is attached to it.
+            // The build port itself is excluded: the design is attached to it. So is a refitted ship (PLAN §14): it is the design.
             foreach (var v in FlightGlobals.VesselsLoaded)
                 foreach (var p in v.parts)
-                    if (p != port.part)
+                    if (p != port.part && (Refit == null || !Refit.IsDocked(p)))
                         foreach (var b in PartBoxes(p))
                         {
                             worldBoxes.Add(b); worldBoxNames.Add(v.vesselName + "/" + p.partInfo.name); worldBoxRadii.Add(b.Radius);
@@ -280,6 +295,22 @@ namespace KSPShipyard
             KeepRootOnPort();
             // On a design change (at most every CheckInterval), otherwise once a second (a part menu slider, a gizmo drag).
             if (Time.unscaledTime >= nextCheck && (dirty || Time.unscaledTime >= nextCheck + PeriodicCheck - CheckInterval)) Check();
+        }
+
+        /// <summary>The editor's hover highlight (Part.OnMouseEnter/Exit, SetHighlightDefault) replaces a part's colour and
+        /// type; after it ran, the tints of frozen parts are put back so they stay visible (PLAN §14). Only parts whose highlight
+        /// was changed are re-set (each set rebuilds the part's highlight renderers).</summary>
+        private void LateUpdate()
+        {
+            if (leaving || !EditorHost.Ready || Refit == null || redParts.Count == 0) return;
+            foreach (var p in redParts)
+            {
+                if (p == null || p == EditorLogic.SelectedPart || !redColor.TryGetValue(p, out var col) || col != FrozenColor) continue;
+                if (p.HighlightActive && p.highlightType == Part.HighlightType.AlwaysOn && p.highlightColor == col) continue;
+                p.SetHighlightColor(col);
+                p.SetHighlightType(Part.HighlightType.AlwaysOn);
+                p.SetHighlight(true, false);
+            }
         }
 
         /// <summary>The proxy root stays exactly on the real port, with its meshes hidden (the real port renders there). Undo
@@ -353,6 +384,7 @@ namespace KSPShipyard
                     double tol = Context.Tolerance;
                     foreach (var p in parts)
                     {
+                        if (Refit != null && Refit.IsFrozen(p)) continue;  // frozen parts are left out of the area check (PLAN §14)
                         TestPoints(p, testPoints);
                         foreach (var w in testPoints)
                             if (!Volume.Contains(BuildAreaCollector.ToVec3(toFrame.MultiplyPoint3x4(w)), tol)) { OutsideParts.Add(p); break; }
@@ -362,6 +394,7 @@ namespace KSPShipyard
                 overlapNames.Clear();
                 foreach (var p in parts)
                 {
+                    if (Refit != null && Refit.IsFrozen(p)) continue;
                     bool hit = false;
                     PartBoxes(p, partBoxes);
                     foreach (var pb in partBoxes)
@@ -380,7 +413,7 @@ namespace KSPShipyard
             var hitNames = overlapNames;
             UpdateRed();
 
-            Cost = ComputeCost(parts, Context);
+            Cost = Refit != null ? Refit.Cost(parts, Context) : ComputeCost(parts, Context);
             BlockReasons.Clear();
             if (Volume == null) BlockReasons.Add(Loc.T("#KSPShipyard_AreaInvalid"));
             if (parts.Count == 0) BlockReasons.Add(Loc.T("#KSPShipyard_AttachAPart"));
@@ -510,27 +543,30 @@ namespace KSPShipyard
 
         private void UpdateRed()
         {
-            var want = new HashSet<Part>(OutsideParts);
-            want.UnionWith(OverlapParts);
+            var want = new Dictionary<Part, Color>();
+            if (Refit != null && EditorLogic.fetch?.ship != null)
+                foreach (var p in EditorLogic.fetch.ship.parts) if (Refit.IsFrozen(p)) want[p] = FrozenColor;
+            foreach (var p in OverlapParts) want[p] = OverlapColor;
+            foreach (var p in OutsideParts) want[p] = OutsideColor;
             foreach (var p in redParts.ToList())
             {
-                if (p != null && want.Contains(p) && p != EditorLogic.SelectedPart) continue;
+                if (p != null && want.ContainsKey(p) && p != EditorLogic.SelectedPart) continue;
                 if (p != null) { p.SetHighlightType(Part.HighlightType.OnMouseOver); p.SetHighlight(false, false); p.SetHighlightDefault(); }
                 redParts.Remove(p);
-                redOutside.Remove(p);
+                redColor.Remove(p);
             }
             // Highlights are set when a part turns red or changes colour, not on every check (each call rebuilds the part's
             // highlight renderers).
-            foreach (var p in want)
+            foreach (var kv in want)
             {
+                var p = kv.Key;
                 if (p == EditorLogic.SelectedPart) continue;
-                bool outside = OutsideParts.Contains(p);
-                if (redParts.Contains(p) && redOutside.TryGetValue(p, out bool was) && was == outside && p.HighlightActive) continue;
-                p.SetHighlightColor(outside ? OutsideColor : OverlapColor);
+                if (redParts.Contains(p) && redColor.TryGetValue(p, out var was) && was == kv.Value && p.HighlightActive) continue;
+                p.SetHighlightColor(kv.Value);
                 p.SetHighlightType(Part.HighlightType.AlwaysOn);
                 p.SetHighlight(true, false);
                 redParts.Add(p);
-                redOutside[p] = outside;
+                redColor[p] = kv.Value;
             }
         }
 
@@ -596,7 +632,8 @@ namespace KSPShipyard
             if (leaving) return;
             leaving = true;
             Log("Exit: closing without a job");
-            EditorHost.Close("Exit");
+            if (Refit != null) EditorHost.Close("Exit", RefitState.AfterExit);
+            else EditorHost.Close("Exit");
         }
 
         /// <summary>VAB/SPH style is per port (PLAN §6): the switch sets the port's style and reopens the hosted editor in it with the design kept.</summary>
@@ -626,6 +663,24 @@ namespace KSPShipyard
             }
             var scenario = ShipyardScenario.Instance;
             if (scenario == null) { Debug.LogError($"[{ShipyardVersion.Name}] Begin construction: no ShipyardScenario"); return; }
+            // Refit: the removed parts' refund must fit into the construction craft, or the player accepts the loss first (PLAN §14, §9.2).
+            if (Refit != null && !Refit.LossAccepted)
+            {
+                var plan = Refit.PlanRefund(Cost);
+                ShipyardScenario.SetLastRefundPlan(plan);
+                if (plan.NeedsConfirmation)
+                {
+                    string lost = ShipyardScenario.FormatLoss(plan);
+                    Log("Begin (refit): the refund does not fit; would lose " + lost);
+                    if (RefitDialog != null) RefitDialog.Dismiss();
+                    RefitDialog = PopupDialog.SpawnPopupDialog(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                        new MultiOptionDialog("KSPShipyardRefitRefund", Loc.T("#KSPShipyard_RefundLostBody") + "\n" + lost, Loc.T("#KSPShipyard_RefundLostTitle"), HighLogic.UISkin,
+                            new DialogGUIButton(Loc.T("#KSPShipyard_KeepDesigning"), () => { RefitDialog = null; Log("Begin (refit): kept designing"); }, true),
+                            new DialogGUIButton(Loc.T("#KSPShipyard_BeginLoseExcess"), () => { RefitDialog = null; if (Refit != null) { Refit.LossAccepted = true; BeginConstruction(); } }, true)),
+                        false, HighLogic.UISkin);
+                    return;
+                }
+            }
             leaving = true;
             var ship = EditorLogic.fetch.ship;
             double ut = Planetarium.GetUniversalTime();
@@ -636,7 +691,7 @@ namespace KSPShipyard
                 PortPartPersistentId = Context.PortPartPersistentId,
                 PortNodeId = Context.PortNodeId,
                 ShipName = ship.shipName,
-                Design = SaveDesign(),
+                Design = Refit != null ? Refit.WithFrozen(SaveDesign()) : SaveDesign(),
                 Cost = new Dictionary<string, double>(Cost.Total),
                 CostParts = new Dictionary<string, int>(Cost.Parts),
                 PartCostResources = new HashSet<string>(Cost.PartResources.Keys),
@@ -646,10 +701,21 @@ namespace KSPShipyard
                 CreatedUT = ut,
                 LastUT = ut,
             };
+            if (Refit != null)
+            {
+                job.Refit = true;
+                job.Original = Refit.Design.CreateCopy();
+                job.OriginalName = Refit.ShipName;
+                job.Refund = new Dictionary<string, double>(Cost.Refund);
+                job.RefundParts = new Dictionary<string, int>(Cost.RefundParts);
+                Log($"Begin (refit of '{Refit.ShipName}'): kept {Cost.Kept}, frozen {Cost.Frozen}, added {Cost.Added}, removed {Cost.Removed} part(s); refund [{string.Join(", ", Cost.Refund.Select(kv => kv.Key + " " + kv.Value.ToString("F2", CultureInfo.InvariantCulture)).ToArray())}]"
+                    + (Cost.RefundParts.Count > 0 ? " parts [" + ShipyardScenario.FormatParts(Cost.RefundParts) + "]" : ""));
+            }
             scenario.AddJob(job);
             LastBegun = job;
             var vesselId = Context.VesselPersistentId;
             Log("Begin construction: job stored as Pending; closing, then charging the construction craft");
+            if (job.Refit) { EditorHost.Close("Begin construction", () => RefitState.AfterBegin(job)); return; }
             // The construction vessel is loaded right here, so the Pending job is charged as soon as flight is back (PLAN §9.2).
             EditorHost.Close("Begin construction", () => scenario.Charge(job));
         }
