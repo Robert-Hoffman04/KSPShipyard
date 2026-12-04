@@ -84,9 +84,10 @@ namespace KSPShipyard
             Scanning = false;
             Scan = r;
             ScanId = FloodArea.NextId();
-            Debug.Log($"[{ShipyardVersion.Name}] flood scan of {part.partInfo.name}: {r.Problem}{(r.Region != null ? $", {r.Region.Count} voxels ({r.Region.Volume:F1} m3)" : "")}{(r.Problem != FloodProblem.None ? " at " + r.LeakPoint : "")}; {r.Milliseconds:F0} ms on a worker thread");
+            Debug.Log($"[{ShipyardVersion.Name}] flood scan of {part.partInfo.name}: {r.Problem}{(r.Region != null ? $", {r.Region.Count} voxels ({r.Region.Volume:F1} m3)" : "")}{(r.Problem != FloodProblem.None ? " at " + r.LeakPoint : "")}; {r.Milliseconds:F0} ms on a worker thread ({r.Passes} pass(es), last voxel {r.VoxelSize:F2} m, cube {r.CubeSize:F0} m)");
             string msg = r.Ok ? Localizer.Format("#KSPShipyard_ScanDone", r.Region.Volume.ToString("F1"))
-                : r.Problem == FloodProblem.Leak ? Localizer.Format("#KSPShipyard_FloodLeak", ShipyardConfig.Settings.FloodMaxSize.ToString("F0"))
+                : r.Problem == FloodProblem.Leak ? Localizer.Format("#KSPShipyard_FloodLeak")
+                : r.Problem == FloodProblem.TooLarge ? Localizer.Format("#KSPShipyard_FloodTooLarge", ShipyardConfig.Settings.FloodMaxSize.ToString("F0"))
                 : Localizer.Format("#KSPShipyard_FloodBlocked");
             ScreenMessages.PostScreenMessage(msg, 4f, ScreenMessageStyle.UPPER_CENTER);
         }

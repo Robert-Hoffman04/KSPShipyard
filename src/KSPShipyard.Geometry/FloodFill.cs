@@ -253,7 +253,9 @@ namespace KSPShipyard.Geometry
         }
     }
 
-    public enum FloodProblem { None, Leak, Blocked }
+    /// <summary>Leak: the space is open (the way out leaves the walls). TooLarge: the space is still walled where it reaches
+    /// the side of the max-size cube, i.e. it may be closed but is larger than the limit.</summary>
+    public enum FloodProblem { None, Leak, Blocked, TooLarge }
 
     public sealed class FloodResult
     {
@@ -265,6 +267,9 @@ namespace KSPShipyard.Geometry
         public Vec3 LeakPoint;
         public int Visited;
         public double Milliseconds;
+        /// <summary>Voxel edge (m) and cube edge (m) of the last pass (the voxel grows with the cube, see FloodFill).</summary>
+        public double VoxelSize, CubeSize;
+        public int Passes;
         public bool Ok => Problem == FloodProblem.None && Region != null;
     }
 
@@ -278,27 +283,51 @@ namespace KSPShipyard.Geometry
         private static readonly object bufferLock = new object();
         private static byte[] buffer;
 
-        private const byte Free = 0, Solid = 1, Seed = 8; // 2..7: visited, reached by step direction (value - 2)
+        private const byte Free = 0, Solid = 1, Seed = 8, Edge = 9; // 2..7: visited, reached by step direction (value - 2)
 
+        /// <summary>Largest grid half side (voxels): (2*199+1)^3 = 63.5 M voxels, under the 64 M byte buffer cap.</summary>
+        public const int MaxHalf = 199;
+
+        /// <summary>
+        /// Fills in passes: the first pass uses the configured voxel and the largest cube that fits the grid cap (or MaxSize if
+        /// smaller); when the fill reaches the cube side still walled in (see <see cref="FloodProblem.TooLarge"/>), the cube is
+        /// doubled (up to MaxSize) and the voxel coarsened only as far as the grid cap needs. A way out into the open stops at
+        /// once (Leak). The cube never shrinks below MaxSize.
+        /// </summary>
         public static FloodResult Compute(IReadOnlyList<FloodShape> shapes, Vec3 seed, FloodSettings s)
         {
-            lock (bufferLock) return ComputeLocked(shapes, seed, s);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            double fine = s.VoxelSize > 1e-3 ? s.VoxelSize : 0.2;
+            double max = Math.Max(s.MaxSize, 4 * fine);
+            double cube = Math.Min(max, 2 * MaxHalf * fine);
+            FloodResult r;
+            int passes = 0;
+            while (true)
+            {
+                double vs = Math.Max(fine, cube / (2 * MaxHalf));
+                lock (bufferLock) r = ComputeLocked(shapes, seed, vs, cube, s.GapClose);
+                passes++;
+                if (r.Problem != FloodProblem.TooLarge || cube >= max - 1e-9) break;
+                cube = Math.Min(max, cube * 2);
+            }
+            r.Passes = passes;
+            r.Milliseconds = sw.Elapsed.TotalMilliseconds;
+            return r;
         }
 
-        private static FloodResult ComputeLocked(IReadOnlyList<FloodShape> shapes, Vec3 seed, FloodSettings s)
+        private static FloodResult ComputeLocked(IReadOnlyList<FloodShape> shapes, Vec3 seed, double vs, double cubeSize, double gapClose)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            double vs = s.VoxelSize > 1e-3 ? s.VoxelSize : 0.2;
-            int h = Math.Max(2, (int)Math.Ceiling(s.MaxSize / 2 / vs));
+            int h = Math.Max(2, (int)Math.Ceiling(cubeSize / 2 / vs - 1e-9));
+            if (h > MaxHalf) throw new InvalidOperationException("flood grid over the cap");
             int n = 2 * h + 1;
             long total = (long)n * n * n;
-            if (total > 64_000_000) { h = (int)(Math.Pow(64_000_000, 1.0 / 3) / 2) - 1; n = 2 * h + 1; total = (long)n * n * n; }
             if (buffer == null || buffer.Length < total) buffer = new byte[total];
             var g = buffer;
             Array.Clear(g, 0, (int)total);
             // Voxel centres on the port-frame lattice (multiples of the voxel size), the marker's voxel in the middle.
             var o = new Vec3((Math.Round(seed.X / vs) - h) * vs, (Math.Round(seed.Y / vs) - h) * vs, (Math.Round(seed.Z / vs) - h) * vs);
-            double pad = vs * 0.8660254 + Math.Max(0, s.GapClose);
+            double pad = vs * 0.8660254 + Math.Max(0, gapClose);
             int nn = n * n;
 
             foreach (var sh in shapes)
@@ -320,7 +349,7 @@ namespace KSPShipyard.Geometry
                     }
             }
 
-            var res = new FloodResult { LeakPoint = seed };
+            var res = new FloodResult { LeakPoint = seed, VoxelSize = vs, CubeSize = 2 * h * vs };
             // The marker's own voxel may touch a wall: start from the nearest free voxel within 3 voxels.
             int start = -1; double best = double.MaxValue;
             for (int dz = -3; dz <= 3; dz++)
@@ -382,6 +411,7 @@ namespace KSPShipyard.Geometry
                 // The opening: the last voxel of the way out still enclosed on at least 4 of its 6 sides (a straight line of
                 // voxels from it along that axis meets a wall before the side of the grid).
                 int open = path[0];
+                bool walled = false;
                 foreach (var c in path)
                 {
                     int cz = c / nn, cy = (c / n) % n, cx = c % n;
@@ -397,8 +427,11 @@ namespace KSPShipyard.Geometry
                             if (g[idx] == Solid) { enclosed++; break; }
                         }
                     }
-                    if (enclosed >= 4) open = c;
+                    if (enclosed >= 4) { open = c; walled = true; }
                 }
+                // A leak goes out through an opening: walled in, then out into the open. Still walled in where it reaches the
+                // cube side, or never walled in at all (walls only beyond the cube), the space is larger than the cube.
+                if (!walled || open == path[path.Count - 1]) res.Problem = FloodProblem.TooLarge;
                 res.LeakPoint = Centre(open);
                 res.LeakPath.Add(Centre(path[0]));
                 for (int i = 1; i + 1 < path.Count; i++)
@@ -406,6 +439,22 @@ namespace KSPShipyard.Geometry
                 if (path.Count > 1) res.LeakPath.Add(Centre(path[path.Count - 1]));
                 res.Milliseconds = sw.Elapsed.TotalMilliseconds;
                 return res;
+            }
+
+            // Err towards a space too big, never too small (user's rule): the walls are marked with a half-diagonal pad, so a
+            // coarse voxel next to the space is often mostly air (a port face, a thin passage). Every wall voxel touching the
+            // filled space (26-neighbour) counts as space too. Done after the leak test, so it never opens a way out.
+            for (int c = 0; c < total; c++)
+            {
+                byte v = g[c];
+                if (v < 2 || v > Seed) continue;
+                for (int dz = -nn; dz <= nn; dz += nn)
+                    for (int dy = -n; dy <= n; dy += n)
+                        for (int dx = -1; dx <= 1; dx++)
+                        {
+                            int nb = c + dz + dy + dx;
+                            if (g[nb] == Solid) { g[nb] = Edge; visited++; }
+                        }
             }
 
             int bx0 = n, by0 = n, bz0 = n, bx1 = -1, by1 = -1, bz1 = -1;

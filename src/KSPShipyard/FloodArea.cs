@@ -101,15 +101,26 @@ namespace KSPShipyard
             return pt.position + dir * (reach + (float)(s.FloodVoxelSize * 1.5 + s.FloodGapClose));
         }
 
-        /// <summary>Starts a scan of the marker's space among the parts; the marker picks the result up (see <see cref="ModuleBuildMarker"/>).</summary>
+        /// <summary>Starts a scan of the marker's space among the parts; the marker picks the result up (see <see cref="ModuleBuildMarker"/>).
+        /// A Volumetric Asteroids rock's colliders are built first, spread over frames (see <see cref="EnsureRockColliders"/>).</summary>
         public static void Scan(ModuleBuildMarker m, IList<Part> parts, ShipyardSettings s, Action<FloodResult> done)
         {
-            var toLocal = Frame(m.part.transform).inverse;
-            var shapes = Shapes(parts, toLocal);
-            var seed = V(toLocal.MultiplyPoint3x4(SeedWorld(m, s)));
-            var fs = new FloodSettings { VoxelSize = s.FloodVoxelSize, MaxSize = s.FloodMaxSize, GapClose = s.FloodGapClose };
             Started++;
             Interlocked.Increment(ref running);
+            m.StartCoroutine(ScanSteps(m, parts, s, done));
+        }
+
+        private static System.Collections.IEnumerator ScanSteps(ModuleBuildMarker m, IList<Part> parts, ShipyardSettings s, Action<FloodResult> done)
+        {
+            var e = EnsureRockColliders(parts, SeedWorld(m, s), s.FloodMaxSize / 2 * 1.7320508);
+            while (e.MoveNext()) yield return null;
+            var toLocal = Frame(m.part.transform).inverse;
+            var seedWorld = SeedWorld(m, s);
+            var shapes = new List<FloodShape>();
+            var sh = Shapes(parts, toLocal, shapes);
+            while (sh.MoveNext()) yield return null;
+            var seed = V(toLocal.MultiplyPoint3x4(seedWorld));
+            var fs = new FloodSettings { VoxelSize = s.FloodVoxelSize, MaxSize = s.FloodMaxSize, GapClose = s.FloodGapClose };
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 FloodResult r;
@@ -121,6 +132,99 @@ namespace KSPShipyard
             Debug.Log($"[{ShipyardVersion.Name}] flood scan started at {m.part.partInfo.name} ({shapes.Count} collider shapes, seed {seed} in the marker's frame)");
         }
 
+        /// <summary>Main-thread time per frame given to building a rock's colliders before a scan.</summary>
+        private const double EnsureBudgetMs = 16;
+
+        /// <summary>
+        /// Volumetric Asteroids streams a rock's colliders: it builds the chunk colliders only within some 30 m of each loaded
+        /// rigidbody, so a large rock's surface around the space has holes where no craft part is near, and the fill leaks
+        /// through them into the rock. Before the colliders are read, VA builds every chunk within reach of the seed (its own
+        /// <c>Ensure</c>; reach covers the max-size cube in any orientation). Done one chunk at a time, nearest the seed first,
+        /// at most <see cref="EnsureBudgetMs"/> per frame (all at once froze the game for 20 s at 250 m): a chunk is started only
+        /// if the slowest chunk so far still fits in what is left of the frame's budget, so one heavy chunk ends the frame
+        /// instead of stacking on others (a single chunk cannot be split); a last whole-reach
+        /// Ensure then builds anything VA's streaming dropped meanwhile (it skips chunks already built).
+        /// </summary>
+        private static IEnumerator<object> EnsureRockColliders(IList<Part> parts, Vector3 seedWorld, double reach)
+        {
+            foreach (var p in parts.ToList())
+            {
+                if (p == null) continue;
+                foreach (var c in p.GetComponents<MonoBehaviour>())
+                {
+                    if (c == null || c.GetType().FullName != "VolumetricAsteroids.AsteroidCollision") continue;
+                    System.Reflection.MethodInfo ensure;
+                    Func<double, double, double, object> d3;
+                    Vector3 l;
+                    List<Vector3> queue = null;
+                    double chunk = 0;
+                    try
+                    {
+                        ensure = c.GetType().GetMethods().FirstOrDefault(mi => mi.Name == "Ensure" && mi.GetParameters().Length == 2);
+                        if (ensure == null) { Debug.LogWarning($"[{ShipyardVersion.Name}] flood scan: Volumetric Asteroids has no Ensure; the rock's colliders may have holes"); continue; }
+                        var dt = ensure.GetParameters()[0].ParameterType;
+                        d3 = (x, y, z) => Activator.CreateInstance(dt, x, y, z);
+                        l = p.transform.InverseTransformPoint(seedWorld);
+                        var field = c.GetType().GetField("Field")?.GetValue(c);
+                        var cs = field?.GetType().GetProperty("ChunkSize")?.GetValue(field, null);
+                        var va = p.Modules.Cast<PartModule>().FirstOrDefault(x => x.GetType().FullName == "VolumetricAsteroids.ModuleVolumetricAsteroid");
+                        var ext = va?.GetType().GetProperty("Extent")?.GetValue(va, null);
+                        if (cs != null)
+                        {
+                            chunk = Convert.ToDouble(cs);
+                            double extent = ext != null ? Convert.ToDouble(ext) : double.MaxValue;
+                            double tol = chunk * 0.8660254;
+                            queue = new List<Vector3>();
+                            double ch = chunk;
+                            int lo(double v) => (int)Math.Floor((v - reach) / ch);
+                            int hi(double v) => (int)Math.Floor((v + reach) / ch);
+                            for (int z = lo(l.z); z <= hi(l.z); z++)
+                                for (int y = lo(l.y); y <= hi(l.y); y++)
+                                    for (int x = lo(l.x); x <= hi(l.x); x++)
+                                    {
+                                        var ctr = new Vector3((float)((x + 0.5) * chunk), (float)((y + 0.5) * chunk), (float)((z + 0.5) * chunk));
+                                        if ((ctr - l).magnitude > reach + tol || ctr.magnitude > extent + tol) continue;
+                                        queue.Add(ctr);
+                                    }
+                            queue.Sort((a, b) => (b - l).sqrMagnitude.CompareTo((a - l).sqrMagnitude)); // taken from the end: nearest first
+                        }
+                    }
+                    catch (Exception ex) { Debug.LogWarning($"[{ShipyardVersion.Name}] flood scan: building {p.partInfo.name}'s colliders failed: {(ex.InnerException ?? ex).Message}"); continue; }
+                    var total = System.Diagnostics.Stopwatch.StartNew();
+                    double worst = 0, spent = 0, slowest = 0;
+                    int frames = 0, chunks = queue?.Count ?? 0;
+                    bool failed = false;
+                    while (queue != null && queue.Count > 0 && !failed)
+                    {
+                        var w = System.Diagnostics.Stopwatch.StartNew();
+                        slowest *= 0.8; // one outlier chunk should not slow the rest of the build
+                        try
+                        {
+                            int n = 0;
+                            while (queue.Count > 0 && (n == 0 || w.Elapsed.TotalMilliseconds + slowest < EnsureBudgetMs))
+                            {
+                                var q = queue[queue.Count - 1];
+                                queue.RemoveAt(queue.Count - 1);
+                                double t0 = w.Elapsed.TotalMilliseconds;
+                                ensure.Invoke(c, new[] { d3(q.x, q.y, q.z), (object)(chunk * 0.8660254 + 0.01) });
+                                slowest = Math.Max(slowest, w.Elapsed.TotalMilliseconds - t0);
+                                n++;
+                            }
+                        }
+                        catch (Exception ex) { Debug.LogWarning($"[{ShipyardVersion.Name}] flood scan: building {p.partInfo.name}'s colliders failed: {(ex.InnerException ?? ex).Message}"); failed = true; }
+                        worst = Math.Max(worst, w.Elapsed.TotalMilliseconds); spent += w.Elapsed.TotalMilliseconds; frames++;
+                        yield return null;
+                        if (c == null || p == null) yield break;
+                    }
+                    var fin = System.Diagnostics.Stopwatch.StartNew();
+                    try { ensure.Invoke(c, new[] { d3(l.x, l.y, l.z), (object)reach }); }
+                    catch (Exception ex) { Debug.LogWarning($"[{ShipyardVersion.Name}] flood scan: building {p.partInfo.name}'s colliders failed: {(ex.InnerException ?? ex).Message}"); }
+                    double finMs = fin.Elapsed.TotalMilliseconds;
+                    Debug.Log($"[{ShipyardVersion.Name}] flood scan: built {p.partInfo.name}'s colliders within {reach:F0} m of the seed: {chunks} chunk(s) over {frames} frame(s), {spent:F0} ms of work, worst frame {Math.Max(worst, finMs):F0} ms (final check {finMs:F0} ms), {total.Elapsed.TotalSeconds:F1} s in all");
+                }
+            }
+        }
+
         /// <summary>A new id for a finished scan (visuals rebuild when the ids change).</summary>
         public static int NextId() => ++lastId;
 
@@ -129,7 +233,7 @@ namespace KSPShipyard
         {
             var o = new FloodOutcome();
             var regions = new List<FloodRegion>();
-            bool blocked = false, leak = false, missing = false, pending = false;
+            bool blocked = false, leak = false, tooLarge = false, missing = false, pending = false;
             unchecked
             {
                 foreach (var m in markers)
@@ -141,6 +245,7 @@ namespace KSPShipyard
                     var f = toLocal * Frame(m.part.transform);
                     Vec3 P(Vec3 v) => V(f.MultiplyPoint3x4(BuildAreaCollector.ToVector3(v)));
                     if (sc.Problem == FloodProblem.Blocked) { blocked = true; o.LeakPoints.Add(P(sc.LeakPoint)); }
+                    else if (sc.Problem == FloodProblem.TooLarge) tooLarge = true;
                     else if (sc.Problem == FloodProblem.Leak) { leak = true; o.LeakPaths.Add(sc.LeakPath.Select(P).ToList()); o.LeakPoints.Add(P(sc.LeakPoint)); }
                     else if (sc.Region != null)
                         regions.Add(sc.Region.InFrame(P(new Vec3(0, 0, 0)), V(f.MultiplyVector(Vector3.right)), V(f.MultiplyVector(Vector3.up)), V(f.MultiplyVector(Vector3.forward))));
@@ -149,6 +254,7 @@ namespace KSPShipyard
             double tol = s.FloodTolerance;
             if (regions.Count > 0) o.Volume = new FloodVolume(regions, tol);
             if (leak) o.Result = BuildVolumeResult.Failure(BuildAreaProblem.Leak, "leak");
+            else if (tooLarge) o.Result = BuildVolumeResult.Failure(BuildAreaProblem.TooLarge, "too large");
             else if (blocked) o.Result = BuildVolumeResult.Failure(BuildAreaProblem.Blocked, "blocked");
             else if (pending) o.Result = BuildVolumeResult.Failure(BuildAreaProblem.Pending, "scanning");
             else if (missing) o.Result = BuildVolumeResult.Failure(BuildAreaProblem.NotScanned, "not scanned");
@@ -159,16 +265,19 @@ namespace KSPShipyard
             return o;
         }
 
-        /// <summary>Every solid (non-trigger) collider of the parts in the port frame; the markers' own are left out.</summary>
-        private static List<FloodShape> Shapes(IList<Part> parts, Matrix4x4 toLocal)
+        /// <summary>Every solid (non-trigger) collider of the parts in the port frame; the markers' own are left out. Spread over
+        /// frames, <see cref="EnsureBudgetMs"/> each (a dug rock has some 760 000 triangles: about 270 ms in one go).</summary>
+        private static IEnumerator<object> Shapes(IList<Part> parts, Matrix4x4 toLocal, List<FloodShape> list)
         {
-            var list = new List<FloodShape>();
-            foreach (var p in parts)
+            var budget = System.Diagnostics.Stopwatch.StartNew();
+            var cols = new List<Collider>();
+            foreach (var p in parts.ToList())
             {
                 if (p == null || p.FindModuleImplementing<ModuleBuildMarker>() != null) continue;
-                p.GetComponentsInChildren(false, colliders);
-                foreach (var c in colliders)
+                p.GetComponentsInChildren(false, cols);
+                foreach (var c in cols.ToArray())
                 {
+                    if (budget.Elapsed.TotalMilliseconds > EnsureBudgetMs) { yield return null; budget = System.Diagnostics.Stopwatch.StartNew(); }
                     if (c == null || c.GetComponentInParent<Part>() != p || (c.isTrigger && (!HighLogic.LoadedSceneIsEditor || PrefabTrigger(p, c)))) continue;
                     var m = toLocal * c.transform.localToWorldMatrix;
                     var ls = c.transform.lossyScale;
@@ -216,9 +325,8 @@ namespace KSPShipyard
                         }
                     }
                 }
-                colliders.Clear();
+                cols.Clear();
             }
-            return list;
         }
 
         /// <summary>A scan is running (for checks).</summary>

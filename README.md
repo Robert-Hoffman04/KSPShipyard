@@ -30,9 +30,9 @@ Install `GameData/KSPShipyard` from the release zip into your GameData.
    The scan fills the space once from just in front of the lamp head and stores it with the marker (it is saved with
    the craft and moves with it); the whole space is the build area, landed or in orbit, with no other markers needed.
    Nothing is rescanned by itself: after changing the craft (opening doors, adding parts), scan again to update the
-   area. A Flood marker that was never scanned blocks construction. If the last scan found the space open somewhere
-   (or larger than 40 m across), *Show build area* draws the way out in red with a red ball at the opening, and nothing
-   can be built until it is closed and scanned again. The old marker parts
+   area. A Flood marker that was never scanned blocks construction. If the last scan found the space open somewhere,
+   *Show build area* draws the way out in red with a red ball at the opening, and nothing can be built until it is
+   closed and scanned again. A space may be up to 250 m across; a larger one is reported as larger than the limit. The old marker parts
    (`KSPShipyard_Marker`, `KSPShipyard_GroundMarker`, `KSPShipyard_OrbitalMarker`) still load as hidden parts that
    use the stand lamp's model, keep their type and still mark, so earlier craft and vessels keep working.
 

@@ -34,7 +34,7 @@ namespace KSPShipyard.Geometry
         /// <summary>Experience effects (EXPERIENCE_TRAIT/EFFECT names); a kerbal with any of them can build.</summary>
         public List<string> BuilderSkills = new List<string> { "ConstructionSkill", "ELConstructionSkill", "RepairSkill", "ConverterSkill" };
         /// <summary>Flood marker: edge (m) of the cube around the marker its space must fit in (a leak beyond).</summary>
-        public double FloodMaxSize = 40;
+        public double FloodMaxSize = 250;
         /// <summary>Flood marker: voxel edge (m) of the fill.</summary>
         public double FloodVoxelSize = 0.2;
         /// <summary>Flood marker: colliders count this much (m) larger, closing hairline seams between parts.</summary>

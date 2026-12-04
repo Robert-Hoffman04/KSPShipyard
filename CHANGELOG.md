@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.30
+
+- Flood marker: the space may now be up to 250 m across (`floodMaxSize`, was 40 m). This is the user's decision and
+  overrides the plan's limit. The fill starts with the fine 0.2 m voxels and switches to coarser voxels only when the
+  space is bigger (about 0.63 m at 250 m), so the grid stays under its memory cap. The cube never shrinks below
+  `floodMaxSize` without saying so.
+- A closed space that is larger than the limit now says "larger than the flood limit (N m)" instead of "leaks out at the
+  red ball", and shows no red ball. Real leaks keep the leak message and the red ball.
+- Flood marker: when the voxels have to round, the space comes out a little too big rather than too small. Voxels of a
+  wall that touch the filled space count as space, so a build port at the edge of a large (coarse-voxel) space opens
+  into it, and parts may sit right against the walls.
+- Fixed Scan Volume leaking into a Volumetric Asteroids rock: the rock's colliders are built across the whole flood cube
+  before the scan. This work is spread over many frames, so the game no longer freezes while a large rock is scanned.
+
 ## 0.1.29
 
 - Refit (GitHub issue #4): a ship docked to a build port, built by KSPShipyard or not, can be changed and rebuilt.

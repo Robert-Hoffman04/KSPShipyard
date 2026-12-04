@@ -122,7 +122,8 @@ namespace KSPShipyard
         {
             switch (r.Result.Problem)
             {
-                case BuildAreaProblem.Leak: return Loc.T("#KSPShipyard_FloodLeak", s.FloodMaxSize.ToString("F0"));
+                case BuildAreaProblem.Leak: return Loc.T("#KSPShipyard_FloodLeak");
+                case BuildAreaProblem.TooLarge: return Loc.T("#KSPShipyard_FloodTooLarge", s.FloodMaxSize.ToString("F0"));
                 case BuildAreaProblem.Blocked: return Loc.T("#KSPShipyard_FloodBlocked");
                 case BuildAreaProblem.Pending: return Loc.T("#KSPShipyard_FloodPending");
                 case BuildAreaProblem.PortOutside: return Loc.T("#KSPShipyard_FloodPortOutside");

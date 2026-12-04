@@ -46,10 +46,68 @@ namespace KSPShipyard.Geometry.Tests
         }
 
         [Fact]
-        public void TooBigSpaceLeaks()
+        public void TooBigSpaceIsTooLargeNotALeak()
         {
             var r = FloodFill.Compute(HollowBox(6, 0.1), Vec3.Zero, new FloodSettings { MaxSize = 8 });
-            Assert.Equal(FloodProblem.Leak, r.Problem);
+            Assert.Equal(FloodProblem.TooLarge, r.Problem);
+            Assert.True(r.CubeSize >= 8);
+        }
+
+        /// <summary>A closed 120 m long tunnel (10 x 10 m section), the marker near one end, like the user's FLOOD FILL FAIL save.</summary>
+        private static List<FloodShape> Tunnel()
+        {
+            double t = 1, hx = 60, hy = 5, hz = 5, cx = 55;
+            return new List<FloodShape>
+            {
+                FloodShape.Box(new Vec3(cx, hy + t / 2, 0), new Vec3(hx + t, 0, 0), new Vec3(0, t / 2, 0), new Vec3(0, 0, hz + t)),
+                FloodShape.Box(new Vec3(cx, -hy - t / 2, 0), new Vec3(hx + t, 0, 0), new Vec3(0, t / 2, 0), new Vec3(0, 0, hz + t)),
+                FloodShape.Box(new Vec3(cx, 0, hz + t / 2), new Vec3(hx + t, 0, 0), new Vec3(0, hy + t, 0), new Vec3(0, 0, t / 2)),
+                FloodShape.Box(new Vec3(cx, 0, -hz - t / 2), new Vec3(hx + t, 0, 0), new Vec3(0, hy + t, 0), new Vec3(0, 0, t / 2)),
+                FloodShape.Box(new Vec3(cx + hx + t / 2, 0, 0), new Vec3(t / 2, 0, 0), new Vec3(0, hy + t, 0), new Vec3(0, 0, hz + t)),
+                FloodShape.Box(new Vec3(cx - hx - t / 2, 0, 0), new Vec3(t / 2, 0, 0), new Vec3(0, hy + t, 0), new Vec3(0, 0, hz + t)),
+            };
+        }
+
+        /// <summary>Err big: with 0.63 m voxels a point 0.2 m in front of a part on the wall (a port face) is in the space.</summary>
+        [Fact]
+        public void CoarseVoxelsKeepThePortFaceInTheSpace()
+        {
+            var shapes = HollowBox(5, 0.2);
+            shapes.Add(FloodShape.Box(new Vec3(0, -4.6, 0), new Vec3(0.6, 0, 0), new Vec3(0, 0.4, 0), new Vec3(0, 0, 0.6))); // port on the floor, face at y=-4.2
+            var r = FloodFill.Compute(shapes, Vec3.Zero, new FloodSettings { VoxelSize = 0.63, MaxSize = 20 });
+            Assert.True(r.Ok, r.Problem.ToString());
+            Assert.True(new FloodVolume(new[] { r.Region }, 0).Contains(new Vec3(0, -4.0, 0), 0));
+        }
+
+        [Fact]
+        public void LongTunnelEnclosesAt250WithCoarserVoxel()
+        {
+            var r = FloodFill.Compute(Tunnel(), Vec3.Zero, new FloodSettings { MaxSize = 250, VoxelSize = 0.2 });
+            Assert.True(r.Ok, r.Problem.ToString());
+            Assert.InRange(r.Region.Volume, 10000, 14500); // walls' voxels next to the space count as space (err big)
+            Assert.True(r.VoxelSize > 0.2 && r.VoxelSize < 0.7, r.VoxelSize.ToString());
+            Assert.True(r.CubeSize >= 250, r.CubeSize.ToString());
+        }
+
+        [Fact]
+        public void LongTunnelIsTooLargeAt40()
+        {
+            var r = FloodFill.Compute(Tunnel(), Vec3.Zero, new FloodSettings { MaxSize = 40, VoxelSize = 0.2 });
+            Assert.Equal(FloodProblem.TooLarge, r.Problem);
+            Assert.Equal(0.2, r.VoxelSize, 6);
+            Assert.True(r.CubeSize >= 40);
+        }
+
+        [Fact]
+        public void SmallSpaceKeepsTheFineVoxelAndRealLeakStopsAtOnce()
+        {
+            var ok = FloodFill.Compute(HollowBox(2, 0.1), Vec3.Zero, new FloodSettings { MaxSize = 250, VoxelSize = 0.2 });
+            Assert.True(ok.Ok);
+            Assert.Equal(0.2, ok.VoxelSize, 6);
+            Assert.Equal(1, ok.Passes);
+            var leak = FloodFill.Compute(HollowBox(2, 0.1, open: true), Vec3.Zero, new FloodSettings { MaxSize = 250, VoxelSize = 0.2 });
+            Assert.Equal(FloodProblem.Leak, leak.Problem);
+            Assert.Equal(1, leak.Passes);
         }
 
         [Fact]

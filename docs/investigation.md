@@ -503,3 +503,149 @@ which may not cover VA's mesh object.
   Pre-fix run (00:17) reproduced it: 0 enabled colliders, the right click hit the rock; with the fix `runs/20261203-002346` passes (10 checks).
   BF32 rerun on a regenerated fixture `runs/20261203-003114` passes (32 checks).
 - Installed into with-mod as 0.1.29 (fingerprint `766f6ebcd59ffc00`). Dev mapping/SSPX mapping back as before, flags removed, KSP closed.
+
+### Flood fill fails in the user's "FLOOD FILL FAIL" save (in progress, not fixed, not installed)
+
+- **Setup:** save copied to shipyard-dev `saves/shipyard-dev-bf34/` (with its KSPShipyard/VolumetricAsteroids subfolders).
+  shipyard-dev's `mods.lock.json` was replaced by with-mod's mod list minus KSPShipyard (old list kept as
+  `mods.lock.json.pre-bf34`). Test `devdriver/Bugfix34.cs`, flag `shipyard-dev-bf34` = `shipyard-dev-bf34|FLOOD FILL FAIL`
+  (dev mapping lines 30-32 of instance.toml must be re-enabled; both undone after the runs).
+- **Test:** loads the save, unlocks and extends all 7 pistons (the sun shield's tether250 goes 0 -> 25.5, all others were
+  already at max), relocks, dumps the shield's colliders, scans the one Flood marker (groundLight2), requires an enclosed
+  space. Then diagnostics: dumps every collider shape in the marker frame to `shipyard-shots/bf34-shapes.txt`, and rescans
+  at max size 60 and 80 m. Offline tools in `runs/20261203-192025/` (`P.cs` = console replay of `FloodFill.Compute` on
+  the dump: `dotnet run -- dump MAXSIZE VOXEL`; `an6.py dump Y` = ASCII slice map).
+- **Sun shield is not the cause:** `strl-shl-sun01` is a ModuleDeployableSolarPanel, EXTENDED; its folded colliders are on
+  inactive objects (skipped), its 74 open-arc MeshColliders are active, readable, layer 0, and are used.
+- **Found and fixed: Volumetric Asteroids streams the rock's colliders.** VA (`AsteroidCollision`) builds chunk colliders
+  only within ~30 m (LoadRange) of each loaded rigidbody, so around a Flood marker the rock's surface has holes. Fix in
+  `FloodArea.Scan`: `EnsureRockColliders` calls VA's public `AsteroidCollision.Ensure(Double3, reach)` (by reflection)
+  around the seed with reach = maxSize/2*sqrt(3) before reading colliders. In game: "built PotatoRoid's colliders within 35 m
+  of the seed (35 ms)", shapes 140966 -> 143390.
+- **Still leaks after the fix** (runs `20261203-190037`, `-190943`, `-192025`): every leak now ends on the side of the
+  max-size cube: 40 m -> straight up to (0,21.4,0) (the rock ceiling above the marker is at y 23.97, 22.6 m above the seed,
+  i.e. beyond the 20 m half-cube); 60 m -> (30,5.4,-10.4); 80 m -> (39.6,4.6,-18.2). The y=5 slice of the dump shows the
+  marker in a long rock channel open towards +x/-z (marker frame); the shield sits at x -21..-6, z 0..20, not at that end.
+  So with these colliders the space is larger than floodMaxSize (or open beyond it); no gap smaller than the cube was found.
+- **Open questions for the next agent:** (1) where the user expects the closing wall: maybe another vessel/part (only the
+  marker's vessel counts), or the shield should end up elsewhere (check its position before/after extension against the
+  save's; look at a screenshot from outside the rock: the BF34 shot's camera is inside the rock). (2) Whether VA's chunks beyond
+  35 m were still missing in the 60/80 m rescans (Ensure reach grows with max size, and the 80 m leak moved from an
+  "opening" at 37.8 to the cube side). The BF34 check still FAILS. Fix is deployed to `deploy/` only; not installed.
+- **Answered (run `runs/20261203-192729`):** the test now also builds the rock's colliders out to 220 m (22 s, VA `Ensure`) and dumps
+  every shape to `shipyard-shots/bf34-shapes-far.txt` (639k shapes), and takes 4 shots from outside the rock (`bf34-outside-*.png`, camera
+  placed 120 m from the marker, FlightCamera disabled for the shots).
+  (1) **Missing rock is not the cause.** The 60/80 m rescans did build 52/69 m of rock; their leaks are at the cube side. (The old
+  offline "opening" at ~37 m was missing rock in the 35 m dump.)
+  (2) **The space is closed, just much larger than the cube.** The marker sits on the floor of a tunnel dug in the rock: floor y~0,
+  ceiling y~21-24 (marker frame), ~10 m wide, running diagonally from the sun shield end (x -20, z +20; the shield and rock close
+  it) to a rock end wall at about (101, 3..19, -64), some 120 m from the marker. Offline replay (`P.cs`, project `rp.csproj` in the run
+  folder) on the far dump: max 300 m at voxel 1.0 or 0.8 m -> **None (enclosed), ~55 000 m3**. At voxel 0.5 the grid hits the 64 M
+  voxel cap (half side 99.5 m) and "leaks" at the cube side just before the end wall (99, 6.5, -62).
+  No other vessel or skipped collider is involved: the walls are the rock (PotatoRoid, same vessel) and the shield. PLAN §Flood
+  counts only the craft's own colliders and says a space larger than `floodMaxSize` is not valid ("Leaks are not guessed").
+  So with floodMaxSize 40 (default) the result is per spec; the shown "leaks out at the red ball" message is misleading (it is a
+  too-large space). Making it pass needs a design decision (not taken, PLAN locked): a larger cube (needs ~210 m with the marker
+  near one end, i.e. voxel >= ~0.7 m because of the 64 M voxel cap, which also silently shrinks any cube > ~80 m at 0.2 m), an
+  adaptive voxel size, or a distinct "space larger than floodMaxSize" message. BF34 still FAILS; nothing installed.
+
+### Issue #3: CaptureTools compatibility (blocked: no binary we may use; not tested in game)
+
+- **Getting it:** not in the launcher mod store. GitHub `Halbann/CaptureTools` has no releases, only tag `1.3.0` with source
+  (the `GameData/CaptureTools/Plugins` folder is a symlink to `Source/bin/Debug`, so no DLL; no FFmpeg binary either). Not on
+  SpaceDock or CKAN. It is paid software (gumroad, `license.txt`: "All Rights Reserved. You may not redistribute"), so it was
+  not built from source. Needs the owner's purchased copy dropped into the launcher store; nothing added to shipyard-dev.
+- **Static reading of 1.3.0 source** (what to check once a copy exists):
+  - Addon is `FlightAndEditor`, created in flight. During a shipyard session `HighLogic.LoadedScene` is FLIGHT (we only
+    swap it to EDITOR inside the `EditorHostPatches` ~589 window), so CaptureTools takes its **flight** paths, not its editor ones.
+  - Main capture in flight clones `GalaxyCamera`, `Camera ScaledSpace`, `Camera 00` and follows `FlightCamera.fetch.mainCamera`'s
+    `parent.parent` pivot. `EditorHost` copies the editor camera pose onto `FlightCamera.fetch.transform` each frame (~560), so the
+    capture should show the live world (good) at the editor pose; but its pivot/distance smoothing reads `mainCamera.transform.parent`
+    / `parent.parent` (FlightCamera's pivot), which we move as a whole, so expect zoom distance not to follow the editor's.
+    It strips layer 8 from the clones' culling mask; whether design parts/gizmos (editor layers) show needs checking in game.
+  - Build animation (`BuildAnimation.StartBuild`) in flight animates `FlightGlobals.ActiveVessel.Parts`, i.e. the **construction
+    craft**, not the design (`EditorLogic.SortedShipList` is used only when LoadedSceneIsEditor). Its loop also runs only while
+    `Time.timeScale == 0`; the shipyard editor runs at timeScale 1 (`WorldFreeze` pauses via FlightDriver.SetPause), so in a shipyard
+    session it would stop at once. A KSPShipyard-side fix would be a Harmony patch on `CaptureTools.StartBuild`/`StartMainCapture`
+    swapping LoadedScene to EDITOR while `EditorHost.Hosting` (as the existing patch does) - but then CT's editor path renders only
+    "Main Camera" with Skybox clear (no world), so the background would be lost. Must be decided against the real binary.
+- Next: get the user's CaptureTools 1.3.0 zip into the store, map it into shipyard-dev (keep the BF34 list), open a design session,
+  F8, record main capture + build animation, check frames.
+
+- **User's decision (overrides PLAN §Flood on these points only; PLAN.md not edited):** (1) floodMaxSize raised to 250 m,
+  with a voxel that adapts to the cube so the grid stays under the cap; (2) a separate result for a closed space larger than
+  the limit, "larger than the flood limit (N m)", never "leaks out at the red ball".
+- **Implemented:** `FloodFill.Compute` runs in passes: first the configured voxel (0.2) on the largest cube the grid allows
+  (2*199+1 = 399 voxels a side, 63.5 M, about 80 m) or floodMaxSize if smaller; if the fill reaches the cube side still walled
+  in, the cube doubles up to floodMaxSize with voxel = max(fine, cube/398) (0.63 m at 250 m). The old silent shrink is gone
+  (the grid never exceeds the cap and the cube is always at least floodMaxSize). New `FloodProblem.TooLarge` /
+  `BuildAreaProblem.TooLarge`: the way out is TooLarge when its last voxel is still walled in on >= 4 sides, or it was never
+  walled in at all (walls only beyond the cube); a Leak goes walled -> open (the existing "opening" test). TooLarge has no red
+  ball or path. Key `#KSPShipyard_FloodTooLarge`; `#KSPShipyard_FloodLeak` lost its "(or is larger than N m)". FloodResult
+  carries VoxelSize, CubeSize, Passes (logged with the scan). EnsureRockColliders reach is floodMaxSize/2*sqrt(3) (whole cube).
+  Unit tests: closed 120 m tunnel encloses at 250 (voxel 0.2..0.7, cube >= 250), TooLarge at 40, small box keeps 0.2 in one
+  pass, an open box at 250 is a Leak in one pass. Offline replay of the 220 m dump: None, 56 342 m3, 3 passes, voxel 0.628,
+  ~0.7 s; at 40 m: TooLarge.
+- BF34 test rewritten: scan at the default (250), require enclosed (volume > 30 000 m3, logged with timing), cube not shrunk,
+  the port's flood area valid, open the design view and require CanBegin; then rescan at 40 m and require TooLarge with the
+  "larger than the flood limit (40 m)" text, no "leaks", no red ball.
+- **In game (run `runs/20261203-194626`, shipyard-dev, with-mod mod list):** the scan at 250 m encloses: 227 334 voxels,
+  **56 342 m3**, 3 passes, last voxel 0.63 m, 2.3 s on the worker thread. The cost is VA's `Ensure` out to 217 m: **21.5 s
+  on the main thread** for the first scan (it caches: the next scan's Ensure took 0 ms). At 40 m the result is TooLarge with
+  "larger than the flood limit (40 m)", no red ball (checks pass). **Still failing:** "flood build area is valid at a port":
+  the test took the first of 14 ports, which is docked and outside the space. The test now logs every port (position in
+  the marker frame, free, problems) and prefers one that is not PortOutside; it is built and deployed but **not run yet**
+  (another KSP held the machine). Next: rerun BF34 (re-enable dev mapping lines 30-32, flag `shipyard-dev-bf34` =
+  `shipyard-dev-bf34|FLOOD FILL FAIL`), choose the right port from the log (maybe a refit of a docked ship), check CanBegin,
+  then the full suite with `mods.lock.json.pre-bf34` restored. Also consider making Ensure grow per pass or run spread over
+  frames to avoid the 21 s freeze. Dev mapping commented out and flag removed at handoff; mods.lock still the BF34 list.
+- **Freeze fixed (not committed):** `FloodArea.Scan` is now a coroutine on the marker. `EnsureRockColliders` lists the rock's
+  chunks within reach (and within VA's `Extent`), nearest the seed first, and calls VA's `Ensure` one chunk at a time with at
+  most 40 ms per frame, then one whole-reach `Ensure` (builds only what VA's streaming may have dropped meanwhile; took 3 ms).
+  `Shapes` (762 924 triangle shapes, ~270 ms in one go) is spread the same way. Results unchanged.
+  In game `runs/20261203-200558`: 12 463 chunks over 662 frames, worst Ensure frame 71 ms, whole scan 49 s, **worst frame
+  measured by BF34 120 ms** (was 21.5 s), enclosed 56 346 m3, 3 passes; TooLarge at 40 m still passes. BF34 now checks the
+  worst frame (< 150 ms incl. rendering).
+- **BF34 port check still fails, and it is the save, not the code:** all 14 ports logged (run `20261203-195610`); every one is
+  PortOutside (the 9 free ones too; positions in the marker frame from (-22.8,21.8,53.3) to (9.4,122,122.3)); none opens into the
+  tunnel. Needs a port placed in the tunnel in the save (or the user to say which port should work) before CanBegin can be tested.
+- mods.lock.json.pre-bf34 restored to mods.lock.json; dev mapping commented out, flag removed. **Full regression suite not run**
+  (time limit): next agent runs it in <30 min chunks with `shipyard-dev-skip-*` flags (see the 0.1.29 handoff).
+- **Port check was the code, not the save (run `runs/20261203-201336`, probe dump):** BF34 now logs, per port, the filled
+  state along the port's outward axis and the nearest filled voxel. 13 ports are really outside: the filled region's box is
+  x -18.8..103, y 0..24, z -79.8..19 (marker frame) and those ports sit at z 33..122 (no filled voxel within 15 m). The
+  free `dockingPort2` at the marker, (2.0, 0.26, -1.2), faces +Y straight into the tunnel, but its first filled voxel was
+  1.0 m out: with 0.63 m voxels the walls' half-diagonal pad (0.55 m) made the voxels at the port face solid, and the
+  probe (0.2 m out, reach 0.615 m) missed by ~0.19 m.
+- **User's rule (design):** when voxel rounding has to err, the space is too big, never too small; thin passages and the
+  cells at a port face count as space. Implemented in `FloodFill.ComputeLocked`: after the fill (and after the leak test,
+  so no new way out), every wall voxel 26-touching the filled space is added to the region. Unit tests 74/74 (new
+  `CoarseVoxelsKeepThePortFaceInTheSpace`; tunnel volume bound raised to 14 500 for the 12 000 m3 tunnel).
+- **In game `runs/20261203-201802`:** encloses 66 858 m3 (was 56 346: the wall layer), 3 passes, worst frame 113 ms;
+  `dockingPort2` (2.0, 0.0, -1.2) **ok, no problems**, area valid; design view opens there (screenshot
+  `bf34-editor.png`), only block "Attach at least one part" (empty design; outside 0). The test now accepts exactly that
+  (changed after the run, not rerun). 40 m: TooLarge, no red ball, passes.
+- **Regression, chunk 1 (`runs/20261203-202315`, suite mods.lock restored, all `shipyard-dev-skip-*` set except bugfix11
+  and bugfix13, the two Flood-scan suites): 44 ok, 0 failed, `done`.** Not run (time limit): the rest of the suite. Next
+  agent: chunks (a) m4a..m6, (b) bugfix, 3..9, (c) bugfix14..21 + 29, (d) m7 + m8, each by touching the other
+  `shipyard-dev-skip-*` flags in shipyard-dev's root; then one BF34 rerun (flag file + with-mod mod list minus KSPShipyard)
+  to confirm the relaxed design-view check. Dev mapping commented out, flags removed, mods.lock is the suite list.
+- **Regression chunk (a) m4a..m6 (`runs/20261203-203027`): 438 ok, 0 failed, `done`.** Chunk (b) was started and stopped
+  at the user's request (no result); chunks (b)-(d) not run: the user does not want the full suite now.
+- **BF34 rerun (`runs/20261203-205306`, with-mod list minus KSPShipyard):** 8 ok, 1 failed. The relaxed design-view check
+  passes ("opens on the port with no build-area block (only the empty-design one)"); enclosed, cube not shrunk, port valid and
+  TooLarge at 40 m all pass. **Failed:** worst scan frame 158 ms against the 150 ms limit (earlier runs 113-120 ms). Not
+  investigated (one run only); likely frame-time noise or a heavier Ensure frame. Next: look at the per-frame log of the scan
+  and lower the 40 ms per-frame Ensure budget if one frame is the cause.
+- **Green outline at the top of `runs/20261203-201802/shots/bf34-editor.png`:** it is the flood area's own outline
+  (`BuildAreaVisual`, FloodColor), seen edge-on from inside the tunnel; the dense grid is the 0.63 m voxel faces. Expected
+  build-area display, not a new bug. With the edge-voxel rule it now follows the wall voxels (the rock surface) instead of
+  sitting one voxel inside.
+- shipyard-dev restored: suite mods.lock, dev mapping commented out, bf34 flag and skip flags removed, KSP closed.
+- **Frame stall fixed (0.1.30):** the per-frame budget for building the rock's colliders and reading shapes is 16 ms (was
+  40). A chunk is started only if the slowest recent chunk (decaying estimate) still fits in what is left of the frame,
+  so one heavy chunk ends the frame instead of stacking on others. BF34 rerun (`runs/20261203-210223`, with-mod list
+  minus KSPShipyard): **9 ok, 0 failed**; worst scan frame 93 ms (worst Ensure frame 43 ms: a single chunk, which can't be
+  split), 12 463 chunks over 2354 frames; the scan now takes 79 s (was 47 s). BF11 + BF13 (`runs/20261203-210757`,
+  suite lock, all other suites skipped): 44 ok, 0 failed, `done`. Released as 0.1.30 and installed into with-mod.
+  shipyard-dev restored (suite lock, dev mapping commented out, flags removed, KSP closed).

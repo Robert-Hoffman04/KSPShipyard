@@ -13,8 +13,10 @@ namespace KSPShipyard.Geometry
         Degenerate,
         /// <summary>An input such as the up vector is unusable.</summary>
         InvalidInput,
-        /// <summary>Flood marker: the space around it is open, or larger than the max size.</summary>
+        /// <summary>Flood marker: the space around it is open.</summary>
         Leak,
+        /// <summary>Flood marker: the space is still walled in at the side of the max-size cube (larger than floodMaxSize).</summary>
+        TooLarge,
         /// <summary>Flood marker: no free space at the marker (it sits inside a part).</summary>
         Blocked,
         /// <summary>Flood marker: the space is still being computed.</summary>
