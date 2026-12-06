@@ -517,3 +517,28 @@ design view, changed, and rebuilt as a refit job.
 - **During the job:** at Begin, the original ship is removed into the job (stored in it) and the
   port is disabled as for any job. On completion the modified ship spawns on the same port
   (§10). Cancel restores the original ship exactly and refunds what was charged.
+
+## 15. Always-immersive VAB/SPH (approved by the user, 2026-12-06)
+
+- **Entering:** clicking the VAB or SPH at the Space Center opens the flight scene at the selected
+  launch site, frozen, instead of loading the building. The stock editor is hosted on top of it,
+  the same way the design view does it (§3). The world is live and rendered for real: KSC,
+  terrain, sky and visual mods. Nothing is captured or faked.
+- **Free-standing design:** there's no build port and no locked root. The first part placed
+  becomes the root, as in stock, and the craft can be placed and rotated freely above the pad.
+  There's no build area or containment check.
+- **Site switching:** the stock launch-site picker moves the scene to the new site right away,
+  and the design moves with it.
+- **Stock editor features:** New, Load, Save, Exit, the staging editor and craft files all behave
+  as stock. Exit returns to the Space Center.
+- **Crew:** the stock crew assignment (from the astronaut complex roster) applies only at the
+  stock launch pads. Other sites crew the craft from the crew they actually have there.
+- **Launch:** goes through a separate *launch-cost provider* interface. For the stock pads, the
+  provider charges stock funds and the craft spawns on the pad straight away, exactly like a
+  stock launch. Later pads can plug in their own provider (for example shipyard-style resources
+  and work) without changing the editor code. Crew sourcing follows the same per-site provider
+  split.
+- **Unchanged:** port builds (§1–§14) and refit keep working as they do now.
+- **Open technical risk:** the flight scene normally needs an active vessel. The first milestone
+  is a spike to find the cleanest way to stand the frozen flight scene up at a pad with no player
+  vessel there.
