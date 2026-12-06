@@ -89,7 +89,33 @@ namespace KSPShipyard
             Log($"anchor '{v.vesselName}' hidden ({n} renderer(s)) at {v.mainBody.bodyName} lat {v.latitude:F4} lon {v.longitude:F4} alt {v.altitude:F1}, landedAt '{v.landedAt}'");
         }
 
-        internal static void Opened() { Pending = null; Active = true; }
+        internal static void Opened(Vessel v)
+        {
+            Pending = null; Active = true;
+            // The anchor is a fresh uncommanded launch: its no-control lock and the launch's PhysicsEase lock hold
+            // ALL_SHIP_CONTROLS, which includes every EDITOR_* bit, so the editor's Exit/Launch buttons were not interactable
+            // (they never clear while the world is frozen). The anchor never flies, so both go.
+            foreach (var id in new[] { "vessel_noControl_" + v.id, "PhysicsEase" })
+                if (InputLockManager.lockStack.ContainsKey(id)) { InputLockManager.RemoveControlLock(id); Log($"input lock '{id}' cleared (it blocks the editor's buttons)"); }
+            controlLockSet?.SetValue(v, false);
+        }
+
+        private static readonly System.Reflection.FieldInfo controlLockSet = AccessTools.Field(typeof(Vessel), "controlLockSet");
+
+        /// <summary>The opening view: like the stock VAB/SPH looking out at the site, from the Space Center's side of the site,
+        /// raised above the pad/runway structures, with the site, the KSC and the sky in view.</summary>
+        internal static EditorHost.CameraPose? SitePose()
+        {
+            if (!Active && Pending == null) return null;
+            float hdg = 0f;
+            var ksc = SpaceCenter.Instance != null ? SpaceCenter.Instance.transform.position : Vector3.zero;
+            var toKsc = EditorHost.ToEditor(ksc);
+            var flat = new Vector2(toKsc.x, toKsc.z);
+            // Camera on the KSC side looking away from it (heading is the view direction).
+            if (flat.sqrMagnitude > 1f) hdg = Mathf.Atan2(-flat.x, -flat.y);
+            bool sph = Pending == EditorFacility.SPH || EditorHost.Facility == EditorFacility.SPH;
+            return new EditorHost.CameraPose { PivotHeight = sph ? 8f : 15f, Distance = sph ? 70f : 60f, Heading = hdg, Pitch = 12f * Mathf.Deg2Rad };
+        }
 
         /// <summary>Exit: close the editor, remove the anchor, back to the Space Center.</summary>
         internal static void Exit()
@@ -98,8 +124,17 @@ namespace KSPShipyard
             EditorHost.Close("immersive Exit", () =>
             {
                 Active = false;
+                EditorHost.InitialCameraPose = null;
                 var v = FlightGlobals.ActiveVessel;
-                if (IsAnchor(v)) v.Die();
+                if (IsAnchor(v))
+                {
+                    var id = v.id;
+                    v.Die();
+                    // Unfrozen for the close, the uncommanded anchor set its no-control lock again; it outlived the vessel into
+                    // the Space Center and its KSC_FACILITIES bit made the buildings ignore clicks (the SPH click after a VAB Exit).
+                    foreach (var lockId in new[] { "vessel_noControl_" + id, "PhysicsEase" })
+                        if (InputLockManager.lockStack.ContainsKey(lockId)) { InputLockManager.RemoveControlLock(lockId); Log($"input lock '{lockId}' cleared on Exit"); }
+                }
                 GamePersistence.SaveGame("persistent", HighLogic.SaveFolder, SaveMode.OVERWRITE);
                 HighLogic.LoadScene(GameScenes.SPACECENTER);
             });
@@ -149,6 +184,7 @@ namespace KSPShipyard
     [KSPAddon(KSPAddon.Startup.Flight, false)]
     public class ImmersiveEditorFlight : MonoBehaviour
     {
+        public static float SettleSeconds = 6f;
         private IEnumerator Start()
         {
             if (ImmersiveEditor.Pending == null) yield break;
@@ -168,13 +204,17 @@ namespace KSPShipyard
                 Debug.LogError($"[{ShipyardVersion.Name}] immersive: the anchor vessel never became ready");
                 yield break;
             }
-            for (int i = 0; i < 10; i++) yield return null;
+            // The fresh flight scene's terrain, scatterer sky and textures are still coming in for the first seconds after the
+            // launch (opened 2.6 s after the unpack, the frozen view stayed a grey wash): let them settle before freezing.
+            float settle = Time.realtimeSinceStartup;
+            while (Time.realtimeSinceStartup - settle < SettleSeconds) yield return null;
             ImmersiveEditor.Hide(v);   // parts may have re-enabled renderers on start
             var port = v.FindPartModuleImplementing<ModuleShipyardPort>();
             if (port == null) { Debug.LogError($"[{ShipyardVersion.Name}] immersive: the anchor has no ModuleShipyardPort"); yield break; }
             port.designInSPH = facility == EditorFacility.SPH;
             Debug.Log($"[{ShipyardVersion.Name}] immersive: opening the hosted editor ({facility}) on the anchor after {Time.realtimeSinceStartup - t0:F1} s");
-            if (EditorHost.Open(port)) ImmersiveEditor.Opened();
+            EditorHost.InitialCameraPose = ImmersiveEditor.SitePose;
+            if (EditorHost.Open(port)) ImmersiveEditor.Opened(v);
         }
     }
 }

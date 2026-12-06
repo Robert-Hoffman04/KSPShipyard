@@ -102,6 +102,11 @@ namespace KSPShipyard
 
         private static void Log(string s) => Debug.Log($"[{ShipyardVersion.Name}] hosted editor: {s}");
 
+        /// <summary>An editor camera view in design-frame terms: pivot height on the frame's axis, distance, heading and pitch (radians).</summary>
+        public struct CameraPose { public float PivotHeight, Distance, Heading, Pitch; }
+        /// <summary>When set and returning a value, the editor camera opens on that view instead of following the flight camera.</summary>
+        public static System.Func<CameraPose?> InitialCameraPose;
+
         public static bool Open(ModuleShipyardPort port, ConfigNode design = null)
         {
             if (Hosting) { Log("already open"); return false; }
@@ -602,6 +607,18 @@ namespace KSPShipyard
                 float pitch = Mathf.Asin(Mathf.Clamp(-f.y, -1f, 1f));
                 float minP = useVab ? vab.minPitch : sph.minPitch, maxP = useVab ? vab.maxPitch : sph.maxPitch;
                 pitch = Mathf.Clamp(pitch, Mathf.Max(minP, Mathf.Atan2(minH - h, d)), maxP);
+                string from = "the flight camera";
+                var over = InitialCameraPose?.Invoke();
+                if (over != null)
+                {
+                    // An opener with its own view (PLAN §15 immersive editor: above the launch site, not the flight camera's).
+                    h = over.Value.PivotHeight; d = over.Value.Distance; hdg = over.Value.Heading; pitch = over.Value.Pitch;
+                    pivotE = new Vector3(0, h, 0);
+                    if (useVab) { vab.maxDistance = Mathf.Max(vab.maxDistance, d * 3f); vab.maxHeight = Mathf.Max(vab.maxHeight, h * 4f); }
+                    else { sph.maxDistance = Mathf.Max(sph.maxDistance, d * 3f); sph.maxHeight = Mathf.Max(sph.maxHeight, h * 4f); }
+                    if (b != null) b.cameraMaxDistance = Mathf.Max(b.cameraMaxDistance, d * 3f);
+                    from = "the opener's view";
+                }
                 var rotE = Quaternion.AngleAxis(hdg * Mathf.Rad2Deg, Vector3.up) * Quaternion.AngleAxis(pitch * Mathf.Rad2Deg, Vector3.right);
                 GameObject pivot;
                 if (useVab)
@@ -620,7 +637,7 @@ namespace KSPShipyard
                 OpenCamBefore = saved.flightCamWorldPos; OpenCamRotBefore = saved.flightCamWorldRot;
                 OpenCamAfter = editorCam.transform.position; OpenCamRotAfter = editorCam.transform.rotation;
                 if (FlightCamera.fetch != null) FlightCamera.fetch.transform.SetPositionAndRotation(OpenCamAfter, OpenCamRotAfter);
-                Log($"editor camera posed from the flight camera: pivot height {h:F1} m, distance {d:F1} m, heading {hdg * Mathf.Rad2Deg:F0}°, pitch {pitch * Mathf.Rad2Deg:F0}°; "
+                Log($"editor camera posed from {from}: pivot height {h:F1} m, distance {d:F1} m, heading {hdg * Mathf.Rad2Deg:F0}°, pitch {pitch * Mathf.Rad2Deg:F0}°; "
                     + $"moved {(OpenCamAfter - OpenCamBefore).magnitude:F1} m, turned {Quaternion.Angle(OpenCamRotBefore, OpenCamRotAfter):F1}°");
             }
 
