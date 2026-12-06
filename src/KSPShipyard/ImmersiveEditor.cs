@@ -81,12 +81,28 @@ namespace KSPShipyard
 
         internal static bool IsAnchor(Vessel v) => v != null && v.vesselName == AnchorName;
 
+        /// <summary>Hides the anchor's own model. Only renderers of the part's models go: visual mods hang their own renderers on the
+        /// active vessel (Deferred's forward-compatibility quad, EVE's screen-space shadow caster), and turning those off broke the
+        /// whole scene's rendering (Scatterer's scattering became a flat grey wash, the sky blew out).</summary>
         internal static void Hide(Vessel v)
         {
-            int n = 0;
+            int n = 0, kept = 0;
             foreach (var p in v.parts)
-                foreach (var r in p.GetComponentsInChildren<Renderer>(true)) { if (r.enabled) { r.enabled = false; n++; } }
-            Log($"anchor '{v.vesselName}' hidden ({n} renderer(s)) at {v.mainBody.bodyName} lat {v.latitude:F4} lon {v.longitude:F4} alt {v.altitude:F1}, landedAt '{v.landedAt}'");
+            {
+                var model = new HashSet<Renderer>(p.FindModelComponents<Renderer>());
+                foreach (var r in p.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (!r.enabled) continue;
+                    if (model.Contains(r) && !IsVisualModRenderer(r)) { r.enabled = false; n++; } else kept++;
+                }
+            }
+            Log($"anchor '{v.vesselName}' hidden ({n} model renderer(s), {kept} visual-mod renderer(s) left on) at {v.mainBody.bodyName} lat {v.latitude:F4} lon {v.longitude:F4} alt {v.altitude:F1}, landedAt '{v.landedAt}'");
+        }
+
+        private static bool IsVisualModRenderer(Renderer r)
+        {
+            var sh = r.sharedMaterial != null && r.sharedMaterial.shader != null ? r.sharedMaterial.shader.name : "";
+            return !sh.StartsWith("KSP/") && !sh.StartsWith("Standard") && !sh.StartsWith("Legacy");
         }
 
         internal static void Opened(Vessel v)
@@ -204,8 +220,8 @@ namespace KSPShipyard
                 Debug.LogError($"[{ShipyardVersion.Name}] immersive: the anchor vessel never became ready");
                 yield break;
             }
-            // The fresh flight scene's terrain, scatterer sky and textures are still coming in for the first seconds after the
-            // launch (opened 2.6 s after the unpack, the frozen view stayed a grey wash): let them settle before freezing.
+            // Let the fresh flight scene's terrain and textures come in before freezing. (The grey wash once blamed on this was
+            // Hide() switching off visual-mod renderers on the vessel: see ImmersiveEditor.Hide.)
             float settle = Time.realtimeSinceStartup;
             while (Time.realtimeSinceStartup - settle < SettleSeconds) yield return null;
             ImmersiveEditor.Hide(v);   // parts may have re-enabled renderers on start

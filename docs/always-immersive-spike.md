@@ -40,17 +40,19 @@ landedAt 'LaunchPad', 0 visible renderers; hosted editor open, world frozen, VAB
 - Evidence: `ai-VAB-0-ksc`, `ai-VAB-1-editor`, `ai-VAB-2-back`, `ai-SPH-0-ksc`, `ai-SPH-1-editor`, `ai-SPH-2-back` in
   `runs/20261206-152530/shots`.
 
-## Visuals: NOT right yet (next chunk)
-- The editor UI itself matches a stock VAB (compared with `runs/20261128-022753/shots/bf16-stock-vab.png`): the bottom-left
-  fuel/symmetry widget, bottom-right KER/launcher/RESET and the VESSEL Delta-V panel are stock editor UI (stock shows the dV
-  panel once there is a part). The flight UI is hidden. Extra: the ship name reads "KSPShipyard immersive anchor addition".
-- **The world renders wrong.** VAB: a flat grey wash over the pad (no sky, KSC barely visible). SPH: overexposed white sky,
-  washed-out terrain, a big grey slab at top left. A normal hosted editor on the pad (`runs/20261128-023030/shots/bf16-hosted-area.png`)
-  renders fine with the same camera set, so it is specific to opening right after the launch. A 6 s settle before opening
-  (`ImmersiveEditorFlight.SettleSeconds`) did not change it. Unchecked: scatterer/EVE state right after the scene start, the
-  flight camera's own position (the camera pose is now set from `ImmersiveEditor.SitePose`, 60-70 m from the site on the KSC
-  side, 8-15 m up, 12 deg down: `EditorHost.InitialCameraPose`), and whether the world freeze stops their first-frame setup.
-  Next step: compare against the same launch with no editor open after the same seconds, then with the freeze off.
+## Visuals: fixed (run 2026-12-06 15:47, `runs/20261206-154755`, clean rerun `runs/20261206-155155` (done, 20 CHECK ok, no CHECK-FAILED`)
+- **Bisect** (VAB anchor launch, temporary dev modes, removed after): (a) plain flight, no editor, no freeze: same grey wash,
+  so neither the editor nor the freeze caused it; (b) frozen without the editor: same; turning Scatterer's behaviours off
+  removed the wash (EVE or Parallax off did not); (c) the anchor launched with its renderers NOT hidden: normal sky and KSC.
+- **Root cause: `ImmersiveEditor.Hide` disabled every Renderer under the part**, which included two that visual mods attach
+  to the active vessel: Deferred's `Quad` (`Deferred/DummyForwardShader`) and EVE's `ScreenSpaceShadowsManager`
+  (`EVE/InvisibleShadowCaster`). With those off, Scatterer's screen-space scattering drew a flat grey wash (VAB) / blown-out
+  sky (SPH; the grey slab was the same effect). The normal hosted editor never hid vessel renderers, so it was fine.
+- **Fix:** Hide only the part's model renderers (`Part.FindModelComponents<Renderer>()`) with KSP/Standard/Legacy shaders;
+  other renderers stay on (log: "5 model renderer(s), 2 visual-mod renderer(s) left on"). The test counts model renderers only.
+- Ship name: the design craft on the anchor is named with stock `#autoLOC_900530` ("Untitled Space Craft"), empty description.
+- Evidence: `ai-VAB-1-editor.png` (pad, blue sky, EVE clouds, KSC tanks/tower) and `ai-SPH-1-editor.png` (runway, sky,
+  hills) look like normal flight at the site.
 
 ## Open issues (later chunks)
 1. Exit: fixed (above).

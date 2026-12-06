@@ -56,6 +56,13 @@ public partial class ShipyardDevDriver
             yield return Wait(1, "shot");
         }
 
+        static void AiCams(string tag)
+        {
+            foreach (var c in Camera.allCameras.OrderBy(c => c.depth))
+                L("AI cams " + tag + ": " + c.name + " depth " + c.depth + " pos " + c.transform.position + " fwd " + c.transform.forward + " near " + c.nearClipPlane + " far " + c.farClipPlane + " mask 0x" + c.cullingMask.ToString("X") + " clear " + c.clearFlags + " hdr " + c.allowHDR);
+            L("AI render " + tag + ": fog " + RenderSettings.fog + " " + RenderSettings.fogColor + " ambient " + RenderSettings.ambientMode + " " + RenderSettings.ambientLight + " skybox " + (RenderSettings.skybox ? RenderSettings.skybox.name : "null") + " sun " + (RenderSettings.sun ? RenderSettings.sun.name : "null") + " UT " + Planetarium.GetUniversalTime());
+        }
+
         IEnumerator Immersive()
         {
             const string M = "AI";
@@ -102,11 +109,14 @@ public partial class ShipyardDevDriver
                 {
                     L(M + ": anchor situation " + v.situation + " landedAt '" + v.landedAt + "' alt " + v.altitude.ToString("F1") + " vessels " + FlightGlobals.Vessels.Count);
                     Check(v.landedAt == site || v.landedAt.Contains(site), M + ": the anchor is at " + site);
-                    int shown = v.parts.Sum(p => p.GetComponentsInChildren<Renderer>(true).Count(r => r.enabled && r.gameObject.activeInHierarchy));
-                    Check(shown == 0, M + ": the anchor has no visible renderers (" + shown + ")");
+                    // Only the part's own model counts: visual mods' renderers on the vessel (Deferred's dummy quad, EVE's invisible
+                    // shadow caster) must stay on, or the scene renders as a grey wash.
+                    int shown = v.parts.Sum(p => p.FindModelComponents<Renderer>().Count(r => r.enabled && r.gameObject.activeInHierarchy && r.sharedMaterial != null && r.sharedMaterial.shader.name.StartsWith("KSP/")));
+                    Check(shown == 0, M + ": the anchor's model has no visible renderers (" + shown + ")");
                 }
                 Check(EditorHost.WorldFrozen, M + ": the world is frozen");
                 Check(EditorHost.Facility == f, M + ": the editor style is " + f + " (" + EditorHost.Facility + ")");
+                AiCams("editor-" + f);
                 Shot("ai-" + f + "-1-editor");
                 yield return Wait(1, "shot");
                 // Exit with a real click.
