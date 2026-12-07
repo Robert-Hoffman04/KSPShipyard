@@ -93,7 +93,11 @@ public partial class ShipyardDevDriver
 
             CraftSiteLaunch.DevStripClamps = File.Exists(Path.Combine(root, "shipyard-dev-site-noclamps"));
             bool quick = File.Exists(Path.Combine(root, "shipyard-dev-site-quick"));
+            // Flag run: the flag placed and launched, then the Minimus pad (a flight round-trip before the next building click),
+            // then the flag site in the SPH (forward = the flag's arrow) and in the VAB.
+            bool flagRun = File.Exists(Path.Combine(root, "shipyard-dev-site-flagrun"));
             if (!quick) {
+            if (!flagRun) {
             // ---- stock pad: stock funds and the stock crew assignment.
             Step(M + " stock");
             yield return StOpen(Object.FindObjectOfType<VehicleAssemblyBuilding>(), M + " VAB (stock)");
@@ -120,6 +124,7 @@ public partial class ShipyardDevDriver
             yield return Wait(1, "shot");
             sv.Die();
             yield return Wait(1, "removed");
+            }
 
             // ---- the flag site (launched from the pad, then given resources).
             Step(M + " flag");
@@ -155,74 +160,116 @@ public partial class ShipyardDevDriver
 
             string[] want = { "Kerbin Ship Yard", "Minimus Launch Pad", "Flag Site" };
             string[] tags = { "sl-dock", "sl-pad", "sl-flag" };
-            for (int i = 0; i < (quick ? 2 : want.Length); i++)
+            if (flagRun)
             {
-                Step(M + " " + want[i]);
-                yield return StOpen(Object.FindObjectOfType<VehicleAssemblyBuilding>(), M + " VAB " + want[i]);
+                yield return SlSite(M, "Minimus Launch Pad", "sl-pad", Object.FindObjectOfType<VehicleAssemblyBuilding>(), "VAB", "Kerbal X");
                 if (aiTimedOut) yield break;
-                var s = CraftSites.All().FirstOrDefault(x => x.Display.StartsWith(want[i]) && x.Editor == "VAB");
-                Check(s != null, M + ": site " + want[i] + " listed");
-                if (s == null) { yield return StToKsc(); continue; }
-                yield return StPick(M, s.Name, tags[i] + "-site");
-                yield return LtLoadDialog(M, tags[i] + "-load");
-                yield return Wait(3, "craft");
-                yield return AiCloseDialogs(M);
-                var before = CraftSiteLaunch.Have(s.Vessel);
-                var siteCrew = s.Vessel.GetVesselCrew().Select(c => c.name).ToList();
-                L(M + ": " + want[i] + " before: " + SlStr(before) + "; site crew [" + string.Join(", ", siteCrew.ToArray()) + "]; editor crew [" + string.Join(", ", DesignCrewNames()) + "]");
-                Shot(tags[i] + "-editor");
-                yield return Wait(1, "shot");
-                CraftSiteLaunch.Events.Clear();
-                CraftSiteLaunch.Spawned = null;
-                yield return SlLaunchClick(M);
-                yield return StWaitScene(GameScenes.FLIGHT, want[i] + " launch");
-                if (aiTimedOut) { L(M + ": events " + string.Join(" | ", CraftSiteLaunch.Events.ToArray())); yield break; }
-                // 30 s without a new step of the launch (the site vessel loading, the charge, the parts starting) is a stall.
-                for (float t = Time.realtimeSinceStartup; CraftSiteLaunch.Spawned == null && Time.realtimeSinceStartup - t < 30 && !CraftSiteLaunch.Events.Any(e => e.StartsWith("failed"));)
-                {
-                    int n0 = CraftSiteLaunch.Events.Count;
-                    yield return new WaitForSeconds(0.5f);
-                    if (CraftSiteLaunch.Events.Count != n0) t = Time.realtimeSinceStartup;
-                }
-                var nv = CraftSiteLaunch.Spawned;
-                Check(nv != null, M + ": " + want[i] + " craft spawned (" + string.Join(" | ", CraftSiteLaunch.Events.ToArray()) + ")");
-                if (nv == null) { Shot(tags[i] + "-nospawn"); yield return Wait(1, "shot"); yield return StToKsc(); continue; }
-                var site = FlightGlobals.Vessels.FirstOrDefault(v => v.persistentId == s.Vessel.persistentId);
-                yield return Wait(1.5f, "settle");
-                Shot(tags[i] + "-flight-0");
-                Vector3 rel0 = site.transform.InverseTransformPoint(nv.transform.position);
-                int parts0 = nv.parts.Count, siteParts0 = site.parts.Count;
-                float maxRelV = 0, maxMove = 0;
-                float maxDist = 0;
-                for (int k = 0; k < 30; k++)
-                {
-                    yield return new WaitForSeconds(0.5f);
-                    if (nv == null || site == null) break;
-                    maxRelV = Mathf.Max(maxRelV, (float)(nv.obt_velocity - site.obt_velocity).magnitude);
-                    maxMove = Mathf.Max(maxMove, (site.transform.InverseTransformPoint(nv.transform.position) - rel0).magnitude);
-                    maxDist = Mathf.Max(maxDist, (nv.transform.position - site.transform.position).magnitude);
-                    if (k % 6 == 5) L(M + ": " + want[i] + " t=" + (k + 1) / 2f + " s dist " + (nv.transform.position - site.transform.position).magnitude.ToString("F2") + " m, rel v " + (nv.obt_velocity - site.obt_velocity).magnitude.ToString("F3") + " sit " + nv.situation + "/" + site.situation);
-                }
-                bool alive = nv != null && site != null;
-                Check(alive && FlightGlobals.ActiveVessel == nv, M + ": " + want[i] + " new craft is the active vessel and both survive");
-                if (!alive) continue;
-                var after = SlHave(site);
-                var used = before.Keys.ToDictionary(k => k, k => before[k] - (after.TryGetValue(k, out double a) ? a : 0));
-                L(M + ": " + want[i] + " after: " + SlStr(after) + "; taken " + SlStr(used));
-                Check(used.TryGetValue("Ore", out double ore) && ore > 1 && used.TryGetValue("LiquidFuel", out double lf) && lf > 1, M + ": " + want[i] + " Ore and fuel taken from the site");
-                var crew = nv.GetVesselCrew().Select(c => c.name).ToList();
-                L(M + ": " + want[i] + " craft crew [" + string.Join(", ", crew.ToArray()) + "]");
-                Check(crew.All(siteCrew.Contains), M + ": " + want[i] + " crew only from the site (" + crew.Count + " aboard, site had " + siteCrew.Count + ")");
-                if (siteCrew.Contains(SlCrew))
-                    Check(crew.Contains(SlCrew) && !site.GetVesselCrew().Any(c => c.name == SlCrew), M + ": " + want[i] + " " + SlCrew + " moved from the site to the new craft");
-                if (want[i] == "Kerbin Ship Yard")
-                    Check(nv.situation == Vessel.Situations.ORBITING && site.situation == Vessel.Situations.ORBITING, M + ": dock craft is ORBITING (" + nv.situation + ")");
-                L(M + ": " + want[i] + " stability: parts " + parts0 + " -> " + nv.parts.Count + ", site parts " + siteParts0 + " -> " + site.parts.Count + ", max rel speed " + maxRelV.ToString("F3") + " m/s, max move " + maxMove.ToString("F3") + " m, max dist " + maxDist.ToString("F2") + " m, sit " + nv.situation + ", dist to site root " + (nv.transform.position - site.transform.position).magnitude.ToString("F1") + " m");
-                Check(nv.parts.Count == parts0 && site.parts.Count == siteParts0 && maxRelV < 1f && maxMove < 1f, M + ": " + want[i] + " stable for 15 s at the site");
-                Shot(tags[i] + "-flight-15");
-                yield return Wait(1, "shot");
-                yield return StToKsc();
+                SlFlagEditor("SPH");
+                yield return SlSite(M, "Flag Site", "sl-flag-sph", Object.FindObjectOfType<SpacePlaneHangarBuilding>(), "SPH", "E42", true);
+                if (aiTimedOut) yield break;
+                SlFlagEditor("VAB");
+                yield return SlSite(M, "Flag Site", "sl-flag-vab", Object.FindObjectOfType<VehicleAssemblyBuilding>(), "VAB", "Kerbal X", true);
+                yield break;
             }
+            for (int i = 0; i < (quick ? 2 : want.Length); i++)
+                yield return SlSite(M, want[i], tags[i], Object.FindObjectOfType<VehicleAssemblyBuilding>(), "VAB", "Kerbal X");
+        }
+
+        /// <summary>At the craft site named want: open the editor with a real building click, pick the site, load the craft with
+        /// the Load dialog, launch with a real click, then check the charge, the crew and 15 s of stability at the site.</summary>
+        /// <summary>Test setup at the Space Center: the flag site's editor (its PAW option) set in the saved flag part.</summary>
+        void SlFlagEditor(string ed)
+        {
+            foreach (var pv in HighLogic.CurrentGame.flightState.protoVessels)
+                if (pv.vesselName == "Flag Site")
+                    foreach (var pp in pv.protoPartSnapshots)
+                        foreach (var m in pp.modules)
+                            if (m.moduleName == nameof(ModuleConstructionSite)) { m.moduleValues.SetValue("siteEditor", ed, true); L("SL: flag site editor set to " + ed); }
+            GamePersistence.SaveGame("persistent", StSave, SaveMode.OVERWRITE);
+        }
+
+        IEnumerator SlSite(string M, string want, string tag, SpaceCenterBuilding building, string ed, string craft, bool remove = false)
+        {
+            Step(M + " " + want);
+            yield return StOpen(building, M + " " + ed + " " + want);
+            if (aiTimedOut) yield break;
+            var s = CraftSites.All().FirstOrDefault(x => x.Display.StartsWith(want) && x.Editor == ed);
+            Check(s != null, M + ": site " + want + " listed");
+            if (s == null) { yield return StToKsc(); yield break; }
+            yield return StPick(M, s.Name, tag + "-site");
+            yield return LtLoadDialog(M, tag + "-load", craft);
+            yield return Wait(3, "craft");
+            yield return AiCloseDialogs(M);
+            var before = CraftSiteLaunch.Have(s.Vessel);
+            var siteCrew = s.Vessel.GetVesselCrew().Select(c => c.name).ToList();
+            L(M + ": " + want + " before: " + SlStr(before) + "; site crew [" + string.Join(", ", siteCrew.ToArray()) + "]; editor crew [" + string.Join(", ", DesignCrewNames()) + "]");
+            Shot(tag + "-editor");
+            yield return Wait(1, "shot");
+            CraftSiteLaunch.Events.Clear();
+            CraftSiteLaunch.Spawned = null;
+            yield return SlLaunchClick(M);
+            yield return StWaitScene(GameScenes.FLIGHT, want + " launch");
+            if (aiTimedOut) { L(M + ": events " + string.Join(" | ", CraftSiteLaunch.Events.ToArray())); yield break; }
+            // 30 s without a new step of the launch (the site vessel loading, the charge, the parts starting) is a stall.
+            for (float t = Time.realtimeSinceStartup; CraftSiteLaunch.Spawned == null && Time.realtimeSinceStartup - t < 30 && !CraftSiteLaunch.Events.Any(e => e.StartsWith("failed"));)
+            {
+                int n0 = CraftSiteLaunch.Events.Count;
+                yield return new WaitForSeconds(0.5f);
+                if (CraftSiteLaunch.Events.Count != n0) t = Time.realtimeSinceStartup;
+            }
+            var nv = CraftSiteLaunch.Spawned;
+            Check(nv != null, M + ": " + want + " craft spawned (" + string.Join(" | ", CraftSiteLaunch.Events.ToArray()) + ")");
+            if (nv == null) { Shot(tag + "-nospawn"); yield return Wait(1, "shot"); yield return StToKsc(); yield break; }
+            var site = FlightGlobals.Vessels.FirstOrDefault(v => v.persistentId == s.Vessel.persistentId);
+            yield return Wait(1.5f, "settle");
+            Shot(tag + "-flight-0");
+            Vector3 rel0 = site.transform.InverseTransformPoint(nv.transform.position);
+            int parts0 = nv.parts.Count, siteParts0 = site.parts.Count;
+            float maxRelV = 0, maxMove = 0;
+            float maxDist = 0;
+            for (int k = 0; k < 30; k++)
+            {
+                yield return new WaitForSeconds(0.5f);
+                if (nv == null || site == null) break;
+                maxRelV = Mathf.Max(maxRelV, (float)(nv.obt_velocity - site.obt_velocity).magnitude);
+                maxMove = Mathf.Max(maxMove, (site.transform.InverseTransformPoint(nv.transform.position) - rel0).magnitude);
+                maxDist = Mathf.Max(maxDist, (nv.transform.position - site.transform.position).magnitude);
+                if (k % 6 == 5) L(M + ": " + want + " t=" + (k + 1) / 2f + " s dist " + (nv.transform.position - site.transform.position).magnitude.ToString("F2") + " m, rel v " + (nv.obt_velocity - site.obt_velocity).magnitude.ToString("F3") + " sit " + nv.situation + "/" + site.situation);
+            }
+            bool alive = nv != null && site != null;
+            Check(alive && FlightGlobals.ActiveVessel == nv, M + ": " + want + " new craft is the active vessel and both survive");
+            if (!alive) yield break;
+            var after = SlHave(site);
+            var used = before.Keys.ToDictionary(k => k, k => before[k] - (after.TryGetValue(k, out double a) ? a : 0));
+            L(M + ": " + want + " after: " + SlStr(after) + "; taken " + SlStr(used));
+            Check(used.TryGetValue("Ore", out double ore) && ore > 1 && used.TryGetValue("LiquidFuel", out double lf) && lf > 1, M + ": " + want + " Ore and fuel taken from the site");
+            var crew = nv.GetVesselCrew().Select(c => c.name).ToList();
+            L(M + ": " + want + " craft crew [" + string.Join(", ", crew.ToArray()) + "]");
+            Check(crew.All(siteCrew.Contains), M + ": " + want + " crew only from the site (" + crew.Count + " aboard, site had " + siteCrew.Count + ")");
+            if (siteCrew.Contains(SlCrew))
+                Check(crew.Contains(SlCrew) && !site.GetVesselCrew().Any(c => c.name == SlCrew), M + ": " + want + " " + SlCrew + " moved from the site to the new craft");
+            if (want == "Kerbin Ship Yard")
+                Check(nv.situation == Vessel.Situations.ORBITING && site.situation == Vessel.Situations.ORBITING, M + ": dock craft is ORBITING (" + nv.situation + ")");
+            L(M + ": " + want + " stability: parts " + parts0 + " -> " + nv.parts.Count + ", site parts " + siteParts0 + " -> " + site.parts.Count + ", max rel speed " + maxRelV.ToString("F3") + " m/s, max move " + maxMove.ToString("F3") + " m, max dist " + maxDist.ToString("F2") + " m, sit " + nv.situation + ", dist to site root " + (nv.transform.position - site.transform.position).magnitude.ToString("F1") + " m");
+            Check(nv.parts.Count == parts0 && site.parts.Count == siteParts0 && maxRelV < 1f && maxMove < 1f, M + ": " + want + " stable for 15 s at the site");
+            if (ed == "SPH")
+            {
+                // The flag's arrow is the site frame's +Z; an SPH craft's nose (root part up, as built in the SPH) must point along it.
+                var sp = site.parts.FirstOrDefault(q => q.FindModuleImplementing<ModuleConstructionSite>() != null);
+                if (sp != null)
+                {
+                    ModuleBuildPad.SiteFrameOf(sp, out _, out var fr);
+                    Vector3 arrow = sp.transform.rotation * fr * Vector3.forward, nose = nv.rootPart.transform.up;
+                    float ang = Vector3.Angle(arrow, nose);
+                    L(M + ": " + want + " SPH arrow " + arrow + " craft nose " + nose + " root fwd " + nv.rootPart.transform.forward + " angle " + ang.ToString("F1"));
+                    Check(ang < 5f, M + ": " + want + " SPH craft forward matches the flag's arrow (" + ang.ToString("F1") + " deg)");
+                }
+                else Check(false, M + ": " + want + " flag part found on the site");
+            }
+            Shot(tag + "-flight-15");
+            yield return Wait(1, "shot");
+            if (remove && nv != null) { nv.Die(); yield return Wait(1, "removed"); }
+            yield return StToKsc();
         }
 
         static string[] DesignCrewNames()

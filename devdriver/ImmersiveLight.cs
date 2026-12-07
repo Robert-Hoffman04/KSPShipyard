@@ -99,7 +99,7 @@ public partial class ShipyardDevDriver
 
         /// <summary>Kerbal X through the stock Load dialog: real clicks on Load, the craft's entry and the dialog's Load button.
         /// Every frame for 6 s after the last click the loading screen must stay down.</summary>
-        IEnumerator LtLoadDialog(string M, string shotTag)
+        IEnumerator LtLoadDialog(string M, string shotTag, string craft = "Kerbal X")
         {
             var el = EditorLogic.fetch;
             yield return OsClick(ScreenCenter(el.loadBtn.gameObject), false);
@@ -108,9 +108,9 @@ public partial class ShipyardDevDriver
             Check(dlg != null, M + ": the Load dialog opens");
             if (dlg == null) { Shot(shotTag + "-nodialog"); yield break; }
             yield return Wait(1, "dialog fills");
-            var entry = Object.FindObjectsOfType<CraftEntry>().FirstOrDefault(e => e.craftName == "Kerbal X" && !e.isStock) ?? Object.FindObjectsOfType<CraftEntry>().FirstOrDefault(e => e.craftName == "Kerbal X");
+            var entry = Object.FindObjectsOfType<CraftEntry>().FirstOrDefault(e => e.craftName == craft && !e.isStock) ?? Object.FindObjectsOfType<CraftEntry>().FirstOrDefault(e => e.craftName == craft);
             L(M + ": entries [" + string.Join(", ", Object.FindObjectsOfType<CraftEntry>().Select(e => e.craftName + (e.isStock ? "(stock)" : "")).ToArray()) + "]");
-            Check(entry != null, M + ": Kerbal X listed");
+            Check(entry != null, M + ": " + craft + " listed");
             if (entry == null) { Shot(shotTag + "-noentry"); yield break; }
             yield return OsClick(ScreenCenter(entry.Toggle.gameObject), false);
             yield return Wait(1, "selected");
@@ -127,7 +127,7 @@ public partial class ShipyardDevDriver
                 yield return null;
             }
             Check(shown == 0 && !held, M + ": no loading screen while the craft loads (" + shown + "/" + frames + " frames shown, held " + held + ")");
-            Check(el.ship != null && el.ship.parts.Count > 10, M + ": Kerbal X loaded (" + (el.ship != null ? el.ship.parts.Count : 0) + " parts)");
+            Check(el.ship != null && el.ship.parts.Count > 10, M + ": " + craft + " loaded (" + (el.ship != null ? el.ship.parts.Count : 0) + " parts)");
         }
 
         IEnumerator ImmersiveLight()
