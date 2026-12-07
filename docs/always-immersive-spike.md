@@ -61,3 +61,57 @@ landedAt 'LaunchPad', 0 visible renderers; hosted editor open, world frozen, VAB
 3. Free-standing mode (no port root, first part is root), launch-cost providers and site switching: as PLAN §15.
 4. The anchor briefly shows flight UI / is a real PRELAUNCH vessel in the save while open; Exit removes it. A save while
    open must handle it.
+
+---
+
+# Editor-scene route (PLAN §15 as rewritten, 2026-12-06): the anchor/flight path above is removed
+
+## Findings (decompiled PSystemSetup, UpgradeableObject, FlightDriver, ShipConstruction)
+- The planet system (PSystemSetup, Kerbin PQS, ScaledSpace, FlightCamera stack, GalaxyCubeControl, Sun, SunFlare) is
+  DontDestroyOnLoad and stays loaded in the editor. `PSystemSetup.OnLevelLoaded` only switches it per scene: `SetEditor`
+  turns ScaledCamera, galaxy, FlightCamera, Sun/flare off and `SetPQSInactive()`; `SetSpaceCentre` turns them all on,
+  `cb.forceActivate`, targets the PQS sphere at the FlightCamera, `SetPQSActive(pqs)`, `FloatingOrigin.SetOffset(KSC)`.
+  `OnSceneChange` -> `SetDisabled` resets everything for the next scene, so nothing needs undoing on exit.
+- The KSC buildings (incl. the pad/runway models that hold the spawn transforms `Facility/LaunchPad_spawn`) are
+  UpgradeableObjects: on a SPACECENTER -> EDITOR switch `OnGameSceneSwitchRequested` despawns their level model (the
+  facility transform is left empty; the spawn lookup fails). `uo.setLevel(uo.FacilityLevel)` spawns it again the stock way;
+  the EDITOR -> SPACECENTER switch despawns and respawns as usual.
+- Launch frame: `ShipConstruction.PutShipToGround` translates the craft so its lowest point sits on the spawn point. The
+  spawn transform's own `up` is NOT the surface normal (logged (-0.8,0,0.6) at the pad), so the editor frame is built from
+  the body's local up at the spawn position and the spawn transform's heading.
+- Editor cameras: `Main Camera` (depth -1, parts/editor layers) and `sceneryCam` (depth -2, layer 15 + skybox: the building).
+  FlightCamera's `Camera 00` is depth 0, i.e. after the editor camera.
+
+## Approach (src/KSPShipyard/ImmersiveEditor.cs, `ImmersiveEditorWorld`, EditorAny addon, alwaysImmersive only)
+1. Wait for `VABscenery`/`SPHscenery`, EditorBounds and EditorLogic; disable the scenery's renderers (colliders stay).
+2. Invoke the private `PSystemSetup.SetSpaceCentre` (reflection), respawn the KSC facility levels, find the launch site's
+   spawn transform (SpaceCenterFacility spawn point, else LaunchSite), `FloatingOrigin.SetOffset(spawn.position)`.
+3. Each LateUpdate the FlightCamera (ScaledCamera and the galaxy camera follow it) is posed as
+   `spawn.position + frame * (editorCam.pos - floor)`, `frame * editorCam.rot`, same FoV; floor =
+   (rootPartSpawnPoint.x, constructionBounds.min.y, rootPartSpawnPoint.z).
+4. sceneryCam off; flight cams drawn before the editor camera, without the part layer; the editor camera clears depth only
+   and drops the world layers (so it doesn't draw the terrain a second time in editor coordinates).
+
+## Alternatives considered
+- Moving/rotating the planet so the site sits at the editor origin with editor up: true shared depth, but CelestialBody
+  rotation/inverseRotation and Planetarium drive the body transform every frame; more invasive. Later, if depth matters.
+- Moving the editor (parts, camera, bounds) into the world frame: EditorLogic assumes Y-up everywhere. Rejected.
+
+## In-game evidence (shipyard-dev, run 2026-12-06 16:57, `runs/20261206-165742`, all CHECK ok, no CHECK-FAILED)
+Real clicks on the VAB and the SPH buildings at the Space Center open the stock editor scene; a pod (VAB) / Mk1 cockpit
+(SPH) is spawned and dropped as root with a real click; a real click on Exit ("Don't Save") returns to the Space Center.
+- `ai-VAB-2-part.png`: the real launch pad (water tower, fuel tanks, pipes), KSC grass and trees, Mun in the sky; the pod
+  hangs at the stock spawn height straight above the pad centre. No VAB building.
+- `ai-SPH-2-part.png`: the runway threshold markings under the cockpit, aligned with the runway; grass, hills.
+- The building's renderers live in the additive scenes `VABscenery`/`SPHscenery` and the upgrade-level interior
+  (`VABmodern`/`SPHmodern`, loaded later); all renderers of every scene other than the editor scene and
+  DontDestroyOnLoad are switched off for the first 20 s.
+
+## Open issues
+1. The save's time was night at the KSC: black sky (galaxy cube is on, but no atmosphere glow at night); untested by day.
+   Sun light is on (SetSpaceCentre); the editor's own lights still light the world near the craft.
+2. Depth: the craft is always drawn over the world (editor camera clears depth). Matching near/far of the flight cameras
+   to the editor camera (same pose relative to the content) would allow a shared depth buffer.
+3. The editor camera's bounds/colliders are still the building's (camera limits, floor collider); site switching, the
+   free-standing mode, launch providers: later milestones.
+4. Planetarium is unpaused (SetSpaceCentre) while editing; the stock editor pauses it.

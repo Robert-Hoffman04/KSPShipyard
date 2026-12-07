@@ -3,9 +3,9 @@ using System.Linq;
 using KSPShipyard;
 using UnityEngine;
 
-// PLAN §15 spike: always-immersive VAB/SPH. Flag file "shipyard-dev-immersive" runs only this: real clicks on the VAB and the
-// SPH buildings at the Space Center must open the frozen flight scene at the LaunchPad / Runway with the hosted editor on top,
-// no visible vessel and no VAB/SPH scene load; a real click on Exit returns to the Space Center with the anchor gone.
+// PLAN §15 spike: always-immersive VAB/SPH (editor-scene route). Flag file "shipyard-dev-immersive" runs only this: real clicks
+// on the VAB and the SPH buildings at the Space Center open the stock editor scene showing the real world at the LaunchPad /
+// Runway instead of the building; a part is placed; a real click on Exit returns to the Space Center.
 public partial class ShipyardDevDriver
 {
     partial class Runner
@@ -63,18 +63,29 @@ public partial class ShipyardDevDriver
             L("AI render " + tag + ": fog " + RenderSettings.fog + " " + RenderSettings.fogColor + " ambient " + RenderSettings.ambientMode + " " + RenderSettings.ambientLight + " skybox " + (RenderSettings.skybox ? RenderSettings.skybox.name : "null") + " sun " + (RenderSettings.sun ? RenderSettings.sun.name : "null") + " UT " + Planetarium.GetUniversalTime());
         }
 
+        IEnumerator AiCloseDialogs(string M)
+        {
+            foreach (var d in Object.FindObjectsOfType<PopupDialog>().ToList())
+            {
+                var btn = d.GetComponentsInChildren<UnityEngine.UI.Button>(false).FirstOrDefault();
+                if (btn == null) continue;
+                L(M + ": closing dialog '" + d.name + "' with a click on '" + btn.name + "'");
+                yield return OsClick(ScreenCenter(btn.gameObject), false);
+                yield return Wait(1, "dialog closes");
+            }
+        }
+
         IEnumerator Immersive()
         {
             const string M = "AI";
             ImmersiveEditor.Enabled = true;
+            stockEditorVisit = true;   // this route loads the stock editor scene (its building is hidden, not skipped)
             foreach (var f in new[] { EditorFacility.VAB, EditorFacility.SPH })
             {
-                string site = ImmersiveEditor.DefaultSite(f);
                 Step(M + " " + f);
                 if (HighLogic.LoadedScene != GameScenes.SPACECENTER) { HighLogic.LoadScene(GameScenes.SPACECENTER); yield return AiWaitScene(GameScenes.SPACECENTER, "ksc"); }
                 if (aiTimedOut) yield break;
                 yield return Wait(6, "space center settles");
-                // KSP's welcome/tutorial dialogs at the Space Center take the clicks: closed with a real click on their button.
                 foreach (var d in Object.FindObjectsOfType<PopupDialog>().ToList())
                 {
                     var btn = d.GetComponentsInChildren<UnityEngine.UI.Button>(false).FirstOrDefault();
@@ -90,53 +101,71 @@ public partial class ShipyardDevDriver
                 L(M + ": " + f + " building point " + at + " via " + how);
                 Check(ok, M + ": a screen point on the " + f + " building is found");
                 if (!ok) { Shot("ai-" + f + "-ksc-nopoint"); yield return Wait(1, "shot"); yield break; }
-                L(M + ": before the " + f + " click: locks [" + string.Join(", ", InputLockManager.lockStack.Select(k => k.Key + "=0x" + k.Value.ToString("X")).ToArray()) + "] UI hit [" + UiHitAt(at) + "]");
                 Shot("ai-" + f + "-0-ksc");
                 yield return Wait(1, "shot");
                 yield return OsClick(at, false);
                 yield return Wait(1, "hover");
                 if (HighLogic.LoadedScene == GameScenes.SPACECENTER) yield return OsClick(at, false);   // first click may only select
-                yield return AiWaitScene(GameScenes.FLIGHT, f + "-noflight");
+                yield return AiWaitScene(GameScenes.EDITOR, f + "-noeditor");
                 if (aiTimedOut) yield break;
                 float t0 = Time.realtimeSinceStartup;
-                while (!(EditorHost.Hosting && EditorHost.Ready) && Time.realtimeSinceStartup - t0 < 30) yield return new WaitForSeconds(1);
-                Check(EditorHost.Hosting && EditorHost.Ready, M + ": the hosted editor opens in flight after the " + f + " click");
-                if (!(EditorHost.Hosting && EditorHost.Ready)) { Shot("ai-" + f + "-noeditor"); yield return Wait(1, "shot"); yield break; }
-                yield return Wait(4, "editor settles");
-                var v = FlightGlobals.ActiveVessel;
-                Check(v != null && v.vesselName == ImmersiveEditor.AnchorName, M + ": the active vessel is the anchor");
-                if (v != null)
-                {
-                    L(M + ": anchor situation " + v.situation + " landedAt '" + v.landedAt + "' alt " + v.altitude.ToString("F1") + " vessels " + FlightGlobals.Vessels.Count);
-                    Check(v.landedAt == site || v.landedAt.Contains(site), M + ": the anchor is at " + site);
-                    // Only the part's own model counts: visual mods' renderers on the vessel (Deferred's dummy quad, EVE's invisible
-                    // shadow caster) must stay on, or the scene renders as a grey wash.
-                    int shown = v.parts.Sum(p => p.FindModelComponents<Renderer>().Count(r => r.enabled && r.gameObject.activeInHierarchy && r.sharedMaterial != null && r.sharedMaterial.shader.name.StartsWith("KSP/")));
-                    Check(shown == 0, M + ": the anchor's model has no visible renderers (" + shown + ")");
-                }
-                Check(EditorHost.WorldFrozen, M + ": the world is frozen");
-                Check(EditorHost.Facility == f, M + ": the editor style is " + f + " (" + EditorHost.Facility + ")");
+                while (!ImmersiveEditor.Active && Time.realtimeSinceStartup - t0 < 30) yield return new WaitForSeconds(1);
+                Check(ImmersiveEditor.Active, M + ": the world is shown in the " + f + " editor");
+                if (!ImmersiveEditor.Active) { Shot("ai-" + f + "-noworld"); yield return Wait(1, "shot"); yield break; }
+                Check(EditorDriver.editorFacility == f, M + ": stock editor scene is the " + f);
+                yield return Wait(8, "terrain builds");
+                yield return AiCloseDialogs(M);
                 AiCams("editor-" + f);
                 Shot("ai-" + f + "-1-editor");
                 yield return Wait(1, "shot");
-                // Exit with a real click.
+                // A part placed the stock way (spawned as root at the stock spawn point).
+                var pod = PartLoader.getPartInfoByName(f == EditorFacility.VAB ? "mk1pod.v2" : "Mark1Cockpit");
+                if (pod != null)
+                {
+                    EditorLogic.fetch.SpawnPart(pod);
+                    yield return Wait(1, "part held");
+                    var held = EditorLogic.SelectedPart;
+                    L(M + ": held part " + (held ? held.name : "none"));
+                    if (held != null)
+                    {
+                        // Drop it as root with a real click in the middle of the screen.
+                        yield return OsClick(new Vector2(Screen.width * 0.55f, Screen.height * 0.5f), false);
+                        yield return Wait(2, "part placed");
+                    }
+                    var root = EditorLogic.RootPart;
+                    Check(root != null, M + ": a part is placed as root in the " + f + " (" + (root ? root.name + " at " + root.transform.position : "none") + ")");
+                    Shot("ai-" + f + "-2-part");
+                    yield return Wait(1, "shot");
+                }
                 var ex = EditorLogic.fetch.exitBtn;
-                var exAt = ScreenCenter(ex.gameObject);
-                var es = UnityEngine.EventSystems.EventSystem.current;
-                var uiHits = new System.Collections.Generic.List<UnityEngine.EventSystems.RaycastResult>();
-                if (es != null) es.RaycastAll(new UnityEngine.EventSystems.PointerEventData(es) { position = exAt }, uiHits);
-                L(M + ": exit button at " + exAt + " screen " + Screen.width + "x" + Screen.height + " interactable " + ex.interactable + " active " + ex.gameObject.activeInHierarchy
-                    + " listeners " + ex.onClick.GetPersistentEventCount() + " ui hits [" + string.Join(", ", uiHits.Take(4).Select(h => h.gameObject.name).ToArray())
-                    + "] locks [" + string.Join(", ", InputLockManager.lockStack.Keys.ToArray()) + "] immersive active " + ImmersiveEditor.Active);
-                yield return OsClick(exAt, false);
+                yield return OsClick(ScreenCenter(ex.gameObject), false);
                 float te = Time.realtimeSinceStartup;
-                while (HighLogic.LoadedScene != GameScenes.SPACECENTER && Time.realtimeSinceStartup - te < 20) yield return new WaitForSeconds(1);
-                Check(HighLogic.LoadedScene == GameScenes.SPACECENTER, M + ": a real click on Exit returns to the Space Center within 20 s");
+                while (HighLogic.LoadedScene != GameScenes.SPACECENTER && Time.realtimeSinceStartup - te < 30)
+                {
+                    yield return new WaitForSeconds(2);
+                    if (HighLogic.LoadedScene != GameScenes.EDITOR) continue;
+                    // Stock asks to save/discard a changed craft: take the "Don't save" style button by a real click.
+                    var dlg = Object.FindObjectsOfType<PopupDialog>().FirstOrDefault();
+                    if (dlg != null)
+                    {
+                        var btns = dlg.GetComponentsInChildren<UnityEngine.UI.Button>(false);
+                        string Txt(UnityEngine.UI.Button x) { var t = x.GetComponentInChildren<TMPro.TMP_Text>(); return t != null ? t.text : ""; }
+                        L(M + ": exit dialog buttons [" + string.Join(" | ", btns.Select(Txt).ToArray()) + "]");
+                        var bt = btns.FirstOrDefault(x => { var t = Txt(x).ToLower(); return t.Contains("without") || t.Contains("don't") || t.Contains("discard"); })
+                            ?? btns.FirstOrDefault(x => !Txt(x).ToLower().Contains("cancel"));
+                        if (bt != null) { L(M + ": exit dialog button '" + Txt(bt) + "'"); yield return OsClick(ScreenCenter(bt.gameObject), false); }
+                    }
+                    else
+                    {
+                        L(M + ": exit again: interactable " + ex.interactable + " ui hit [" + UiHitAt(ScreenCenter(ex.gameObject)) + "] locks [" + string.Join(", ", InputLockManager.lockStack.Keys.ToArray()) + "]");
+                        yield return OsClick(ScreenCenter(ex.gameObject), false);
+                    }
+                    yield return new WaitForSeconds(1);
+                }
+                Check(HighLogic.LoadedScene == GameScenes.SPACECENTER, M + ": a real click on Exit returns to the Space Center");
                 if (HighLogic.LoadedScene != GameScenes.SPACECENTER) { Shot("ai-" + f + "-exit-stuck"); yield return Wait(1, "shot"); yield break; }
                 yield return Wait(5, "back at KSC");
-                var pvs = HighLogic.CurrentGame.flightState.protoVessels;
-                Check(!pvs.Any(p => p.vesselName == ImmersiveEditor.AnchorName), M + ": no anchor left in the save after Exit (" + pvs.Count + " vessel(s))");
-                Shot("ai-" + f + "-2-back");
+                Shot("ai-" + f + "-3-back");
                 yield return Wait(1, "shot");
             }
         }

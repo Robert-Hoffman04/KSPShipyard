@@ -192,12 +192,10 @@ namespace KSPShipyard
             var p = port.part;
             string variant = p.variants != null && p.variants.SelectedVariant != null ? p.variants.SelectedVariant.Name : "";
             var sb = new StringBuilder();
-            // On the immersive editor's hidden anchor the ship is new, so it gets the stock editor's name ("Untitled Space Craft").
-            bool anchor = ImmersiveEditor.IsAnchor(port.vessel);
-            string shipName = anchor ? KSP.Localization.Localizer.Format("#autoLOC_900530") : Loc.T("#KSPShipyard_DefaultName", port.vessel.vesselName);
+            string shipName = Loc.T("#KSPShipyard_DefaultName", port.vessel.vesselName);
             sb.Append("ship = ").Append(shipName).Append('\n')
               .Append("version = ").Append(Versioning.version_major).Append('.').Append(Versioning.version_minor).Append('.').Append(Versioning.Revision).Append('\n')
-              .Append("description = ").Append(anchor ? "" : Loc.T("#KSPShipyard_DefaultDescription", port.vessel.vesselName)).Append('\n')
+              .Append("description = ").Append(Loc.T("#KSPShipyard_DefaultDescription", port.vessel.vesselName)).Append('\n')
               .Append("type = ").Append(port.DesignInSPH ? "SPH" : "VAB").Append('\n')
               .Append("size = 1,1,1\nsteamPublishedFileId = 0\npersistentId = 0\nrot = 0,0,0,1\nmissionFlag = Squad/Flags/default\nvesselType = Ship\n");
             sb.Append("PART\n{\n\tpart = ").Append(p.partInfo.name).Append("_4294967295\n\tpartName = Part\n\tpersistentId = 0\n")
