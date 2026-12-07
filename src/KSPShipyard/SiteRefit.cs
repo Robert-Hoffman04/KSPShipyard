@@ -23,6 +23,9 @@ namespace KSPShipyard
         /// <summary>The refit in the editor: site and the vessel it replaces; null when none.</summary>
         internal static string Site;
         internal static uint VesselPid;
+        /// <summary>PLAN §18: the vessel came from flight ("Refit at nearest pad"): it is not on the site, so launching
+        /// recovers just it (wherever it is) instead of the vessels landed at the site.</summary>
+        internal static bool Nearest;
         private static bool loading;
 
         private static void Log(string s) => Debug.Log($"[{ShipyardVersion.Name}] site refit: {s}");
@@ -39,6 +42,12 @@ namespace KSPShipyard
             var pv = list.FirstOrDefault(v => v.vesselType != VesselType.Debris) ?? list.FirstOrDefault();
             AbortLaunch?.Invoke(ed, null);
             if (pv == null) { Log("no vessel at " + site); return; }
+            Open(ed, pv, site, false);
+        }
+
+        /// <summary>Opens a saved vessel in the editor as the refit for a site.</summary>
+        internal static bool Open(EditorLogic ed, ProtoVessel pv, string site, bool nearest)
+        {
             ConfigNode craft;
             Dictionary<uint, List<ProtoCrewMember>> crew;
             try { craft = ToCraft(pv, ed.ship.shipFacility, out crew); }
@@ -46,7 +55,7 @@ namespace KSPShipyard
             {
                 Debug.LogException(e);
                 ShipyardScenario.Notify("<color=orange>" + Loc.T("#KSPShipyard_SiteRefitFailed", pv.vesselName, e.Message) + "</color>");
-                return;
+                return false;
             }
             Log($"refit '{pv.vesselName}' ({pv.protoPartSnapshots.Count} parts) at {site}");
             loading = true;
@@ -54,7 +63,9 @@ namespace KSPShipyard
             finally { loading = false; }
             Site = site;
             VesselPid = pv.persistentId;
+            Nearest = nearest;
             SeatCrew(ed, crew);
+            return true;
         }
 
         /// <summary>The original's crew in the same seats of the same parts (craft ids are kept from the vessel).</summary>
@@ -172,11 +183,12 @@ namespace KSPShipyard
         /// pre-flight site check passes and the new craft replaces it.</summary>
         internal static void BeforeLaunch(string siteName)
         {
-            if (Site == null) return;
+            if (Site == null || CraftSites.IsSite(siteName)) return; // craft sites: CraftSiteLaunch calls BeforeCraftSiteLaunch
             if (siteName != Site) { Log("launch at another site: the original stays at " + Site); return; }
             var fs = HighLogic.CurrentGame?.flightState;
             var pv = fs?.protoVessels.FirstOrDefault(v => v.persistentId == VesselPid);
             if (pv == null) { Log("original already gone"); return; }
+            if (Nearest) { RecoverOriginal(pv, fs); return; }
             // Every vessel on the site goes, as with the stock Recover option.
             foreach (var v in ShipConstruction.FindVesselsLandedAt(fs, Site))
             {
@@ -185,7 +197,24 @@ namespace KSPShipyard
             }
         }
 
-        internal static void Clear() { Site = null; VesselPid = 0; }
+        /// <summary>PLAN §18 at a craft site: called by CraftSiteLaunch once the site has accepted the launch (cost paid).</summary>
+        internal static void BeforeCraftSiteLaunch(string siteName)
+        {
+            if (Site == null || !Nearest || siteName != Site) return;
+            var fs = HighLogic.CurrentGame?.flightState;
+            var pv = fs?.protoVessels.FirstOrDefault(v => v.persistentId == VesselPid);
+            if (pv == null) { Log("original already gone"); return; }
+            RecoverOriginal(pv, fs);
+        }
+
+        private static void RecoverOriginal(ProtoVessel pv, FlightState fs)
+        {
+            Log($"replacing '{pv.vesselName}' (refit from flight) at {Site}");
+            ShipConstruction.RecoverVesselFromFlight(pv, fs, quick: true);
+            Clear();
+        }
+
+        internal static void Clear() { Site = null; VesselPid = 0; Nearest = false; }
 
         internal static void OnEditorLoad(ShipConstruct s, CraftBrowserDialog.LoadType t)
         {

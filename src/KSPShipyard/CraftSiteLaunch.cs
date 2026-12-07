@@ -124,6 +124,7 @@ namespace KSPShipyard
                 FloorY = EditorStockFloor.Y,
                 Landed = landed, Cost = cost.Total, Seats = seats,
             };
+            SiteRefit.BeforeCraftSiteLaunch(site.Name);
             int idx = HighLogic.CurrentGame.flightState.protoVessels.IndexOf(site.Vessel);
             Log($"flight on '{site.Display}' (vessel {idx}), floor y {Current.FloorY:F2}, {(Current.Landed ? "landed" : "orbital")}");
             GamePersistence.SaveGame("persistent", HighLogic.SaveFolder, SaveMode.OVERWRITE);

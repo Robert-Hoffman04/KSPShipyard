@@ -106,6 +106,14 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 while (r31.MoveNext()) yield return r31.Current;
                 yield break;
             }
+            var nr = NrSpec();
+            if (nr != null)
+            {
+                SceneManager.sceneLoaded += OnSceneLoaded;
+                var rn = NearRefitSetup(nr);
+                while (rn.MoveNext()) yield return rn.Current;
+                yield break;
+            }
             var bf34 = Bf34Spec();
             if (bf34 != null)
             {

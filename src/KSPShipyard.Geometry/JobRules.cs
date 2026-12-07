@@ -27,6 +27,8 @@ namespace KSPShipyard.Geometry
         public double GroundTolerance = 0.5;
         public double OrbitalTolerance = 0.05;
         public double GroundMarkerRange = 250;
+        /// <summary>PLAN §18: max distance (m) from the active vessel to a pad for "Refit at nearest pad".</summary>
+        public double NearestPadRange = 2000;
         public double WorkBaseHours = 10;
         public double WorkHoursPerTonne = 5;
         public double WorkHoursPerPart = 0.5;

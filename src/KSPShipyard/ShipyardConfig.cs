@@ -39,6 +39,7 @@ namespace KSPShipyard
             Read(n, "groundTolerance", ref s.GroundTolerance);
             Read(n, "orbitalTolerance", ref s.OrbitalTolerance);
             Read(n, "groundMarkerRange", ref s.GroundMarkerRange);
+            Read(n, "nearestPadRange", ref s.NearestPadRange);
             Read(n, "workBaseHours", ref s.WorkBaseHours);
             Read(n, "workHoursPerTonne", ref s.WorkHoursPerTonne);
             Read(n, "workHoursPerPart", ref s.WorkHoursPerPart);
