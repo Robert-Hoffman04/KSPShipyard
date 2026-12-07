@@ -13,13 +13,21 @@ public partial class ShipyardDevDriver
 {
     partial class Runner
     {
-        IEnumerator SfAngles(string tag, float dist = 45f)
+        IEnumerator SfAngles(string tag, float dist = 45f, bool opposite = false)
         {
             var vab = EditorCamera.Instance != null ? EditorCamera.Instance.GetComponent<VABCamera>() : null;
-            float[] hdg = { 0.6f, 2.6f }, pitch = { 0.15f, 0.55f };
-            for (int i = 0; i < 2; i++)
+            // Pivot on the craft's centre height, as stock VABCamera.ResetCamera does after a load (PlaceCamera(up * centre.y)).
+            float pivotY = vab != null ? vab.scrollHeight : 0;
+            if (EditorLogic.fetch != null && EditorLogic.fetch.ship != null && EditorLogic.fetch.ship.parts.Count > 0)
             {
-                if (vab != null) { vab.camPitch = pitch[i]; vab.camHdg = hdg[i]; HarmonyLib.AccessTools.Field(typeof(VABCamera), "distance").SetValue(vab, Mathf.Max(vab.minDistance, dist)); }
+                bool any = false; var cb = new Bounds();
+                foreach (var q in EditorLogic.fetch.ship.parts) foreach (var r in q.GetComponentsInChildren<Renderer>()) if (r.enabled) { if (!any) { cb = r.bounds; any = true; } else cb.Encapsulate(r.bounds); }
+                if (any) pivotY = cb.center.y;
+            }
+            float[] hdg = { 0.6f, 2.6f, 0.6f + Mathf.PI, 2.6f + Mathf.PI }, pitch = { 0.15f, 0.55f, 0.15f, 0.55f };
+            for (int i = 0; i < (opposite ? 4 : 2); i++)
+            {
+                if (vab != null) { vab.camPitch = pitch[i]; vab.camHdg = hdg[i]; vab.scrollHeight = pivotY; HarmonyLib.AccessTools.Field(typeof(VABCamera), "distance").SetValue(vab, Mathf.Max(vab.minDistance, dist)); }
                 MoveCursor(new Vector2(Screen.width * 0.9f, Screen.height * 0.2f));
                 yield return Wait(3, "camera");
                 Shot(tag + "-a" + i);
@@ -182,6 +190,9 @@ public partial class ShipyardDevDriver
                     var mf = r.GetComponent<MeshFilter>(); var sm = mf != null ? mf.sharedMesh : (r as SkinnedMeshRenderer)?.sharedMesh;
                     L(M + ": " + info.name + " renderer '" + r.name + "' " + r.GetType().Name + " enabled " + r.enabled + " active " + r.gameObject.activeInHierarchy + " mesh '" + (sm ? sm.name : "-") + "' verts " + (sm ? sm.vertexCount : 0) + " readable " + (sm ? sm.isReadable : false) + " lossyScale " + r.transform.lossyScale + " bounds " + r.bounds.min + ".." + r.bounds.max + " shader " + (r.sharedMaterial ? r.sharedMaterial.shader.name : "-"));
                 }
+                // Draw the copy with the craft (part layer 0, editor camera only): on layer 2 the world cameras drew it too, in
+                // world coordinates, so ground pads showed beside the craft instead of under it.
+                foreach (var t in c.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = 0;
                 foreach (var oc in padCols) L(M + ": " + info.name + " collider '" + oc.name + "' " + oc.GetType().Name + " bounds " + oc.bounds.min + ".." + oc.bounds.max);
                 Physics.SyncTransforms();
                 var craftB = new Bounds(Vector3.zero, Vector3.zero); bool cb = false;
@@ -203,7 +214,7 @@ public partial class ShipyardDevDriver
                 L(M + ": pad " + info.name + " frame local pos " + fp + " rot " + fr.eulerAngles + "; pad bounds " + b.min + " .. " + b.max + "; craft bounds " + craftB.min + " .. " + craftB.max + "; " + ownCols + " own collider(s) + " + (padCols.Count - ownCols) + " render-mesh collider(s), " + unreadable + " unreadable mesh(es)");
                 foreach (var h in hits.Distinct().Take(12)) L(M + ": " + info.name + " overlap " + h);
                 Check(padCols.Count > 0 && hits.Count == 0, M + ": " + info.name + " craft (" + ship.parts.Count + " parts) clear of the pad's meshes (" + hits.Count + " overlap(s))");
-                yield return SfAngles("sfr-all-" + info.name, smallCraft ? 14f : 45f);
+                yield return SfAngles("sfr-all-" + info.name, smallCraft ? 14f : 45f, info.name.StartsWith("sssyeSpaceDockLarge"));
                 if (info.name == "sssyeSpaceDockLargeS3")
                 {
                     // Diagnosis: the same view without the editor's off-centre projection.
