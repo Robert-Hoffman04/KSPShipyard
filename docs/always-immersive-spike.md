@@ -187,3 +187,18 @@ view shows parts only. Next: keep KSP's loading screen (or LoadingCover) up from
 initialised and Parallax has run a frame, and enable the world earlier (before EditorDriver's first rendered frame).
 Also seen: a bright flare sprite on the pad water tower in the editor views (also present before this change; not in SC view).
 EVE clouds are not visible near the horizon in the editor views (SC shows a few); not investigated.
+
+## First frame is the finished view; EVE clouds (run 2026-12-06 18:01, `runs/20261206-180117`)
+
+- KSP's loading screen (LoadingBufferMask) is held over the editor scene load: armed on `onGameSceneLoadRequested(EDITOR)`,
+  a Harmony prefix skips `LoadingBufferMask.Hide` while held (max 30 s). `ImmersiveEditorWorld` releases it once the world is
+  shown and Scatterer (`coreInitiated` + the body's `ScattererCelestialBody.active`) and Parallax (`RuntimeOperations` running,
+  `EventHandler.currentParallaxBody` set) report ready for 15 frames with no >0.3 s hitch (`ImmersiveVisualMods.ModsReady`).
+  The building, the late world switch-on, the black Scatterer/Parallax frames and the camera move all happen under it.
+  Released ~9-10 s after the click (23 frames after the world is shown).
+- EVE clouds: `Atmosphere.CloudsPQS` disables itself in its `onGameSceneLoadRequested` handler for any scene but
+  SC/FLIGHT/TS/MAINMENU. `ImmersiveVisualMods.Start` now calls its `SceneLoaded(SPACECENTER)`; clouds show in VAB and SPH.
+- Driver: `ai-<F>-0f-NNN.png`, every 6th frame for 5 s from the moment the loading screen drops. Looked at all: no building,
+  no black terrain/sky, no camera jump, clouds present. Exit by real click still returns to the Space Center.
+- Still visible: the part-list panel on the very first frame is briefly drawn unfilled (stock UI populating); the water-tower
+  flare sprite on the pad (as before).

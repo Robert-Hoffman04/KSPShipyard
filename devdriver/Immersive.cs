@@ -164,12 +164,19 @@ public partial class ShipyardDevDriver
                 if (HighLogic.LoadedScene == GameScenes.SPACECENTER) yield return OsClick(at, false);   // first click may only select
                 yield return AiWaitScene(GameScenes.EDITOR, f + "-noeditor");
                 if (aiTimedOut) yield break;
-                // The first editor frames: no VAB/SPH building may show before the world appears.
-                Shot("ai-" + f + "-0b-first");
+                // KSP's loading screen stays up until the site view is finished; from the frame it drops, every 6th frame is
+                // captured for 5 s: none may show the building, a black terrain/sky or a camera jump.
+                Shot("ai-" + f + "-0a-loading");
                 float t0 = Time.realtimeSinceStartup;
-                while (!ImmersiveEditor.Active && Time.realtimeSinceStartup - t0 < 30) yield return null;
-                Shot("ai-" + f + "-0c-active");
-                while (!ImmersiveEditor.Active && Time.realtimeSinceStartup - t0 < 30) yield return new WaitForSeconds(1);
+                while (ImmersiveEditor.HoldingLoadingScreen && Time.realtimeSinceStartup - t0 < 30) yield return null;
+                Check(!ImmersiveEditor.HoldingLoadingScreen, M + ": the loading screen drops in the " + f + " within 30 s (" + (Time.realtimeSinceStartup - t0).ToString("F1") + " s)");
+                L(M + ": " + f + " loading screen dropped, world active " + ImmersiveEditor.Active + ", mask visible " + LoadingCover.Visible);
+                float td = Time.realtimeSinceStartup;
+                for (int fr = 0; Time.realtimeSinceStartup - td < 5; fr++)
+                {
+                    if (fr % 6 == 0) Shot("ai-" + f + "-0f-" + fr.ToString("D3"));
+                    yield return null;
+                }
                 Check(ImmersiveEditor.Active, M + ": the world is shown in the " + f + " editor");
                 if (!ImmersiveEditor.Active) { Shot("ai-" + f + "-noworld"); yield return Wait(1, "shot"); yield break; }
                 Check(EditorDriver.editorFacility == f, M + ": stock editor scene is the " + f);

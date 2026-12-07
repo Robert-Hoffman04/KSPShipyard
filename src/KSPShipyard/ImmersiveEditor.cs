@@ -41,6 +41,50 @@ namespace KSPShipyard
         public static string SiteName { get; internal set; }
 
         internal static void Log(string s) => Debug.Log($"[{ShipyardVersion.Name}] immersive: {s}");
+
+        /// <summary>KSP's loading screen (LoadingBufferMask, shown by stock on the scene change) is kept up over the editor
+        /// scene's load until the world is in place and the visual mods are ready (<see cref="ImmersiveEditorWorld"/>), so the
+        /// first frame the player sees is the finished site view. Armed on the scene request, released by
+        /// <see cref="ReleaseLoadingScreen"/>; never longer than <see cref="MaxHold"/> seconds.</summary>
+        public static bool HoldingLoadingScreen { get; private set; }
+        internal const float MaxHold = 30f;
+        private static float holdSince;
+        private static bool hooked;
+
+        internal static void Hook()
+        {
+            if (hooked) return;
+            hooked = true;
+            GameEvents.onGameSceneLoadRequested.Add(s =>
+            {
+                HoldingLoadingScreen = s == GameScenes.EDITOR && Enabled;
+                holdSince = Time.realtimeSinceStartup;
+                if (HoldingLoadingScreen) Log("loading screen held over the editor scene load");
+            });
+        }
+
+        /// <summary>The hold still applies (false once released or after MaxHold).</summary>
+        internal static bool HoldActive()
+        {
+            if (HoldingLoadingScreen && Time.realtimeSinceStartup - holdSince > MaxHold) { HoldingLoadingScreen = false; Log("loading screen hold timed out"); }
+            return HoldingLoadingScreen;
+        }
+
+        internal static void ReleaseLoadingScreen(string why)
+        {
+            if (!HoldingLoadingScreen) return;
+            HoldingLoadingScreen = false;
+            var inst = HarmonyLib.AccessTools.Field(typeof(LoadingBufferMask), "Instance")?.GetValue(null) as LoadingBufferMask;
+            if (inst != null) HarmonyLib.AccessTools.Method(typeof(LoadingBufferMask), "Hide")?.Invoke(inst, null);
+            Log($"loading screen released after {Time.realtimeSinceStartup - holdSince:F1} s ({why})");
+        }
+    }
+
+    /// <summary>Stock hides the loading screen once the editor scene has loaded (or after its 75-frame buffer): not while held.</summary>
+    [HarmonyLib.HarmonyPatch(typeof(LoadingBufferMask), "Hide")]
+    internal static class LoadingBufferMaskHideHold
+    {
+        private static bool Prefix() => !ImmersiveEditor.HoldActive();
     }
 
     [KSPAddon(KSPAddon.Startup.EditorAny, false)]
@@ -96,7 +140,7 @@ namespace KSPShipyard
 
         private IEnumerator Start()
         {
-            if (!ImmersiveEditor.Enabled || PSystemSetup.Instance == null) yield break;
+            if (!ImmersiveEditor.Enabled || PSystemSetup.Instance == null) { ImmersiveEditor.ReleaseLoadingScreen("not immersive"); yield break; }
             string root = EditorDriver.editorFacility == EditorFacility.SPH ? "SPHscenery" : "VABscenery";
             GameObject scenery = null;
             for (int i = 0; i < 600 && (scenery == null || EditorBounds.Instance == null || EditorLogic.fetch == null); i++)
@@ -108,9 +152,27 @@ namespace KSPShipyard
                 foreach (var c in Camera.allCameras) if (c.name == "sceneryCam" && c.enabled) { sceneryCam = c; c.enabled = false; }
                 yield return null;
             }
-            if (scenery == null) { ImmersiveEditor.Log("no " + root + "; world not shown"); yield break; }
-            yield return null;
+            if (scenery == null) { ImmersiveEditor.Log("no " + root + "; world not shown"); ImmersiveEditor.ReleaseLoadingScreen("no scenery"); yield break; }
             Enable(scenery);
+            if (!on) { ImmersiveEditor.ReleaseLoadingScreen("world not shown"); yield break; }
+            // The loading screen stays up until Scatterer and Parallax say they are ready and frames have settled (terrain
+            // quads built, no load hitches), so the first frame seen is the finished view.
+            float t0 = Time.realtimeSinceStartup;
+            int calm = 0, frames = 0;
+            string state = "";
+            ImmersiveEditor.Log("world shown; waiting for the visual mods under the loading screen");
+            while (ImmersiveEditor.HoldActive())
+            {
+                yield return null;
+                frames++;
+                bool ready = ImmersiveVisualMods.ModsReady(out state);
+                // Settled: ready for 15 frames in a row with no load hitch (frame over 0.3 s) among them. The editor here runs
+                // slower than the Space Center under the loading screen, so no absolute frame-rate target.
+                calm = ready && Time.unscaledDeltaTime < 0.3f ? calm + 1 : 0;
+                if (calm >= 15) break;
+                if (Time.realtimeSinceStartup - t0 > 20f) { state += " (gave up waiting)"; break; }
+            }
+            ImmersiveEditor.ReleaseLoadingScreen($"{frames} frame(s) after the world was shown: {state}");
         }
 
         private void Enable(GameObject scenery)

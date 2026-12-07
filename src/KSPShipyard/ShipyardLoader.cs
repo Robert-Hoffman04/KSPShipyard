@@ -27,6 +27,7 @@ namespace KSPShipyard
             FlightGui.Harmony = harmony;
             HostedMods.Harmony = harmony;
             ImmersiveVisualMods.Harmony = harmony;
+            ImmersiveEditor.Hook();
             HostedMods.PatchScenarios();
             EditorHostPatches.EditorScope.Patch(harmony);
             EditorHostPatches.PatchAsteroidSpawner(harmony);

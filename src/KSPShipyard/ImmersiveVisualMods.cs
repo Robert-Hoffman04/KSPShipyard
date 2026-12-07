@@ -178,7 +178,60 @@ namespace KSPShipyard
                     catch (Exception e) { Debug.LogError($"[{ShipyardVersion.Name}] immersive: starting {t.FullName} for the Space Center failed: {e}"); }
                 }
             }
+            // EVE's cloud layers (Atmosphere.CloudsPQS, on the planet, not addons) switched themselves off on the request for the
+            // editor scene (their onGameSceneLoadRequested handler): they get the Space Center's request instead.
+            int clouds = 0;
+            var cpqs = AccessTools.TypeByName("Atmosphere.CloudsPQS");
+            var cload = cpqs != null ? AccessTools.Method(cpqs, "SceneLoaded", new[] { typeof(GameScenes) }) : null;
+            if (cload != null)
+                foreach (var o in Resources.FindObjectsOfTypeAll(cpqs))
+                    if (o is MonoBehaviour mb && mb != null && mb.gameObject.scene.IsValid())
+                    {
+                        try { cload.Invoke(mb, new object[] { GameScenes.SPACECENTER }); clouds++; }
+                        catch (Exception e) { Debug.LogWarning($"[{ShipyardVersion.Name}] immersive: EVE clouds on '{mb.name}': {e.InnerException?.Message ?? e.Message}"); }
+                    }
+            ImmersiveEditor.Log($"visual mods: {clouds} EVE cloud layer(s) set up for the Space Center");
             ImmersiveEditor.Log($"visual mods started for the Space Center: new [{string.Join(", ", added.ToArray())}], replaced [{string.Join(", ", replaced.ToArray())}]");
+        }
+
+        /// <summary>Scatterer and Parallax, if installed, report they are ready to draw the current body (their own state):
+        /// Scatterer's core set up (coreInitiated) and the body's atmosphere loaded (its ScattererCelestialBody.active, when it
+        /// has one); Parallax's RuntimeOperations running with its current body set (EventHandler.currentParallaxBody, when the
+        /// body has Parallax terrain). <paramref name="state"/> says what is still waited for.</summary>
+        public static bool ModsReady(out string state)
+        {
+            var parts = new List<string>();
+            bool ok = true;
+            var body = FlightGlobals.currentMainBody;
+            var sc = AccessTools.TypeByName("Scatterer.Scatterer");
+            if (sc != null)
+            {
+                var inst = AccessTools.Property(sc, "Instance")?.GetValue(null, null) as UnityEngine.Object;
+                bool core = inst != null && (AccessTools.Field(sc, "coreInitiated")?.GetValue(inst) as bool? ?? false);
+                bool atmo = core;
+                if (core && body != null)
+                {
+                    var reader = AccessTools.Field(sc, "planetsConfigsReader")?.GetValue(inst);
+                    var list = reader != null ? AccessTools.Field(reader.GetType(), "scattererCelestialBodies")?.GetValue(reader) as System.Collections.IEnumerable : null;
+                    if (list != null)
+                        foreach (var b in list)
+                            if ((AccessTools.Field(b.GetType(), "celestialBodyName")?.GetValue(b) as string) == body.bodyName)
+                                atmo = AccessTools.Field(b.GetType(), "active")?.GetValue(b) as bool? ?? true;
+                }
+                parts.Add($"Scatterer core {core} atmosphere {atmo}");
+                ok &= core && atmo;
+            }
+            var rt = AccessTools.TypeByName("Parallax.RuntimeOperations");
+            if (rt != null)
+            {
+                bool running = UnityEngine.Object.FindObjectOfType(rt) != null;
+                var eh = AccessTools.TypeByName("Parallax.EventHandler");
+                var pb = eh != null ? AccessTools.Field(eh, "currentParallaxBody")?.GetValue(null) : null;
+                parts.Add($"Parallax running {running} body {(pb != null)}");
+                ok &= running && pb != null;
+            }
+            state = parts.Count > 0 ? string.Join(", ", parts.ToArray()) : "no Scatterer/Parallax";
+            return ok;
         }
 
         /// <summary>Leaving the editor: the started addons go (the scene change takes them anyway) and the mods see the real scene again.</summary>
