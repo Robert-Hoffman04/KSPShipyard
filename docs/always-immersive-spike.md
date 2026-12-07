@@ -315,3 +315,21 @@ EVE clouds are not visible near the horizon in the editor views (SC shows a few)
   girder renderer off and draws it with `Graphics.DrawMeshInstanced`; that draw does not show here. Fix: each clamp is switched
   to ReStock's own non-instancing fallback (`instancingEnabled = false`, girder renderer on), which builds the girder mesh as in
   flight. Shots `ai-kx-1/2`: towers reach the pad.
+
+## Low-sun part lighting and craft loading (run 2026-12-06 23:25, `runs/20261206-232509`, flag `shipyard-dev-immersive-light`)
+- **The Scatterer hook (d585dbc) was not the cause.** Measured at every camera's render (devdriver/ImmersiveLight.cs, a copy of
+  the ManualTest save, UT moved to a low morning sun, elevation dot 0.137): the editor camera already saw the same Sun colour
+  (0.925,0.845,0.703), intensity 0.9, ambient (0.243,0.251,0.255) and rendering path (Deferred) as flight's Camera 00. Reflection
+  probes differ (the editor parts blend Deferred's VAB/SPH probe and its KSC probe, flight uses the camera pivot's probe), but
+  switching the VAB/SPH probe off changed nothing visible.
+- **Root cause: Sun direction.** The parts are in editor axes and the world in site axes (world = spawn.rotation * editor; at the
+  pad site up is (-0.8,0,0.6) in world, editor up is (0,1,0)). The editor camera lit the parts with the Sun's world direction, so
+  the craft was lit from the wrong side: with the low sun behind the craft it came out front-lit, golden-white (in flight the
+  facing side is in shade). Fix: for the editor camera's render (Camera.onPreCull -> onPostRender) the Sun light is rotated by
+  inverse(spawn.rotation), then restored.
+- Shots: `lt-A-editor.png` (fix, grey back-lit craft) vs `lt-ref-flight.png` (stock flight, same camera pose and time) match;
+  `lt-B-editor-worldsun.png` (dev switch `DebugWorldSun`, old behaviour) shows the golden wash of the user's screenshots.
+- **Loading screen on craft load.** Stock EditorLogic loads a craft (and New) through `StartEditor(isRestart: true)`, which fires
+  `onEditorRestart`; our Restart held KSP's loading screen. Restart now runs only when `EditorDriver.editorFacility` changed (the
+  VAB <-> SPH switch, which keeps its hold); first open keeps its hold. Real clicks on Load, the Kerbal X entry and the dialog's
+  Load button: 0 of ~265 frames show the loading screen (CHECK ok, twice per run).

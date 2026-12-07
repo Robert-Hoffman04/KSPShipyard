@@ -266,8 +266,13 @@ namespace KSPShipyard
         {
             ImmersiveEditor.Log($"onEditorRestart: world addon {GetInstanceID()} on {on}");
             if (!on) return;
+            // Stock also fires onEditorRestart (EditorLogic.StartEditor(isRestart)) for loading a craft and for New: the building
+            // and the site stay, so nothing to redo and no loading screen (stock shows none). Only a VAB <-> SPH switch changed it.
+            if (EditorDriver.editorFacility == facility) { ImmersiveEditor.Log("editor restart in the same building (craft load / new): world unchanged"); return; }
+            facility = EditorDriver.editorFacility;
             StartCoroutine(Restart());
         }
+        private EditorFacility facility;
 
         private IEnumerator Restart()
         {
@@ -354,11 +359,13 @@ namespace KSPShipyard
             // enforced before every camera renders (OnCameraPreCull).
             savedFog = RenderSettings.fog; savedSkybox = RenderSettings.skybox; savedSun = RenderSettings.sun;
             Camera.onPreCull += OnCameraPreCull;
+            Camera.onPostRender += OnCameraPostRender;
 
             // Parallax, Scatterer, EVE ... start as at the Space Center (they idle or destroy themselves in the editor scene).
             ImmersiveVisualMods.Start(gameObject.scene);
             AddSunlightHook();
 
+            facility = EditorDriver.editorFacility;
             GameEvents.onEditorRestart.Add(OnEditorRestart);
             on = true;
             hideUntil = Time.realtimeSinceStartup + 20;
@@ -413,7 +420,23 @@ namespace KSPShipyard
             if (sl != null) { if (!sl.enabled) sl.enabled = true; RenderSettings.sun = sl; }
             // Something resets a flight camera's projection between LateUpdate and its render now and then: shift again here.
             if (editorCam != null && System.Array.IndexOf(flightCams, c) >= 0 && !DebugNoLensShift && (c.projectionMatrix.m02 != editorCam.projectionMatrix.m02 || c.nonJitteredProjectionMatrix.m02 != editorCam.projectionMatrix.m02)) LensShift(c);
+            // The parts live in editor axes, the world in site axes (world = spawn.rotation * editor): for the editor camera's
+            // render the Sun shines in editor axes, or the craft is lit from the wrong side (seen as a one-sided washed-out
+            // craft under a low sun; at noon the Sun came from the side too, since site up is not editor up).
+            if (c == editorCam && sl != null && spawn != null && !sunTurned && !DebugWorldSun) { sunWorldRot = sl.transform.rotation; sl.transform.rotation = Quaternion.Inverse(SiteFrame()) * sunWorldRot; sunTurned = true; }
             if (c == editorCam && flightCams.Length > 0) { c.nearClipPlane = flightCams[0].nearClipPlane; c.farClipPlane = flightCams[0].farClipPlane; }
+        }
+
+        /// <summary>Dev driver only: the editor camera sees the Sun in world axes (before/after comparison).</summary>
+        public static bool DebugWorldSun;
+        private bool sunTurned;
+        private Quaternion sunWorldRot;
+        private void OnCameraPostRender(Camera c)
+        {
+            if (!sunTurned || c != editorCam) return;
+            sunTurned = false;
+            var sl = Sun.Instance != null ? Sun.Instance.sunLight : null;
+            if (sl != null) sl.transform.rotation = sunWorldRot;
         }
 
         /// <summary>FlightCamera = spawn frame * (editor camera relative to the editor floor). Same projection as the editor camera.</summary>
@@ -501,6 +524,8 @@ namespace KSPShipyard
             on = false;
             GameEvents.onEditorRestart.Remove(OnEditorRestart);
             Camera.onPreCull -= OnCameraPreCull;
+            Camera.onPostRender -= OnCameraPostRender;
+            OnCameraPostRender(editorCam);
             if (sunlightHook != null) Destroy(sunlightHook);
             ImmersiveVisualMods.Stop();
             RenderSettings.fog = savedFog; RenderSettings.skybox = savedSkybox; RenderSettings.sun = savedSun;
