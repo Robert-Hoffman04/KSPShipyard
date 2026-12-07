@@ -3,6 +3,7 @@ using System.Reflection;
 using KSPShipyard.Geometry;
 using HarmonyLib;
 using UnityEngine;
+using Expansions.Missions.Scenery.Scripts;
 
 namespace KSPShipyard
 {
@@ -233,6 +234,7 @@ namespace KSPShipyard
             if (scenery == null) { ImmersiveEditor.Log("no " + root + "; world not shown"); ImmersiveEditor.ReleaseLoadingScreen("no scenery"); yield break; }
             Enable(scenery);
             if (!on) { ImmersiveEditor.ReleaseLoadingScreen("world not shown"); yield break; }
+            yield return SetDownMobilePad(ImmersiveEditor.SiteName);
             ImmersiveEditor.Log("world shown; waiting for the visual mods under the loading screen");
             yield return WaitReadyThenRelease(0, "the world was shown");
         }
@@ -278,6 +280,7 @@ namespace KSPShipyard
             FloatingOrigin.SetOffset(spawn.position);
             ImmersiveEditor.SiteName = site;
             Pose();
+            yield return SetDownMobilePad(site);
             ImmersiveEditor.Log($"site switched '{from}' -> '{site}': spawn {spawn.position} fwd {spawn.forward}");
             yield return WaitReadyThenRelease(2f, "the site switch");
             switching = false;
@@ -402,6 +405,48 @@ namespace KSPShipyard
                 + $"editor cam '{editorCam.name}' depth {editorCam.depth}, flight cams {flightCams.Length}");
         }
 
+        /// <summary>A Making History mobile pad sets itself down (PositionMobileLaunchPad.MoveModel/ExtendLegs) by raycasting the
+        /// terrain colliders (layer 15) under its legs. Right after the site switch those quads are not built yet: legs "didn't
+        /// hit the ground" and on a slope (Crater_Launch_Site) the pad ends up beside/below its deck height. Under the loading
+        /// screen, wait for terrain under every leg, then let the pad set itself down again (its own ResetPositioning, the
+        /// context-menu reset; MoveModel corrects from wherever the city is). The spawn point is the pad's child, so the editor
+        /// floor follows; a flight launch uses the same settled pad (CheckForVessels/spawn point).</summary>
+        private IEnumerator SetDownMobilePad(string site)
+        {
+            var ls = PSystemSetup.Instance.GetLaunchSite(site);
+            var pad = ls != null && ls.isPQSCity2 ? ls.positionMobileLaunchPad : null;
+            if (pad == null || pad.BottomPoints == null) yield break;
+            float t0 = Time.realtimeSinceStartup;
+            while (Time.realtimeSinceStartup - t0 < 15f && !TerrainUnderLegs(pad)) yield return null;
+            for (int i = 0; i < 10; i++) yield return null;
+            bool ok = TerrainUnderLegs(pad);
+            if (!ok)
+            {
+                // Without terrain under the legs MoveModel has nothing to measure against and throws the city far off; keep KSP's placement.
+                ImmersiveEditor.Log($"mobile pad '{site}' not set down: no terrain under its legs after {Time.realtimeSinceStartup - t0:F1} s (complete {pad.PositioningComplete})");
+                yield break;
+            }
+            var before = spawn.position;
+            pad.ResetPositioning();
+            FloatingOrigin.SetOffset(spawn.position);
+            Pose();
+            ImmersiveEditor.Log($"mobile pad '{site}' set down after {Time.realtimeSinceStartup - t0:F1} s (terrain under legs {ok}, complete {pad.PositioningComplete}): spawn moved {(spawn.position - before).magnitude:F2} m");
+        }
+        private static bool TerrainUnderLegs(PositionMobileLaunchPad pad)
+        {
+            foreach (var b in pad.BottomPoints)
+            {
+                if (b == null) continue;
+                bool hit = false;
+                foreach (var h in Physics.RaycastAll(b.position + b.up * 3000f, -b.up, 6000f, 1 << 15, QueryTriggerInteraction.Ignore))
+                    if (h.collider != null && h.collider.GetComponent<PQ>() != null) { hit = true; break; }
+                if (!hit) return false;
+            }
+            return true;
+        }
+
+        private static readonly FieldInfo city2Raycast = typeof(PQSCity2).GetField("raycastCompleted", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo city2Visible = typeof(PQSCity2).GetField("positionedWhenVisible", BindingFlags.Instance | BindingFlags.NonPublic);
         public static Transform SpawnTransform(string site)
         {
             if (CraftSites.IsSite(site)) return CraftSites.SpawnTransform(site);
@@ -419,9 +464,20 @@ namespace KSPShipyard
             if (ls.isPQSCity2)
             {
                 ls.pqsCity2.celestialBody.CBUpdate();
-                if (!ls.pqsCity2.PositioningCompleted && ls.positionMobileLaunchPad != null) ls.positionMobileLaunchPad.OnScenerySettingChanged();
+                // KSP's own re-position (PQSCity2.OnUpdateFinished): city Reset, pad legs reset, Orientate (snap to the surface,
+                // then the pad's CompleteOrientation). A city Reset + Orientate alone after an earlier set-down put the city back
+                // at its raw surface altitude while the pad kept its 'positioned' flag, so its set-down was lost.
                 typeof(PQSCity2).GetMethod("Reset", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null, System.Type.EmptyTypes, null)?.Invoke(ls.pqsCity2, null);
+                if (ls.positionMobileLaunchPad != null) ls.positionMobileLaunchPad.OnScenerySettingChanged();
+                // No surface raycast now: the terrain at the site is not built yet (entering the editor at a mobile pad site),
+                // and KSP's ray then hits a far collider and throws the city ~600 km up (camera in space, stars only). The city
+                // snaps to the analytic surface; marked positioned-when-visible so PQSCity2.OnUpdateFinished does not redo it
+                // with the raycast once the camera arrives. The pad's own set-down (SetDownMobilePad) settles it on the real
+                // terrain once that is built.
+                city2Raycast.SetValue(ls.pqsCity2, true);
                 ls.pqsCity2.Orientate();
+                city2Raycast.SetValue(ls.pqsCity2, true);
+                city2Visible.SetValue(ls.pqsCity2, true);
             }
             var t = lsp.GetSpawnPointTransform();
             ImmersiveEditor.Log($"site '{site}': LaunchSite city {(ls.isPQSCity ? "PQSCity" : ls.isPQSCity2 ? "PQSCity2 positioned " + ls.pqsCity2.PositioningCompleted : "none")}, spawn {(t ? t.name : "null")}");
