@@ -121,7 +121,7 @@ namespace KSPShipyard
             {
                 Site = site.Name, SiteDisplay = site.Display, ShipName = el.ship.shipName,
                 VesselPid = site.Vessel.persistentId, PartPid = site.Part.persistentId, Craft = craft,
-                FloorY = EditorBounds.Instance != null ? EditorBounds.Instance.constructionBounds.min.y : 0,
+                FloorY = EditorStockFloor.Y,
                 Landed = landed, Cost = cost.Total, Seats = seats,
             };
             int idx = HighLogic.CurrentGame.flightState.protoVessels.IndexOf(site.Vessel);

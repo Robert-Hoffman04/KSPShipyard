@@ -393,3 +393,22 @@ Yard - Alpha" are both listed (`sf-vab-both-listed.png`). Picking the pad with a
 - Test: the flag is placed from the SPH (stood upright) onto the runway; Kerbal X at the flag (VAB), then a real click on the
   flag's "Editor" button, then E42 at the flag (SPH): lowered 9.34 m, nose 0.9 deg from the arrow, elevation -0.1 deg, 48/48
   parts, max move 0.03 m over 15 s. Minimus pad and the VAB flag launch still stable (73/73 parts).
+
+## WasdEditorCameraContinued compatibility
+
+Tested with WasdEditorCameraContinued 0.7.3.3 (linuxgurugamer, KSP 1.12; needs ToolbarController and ClickThroughBlocker).
+It does not replace the editor camera: it disables VABCamera/SPHCamera and writes the same `Main Camera` transform in its own
+LateUpdate (position, yaw/pitch). FOV and near/far planes are left alone. Key 5 toggles back to the stock camera.
+
+- **One-frame lag (fixed).** Pose() ran in our LateUpdate, which came before WASD's, so while flying the world was drawn one
+  frame behind the parts (measured at render time: 0.6 m with WASD/QE, ~1 deg with mouse look; 0 with the stock camera). The
+  flight cameras (and ScaledCamera/galaxy rotation) are now posed again before the frame's first camera renders.
+- **Editor floor (fixed).** WASD writes its own movement box into `EditorBounds.constructionBounds` when its camera is switched
+  off (VAB floor 0.8 m, SPH 1.4 m instead of 0) and a zero box while it carries a part. The editor floor (world line-up after a
+  VAB/SPH switch, craft-site launch FloorY) now comes from the building's stock value, kept when EditorBounds wakes.
+- **Camera limits (for the planned camera-limits work).** With WASD on, the camera position is clamped to WASD's own hangar
+  boxes (WASD_Settings.cfg BOUNDS, `enforceBounds = true`): VAB -28.8..29.7 x 0.8..70 x -22.5..22.7, SPH -43.2..43 x
+  1.4..30.3 x -56..56. Switching back to stock it also overwrites `cameraOffsetBounds` and `cameraMaxDistance` with that box.
+  Any limits we set must be re-applied after its toggle, or WASD's bounds patched/extended from our side.
+- Site switching, VAB <-> SPH switching (loading-screen hold) and the toggle work; WASD's camera stays on across the switch.
+- Driver: flag `shipyard-dev-wasd` (devdriver/Wasd.cs), real keys/mouse, render-time alignment probe.

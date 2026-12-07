@@ -1,10 +1,34 @@
 using System.Collections;
 using System.Reflection;
 using KSPShipyard.Geometry;
+using HarmonyLib;
 using UnityEngine;
 
 namespace KSPShipyard
 {
+    /// <summary>The building's own construction floor (EditorBounds.constructionBounds.min.y as the scene sets it). Other mods
+    /// overwrite constructionBounds while the editor runs: WasdEditorCameraContinued puts its own movement box there when its
+    /// camera is switched off (VAB floor 0.8 m instead of 0) and a zero box while it carries a part. The editor floor that the
+    /// world and site launches line up with is the stock one, kept here when EditorBounds wakes.</summary>
+    [HarmonyPatch(typeof(EditorBounds), "Awake")]
+    internal static class EditorStockFloor
+    {
+        private static EditorBounds of;
+        private static float y;
+        private static void Postfix(EditorBounds __instance) { if (EditorBounds.Instance == __instance) { of = __instance; y = __instance.constructionBounds.min.y; } }
+        /// <summary>The current building's stock floor height in editor space.</summary>
+        internal static float Y
+        {
+            get
+            {
+                var eb = EditorBounds.Instance;
+                if (eb == null) return 0f;
+                if (eb != of) { of = eb; y = eb.constructionBounds.min.y; }
+                return y;
+            }
+        }
+    }
+
     /// <summary>
     /// PLAN §15 spike (always-immersive VAB/SPH, editor-scene route): the stock editor scene stays, but instead of the VAB/SPH
     /// building it renders the real world at the selected launch site.
@@ -283,7 +307,7 @@ namespace KSPShipyard
             HideScenery();
             foreach (var c in Camera.allCameras) if (c.name == "sceneryCam" && c.enabled) { sceneryCam = c; c.enabled = false; }
             var eb = EditorBounds.Instance;
-            if (eb != null) floor = new Vector3(0, eb.constructionBounds.min.y, 0);
+            if (eb != null) floor = new Vector3(0, EditorStockFloor.Y, 0);
             editorCam.clearFlags = CameraClearFlags.Nothing;
             editorCam.cullingMask &= ~WorldLayers;
             // The visual mods keep running in the editor scene across the switch (AddonLoader's second start for the building
@@ -334,7 +358,7 @@ namespace KSPShipyard
 
             var eb = EditorBounds.Instance;
             // Stock launch: craft parts keep their editor coordinates, the editor origin goes on the spawn point (PutShipToGround).
-            floor = new Vector3(0, eb.constructionBounds.min.y, 0);
+            floor = new Vector3(0, EditorStockFloor.Y, 0);
 
             editorCam = EditorCamera.Instance != null ? EditorCamera.Instance.cam : Camera.main;
             editorClear = editorCam.clearFlags;
@@ -423,6 +447,11 @@ namespace KSPShipyard
         private void OnCameraPreCull(Camera c)
         {
             if (!on) return;
+            // Before the frame's first render the flight cameras (and the scaled-space/galaxy cameras that follow them) take the
+            // editor camera's final pose. Pose in LateUpdate alone runs before any editor-camera mod whose LateUpdate comes later
+            // (WasdEditorCameraContinued moves and turns the camera in its LateUpdate): the world was then drawn one frame behind
+            // the parts while flying (measured 0.6 m / 1 deg off).
+            if (Time.frameCount != posedFrame) { posedFrame = Time.frameCount; Pose(); FollowScaled(); }
             RenderSettings.fog = false;
             RenderSettings.skybox = null;
             var sl = Sun.Instance != null ? Sun.Instance.sunLight : null;
@@ -434,6 +463,19 @@ namespace KSPShipyard
             // craft under a low sun; at noon the Sun came from the side too, since site up is not editor up).
             if (c == editorCam && sl != null && spawn != null && !sunTurned && !DebugWorldSun) { sunWorldRot = sl.transform.rotation; sl.transform.rotation = Quaternion.Inverse(SiteFrame()) * sunWorldRot; sunTurned = true; }
             if (c == editorCam && flightCams.Length > 0) { c.nearClipPlane = flightCams[0].nearClipPlane; c.farClipPlane = flightCams[0].farClipPlane; }
+        }
+
+        private int posedFrame = -1;
+        /// <summary>ScaledCamera.LateUpdate's follow of the FlightCamera (scaled position, same rotation), again after Pose; the
+        /// galaxy camera turns with it.</summary>
+        private static void FollowScaled()
+        {
+            var sc = ScaledCamera.Instance;
+            if (sc == null || sc.tgtRef == null) return;
+            sc.transform.position = ScaledSpace.LocalToScaledSpace(sc.tgtRef.position);
+            sc.transform.localRotation = sc.tgtRef.rotation;
+            var g = sc.galaxyCamera;
+            if (g != null && !g.transform.IsChildOf(sc.transform)) g.transform.rotation = sc.tgtRef.rotation;
         }
 
         /// <summary>Dev driver only: the editor camera sees the Sun in world axes (before/after comparison).</summary>
