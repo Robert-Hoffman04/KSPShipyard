@@ -593,3 +593,15 @@ Design:
 - Launching the refitted craft replaces that vessel. It never duplicates it.
 - The same dialog, Refit included, also appears when the user switches the editor to an occupied site in the launch-site
   list (user, 2026-12-07: "The popup should probably also now show up whenever you switch to that pad").
+
+## 18. Refit at the nearest pad (approved by the user, 2026-12-07)
+
+> "I'd like a refit to nearest pad option. With a configurable range, that brings it back into that pads editor"
+
+- **Where:** a "Refit at nearest pad" entry in the stock flight altimeter hover menu, next to Space Center / Recover. The user
+  asked for it to be one of those options.
+- **Pads:** stock launch sites and §16 craft sites, meaning construction flags and build-area parts.
+- **Range:** configurable. The entry is offered only when such a pad is within range of the active vessel.
+- **Behaviour:** the vessel opens in that pad's editor under the §17 refit rules. It is moved to the pad only when the refit
+  is successfully launched, and launching replaces it there. Leaving the editor without launching leaves the vessel
+  exactly as it was.
