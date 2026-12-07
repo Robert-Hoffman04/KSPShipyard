@@ -16,7 +16,22 @@ namespace KSPShipyard
     {
         private static EditorBounds of;
         private static float y;
-        private static void Postfix(EditorBounds __instance) { if (EditorBounds.Instance == __instance) { of = __instance; y = __instance.constructionBounds.min.y; } }
+        private static Bounds camOffset;
+        private static float camMax, camMin;
+        private static void Postfix(EditorBounds __instance) { if (EditorBounds.Instance == __instance) Take(__instance); }
+        private static void Take(EditorBounds eb) { of = eb; y = eb.constructionBounds.min.y; camOffset = eb.cameraOffsetBounds; camMax = eb.cameraMaxDistance; camMin = eb.cameraMinDistance; }
+        /// <summary>The building's stock camera limits back on EditorBounds if another mod changed them: WasdEditorCameraContinued
+        /// writes its own hangar box into cameraOffsetBounds/cameraMaxDistance when toggled back to the stock camera. Returns true
+        /// when something was put back.</summary>
+        internal static bool RestoreCameraLimits()
+        {
+            var eb = EditorBounds.Instance;
+            if (eb == null) return false;
+            if (eb != of) Take(eb);
+            if (eb.cameraOffsetBounds == camOffset && eb.cameraMaxDistance == camMax && eb.cameraMinDistance == camMin) return false;
+            eb.cameraOffsetBounds = camOffset; eb.cameraMaxDistance = camMax; eb.cameraMinDistance = camMin;
+            return true;
+        }
         /// <summary>The current building's stock floor height in editor space.</summary>
         internal static float Y
         {
@@ -24,7 +39,7 @@ namespace KSPShipyard
             {
                 var eb = EditorBounds.Instance;
                 if (eb == null) return 0f;
-                if (eb != of) { of = eb; y = eb.constructionBounds.min.y; }
+                if (eb != of) Take(eb);
                 return y;
             }
         }
@@ -159,7 +174,7 @@ namespace KSPShipyard
         /// the KSC facility models, as on open; then the floating origin back on the current site.</summary>
         internal void WorldOn(string why)
         {
-            typeof(PSystemSetup).GetMethod("SetSpaceCentre", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(PSystemSetup.Instance, null);
+            typeof(PSystemSetup).GetMethod("SetSpaceCentre", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(PSystemSetup.Instance, null); HoldTime();
             foreach (var uo in Resources.FindObjectsOfTypeAll<Upgradeables.UpgradeableObject>())
                 if (uo != null && uo.gameObject.scene.IsValid()) uo.setLevel(uo.FacilityLevel);
             Sun.Instance?.SunlightEnabled(true);
@@ -333,7 +348,7 @@ namespace KSPShipyard
             if (string.IsNullOrEmpty(site)) site = EditorDriver.SelectedLaunchSiteName;
             // The Space Center's own set-up: ScaledSpace, galaxy, FlightCamera stack, Sun/flare, KSC PQS active and targeted.
             // First, so the KSC PQSCity (which holds the spawn point transforms) is active.
-            typeof(PSystemSetup).GetMethod("SetSpaceCentre", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(PSystemSetup.Instance, null);
+            typeof(PSystemSetup).GetMethod("SetSpaceCentre", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(PSystemSetup.Instance, null); HoldTime();
             // Leaving the Space Center for the editor despawns every KSC facility model (UpgradeableObject.OnGameSceneSwitchRequested);
             // spawn the current levels again the stock way. Leaving the editor despawns them again, and the Space Center respawns.
             int spawned = 0;
@@ -484,9 +499,23 @@ namespace KSPShipyard
             return t;
         }
 
+        /// <summary>SetSpaceCentre unpauses the planetarium (Space Center time runs); the stock editor holds universal time.</summary>
+        private static void HoldTime()
+        {
+            if (Planetarium.fetch == null) return;
+            bool was = Planetarium.fetch.pause;
+            Planetarium.fetch.pause = true;
+            ImmersiveEditor.Log($"universal time held at {Planetarium.GetUniversalTime():F2} (planetarium was {(was ? "paused" : "running")})");
+        }
+        private float utLogAt = -1;
+
         private void LateUpdate()
         {
             if (!on) return;
+            if (Planetarium.fetch != null && !Planetarium.fetch.pause) { Planetarium.fetch.pause = true; ImmersiveEditor.Log($"planetarium unpaused by something; held again at UT {Planetarium.GetUniversalTime():F2}"); }
+            if (utLogAt < 0) utLogAt = Time.realtimeSinceStartup;
+            if (Time.realtimeSinceStartup - utLogAt > 30) { utLogAt = Time.realtimeSinceStartup; ImmersiveEditor.Log($"UT {Planetarium.GetUniversalTime():F2}"); }
+            if (EditorStockFloor.RestoreCameraLimits()) ImmersiveEditor.Log("stock camera limits put back (changed by another mod)");
             if (Time.realtimeSinceStartup < hideUntil) { int n = HideScenery(); if (n > 0) ImmersiveEditor.Log(n + " more scenery renderer(s) hidden"); }
             // A craft site moves with its body and, in orbit, along its orbit: follow it; keep the floating origin near it.
             if (!switching && CraftSites.IsSite(ImmersiveEditor.SiteName))
@@ -664,7 +693,7 @@ namespace KSPShipyard
         private void OnDestroy()
         {
             CraftSites.ClearVesselModel();
-            ImmersiveEditor.Log($"world addon {GetInstanceID()} destroyed (on {on})");
+            ImmersiveEditor.Log($"world addon {GetInstanceID()} destroyed (on {on}), UT {Planetarium.GetUniversalTime():F2}");
             if (Instance == this) Instance = null;
             if (sceneryCam != null) sceneryCam.enabled = true;
             if (!on) return;
