@@ -115,3 +115,47 @@ Real clicks on the VAB and the SPH buildings at the Space Center open the stock 
 3. The editor camera's bounds/colliders are still the building's (camera limits, floor collider); site switching, the
    free-standing mode, launch providers: later milestones.
 4. Planetarium is unpaused (SetSpaceCentre) while editing; the stock editor pauses it.
+
+## Lighting, black ground, depth (run 2026-12-06 17:05-17:20, `runs/20261206-1705*`..`1714*` and the night run after)
+
+Evidence (dev-driver `AiDiag`: lights, sun elevation, ray hits under the black areas, per-camera rendering path):
+- **The save is not at night.** Sun elevation at the KSC (dot of sun direction and local up) is 0.96, i.e. near noon. The
+  Space Center scene of the same save is in daylight.
+- **Lighting was the building's, not the Sun's.** `Sun.Instance.sunLight` ("SunLight") is enabled by SetSpaceCentre but is
+  off again a frame later in the editor scene (logged `en False`), and RenderSettings.sun was the VAB's "Shadow Light"; the
+  VAB/SPH interior's ~60 lights (indoor spots, window lights, "SpotlightSun") were still on and lit the terrain. The editor's
+  RenderSettings also differ from the Space Center's (logged there: fog off, skybox none, sun = SunLight; editor: fog on,
+  skybox "Sunny3 Skybox").
+  Fix: the building scenes' Lights are switched off with their renderers; before every camera render (`Camera.onPreCull`)
+  the Sun light is kept on, RenderSettings.sun = SunLight, fog off, no skybox (restored on exit). Result: sun lighting
+  and shadows in the editor (`ai-VAB-2-part.png`, `ai-SPH-2-part.png` of run 171422).
+- **Black ground = Parallax, not missing PQS.** Rays from the flight camera through the black areas hit
+  `localSpace/PQStorage/Kerbin Zn...` quads, enabled and visible, shader `Custom/Parallax`, ~10 m under the pad ground
+  collider. The quads are there; they draw black. The shipyard-dev instance has Parallax Continued, Scatterer, EVE,
+  Deferred and Kopernicus installed. Decompiled ParallaxContinued: its managers destroy themselves unless
+  `HighLogic.LoadedScene` is FLIGHT/TRACKSTATION/SPACECENTER (e.g. `Awake: if (scene != 7 && scene != 8) Destroy(this)`),
+  so in the EDITOR scene the near (high-detail) Parallax terrain has no textures/params and renders black; far terrain
+  (low-detail path) looks right.
+- **Black sky = Scatterer.** Scatterer replaces the stock atmosphere and its scene gate is FLIGHT/SPACECENTER/TRACKSTATION/
+  MAINMENU; in the editor scene nothing draws the sky. Its tonemapping is also missing, which is why the editor terrain is
+  brighter/whiter than the Space Center view.
+- Both are visual mods: out of scope per PLAN §15 for now. Making them work needs either a compatibility shim per mod
+  (start their scene managers in the editor) or a test instance without visual mods to confirm the stock look. Not done.
+
+Depth: the editor camera now keeps the flight camera's depth (clearFlags Nothing) and takes Camera 00's near/far
+(0.21 / 750000) every frame (restored on exit); both cameras have the same pose and FoV, so their depth buffers agree.
+The parts still render correctly; occlusion of a part by a world object was NOT checked in a screenshot yet (no test
+places a part behind a building).
+
+Night test: flag `shipyard-dev-immersive-night` (dev only) steps UT by hours at the Space Center and keeps the lowest sun.
+
+Screens (all CHECK ok, no CHECK-FAILED): day `runs/20261206-171422/shots/ai-{VAB,SPH}-2-part.png`, night
+`runs/20261206-171824/shots/ai-{VAB,SPH}-2-part.png` (+ `ai-*-0-ksc.png` for the Space Center view of the same time).
+Still wrong, compared with the Space Center view:
+1. Near terrain black (Parallax) and no sky/atmosphere (Scatterer): see above. By day the sky is black.
+2. Night: the editor view is much brighter than the Space Center at night (sun intensity 0, same flat ambient 0.243 in both
+   scenes; the Space Center's darkness comes from Scatterer/EVE post-processing that isn't running). Stars and the galaxy
+   now show at night. By day the terrain is brighter/whiter than the Space Center (no Scatterer tonemapping).
+3. Shared depth not yet verified with an occluding object.
+4. The SPH interior's colliders (e.g. `ShadowPlane`, layer 0) are still there; editor raycasts hit them.
+Next step suggestion: confirm the stock look in an instance without visual mods, then decide on per-mod shims.

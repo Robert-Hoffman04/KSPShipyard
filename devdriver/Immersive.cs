@@ -63,6 +63,43 @@ public partial class ShipyardDevDriver
             L("AI render " + tag + ": fog " + RenderSettings.fog + " " + RenderSettings.fogColor + " ambient " + RenderSettings.ambientMode + " " + RenderSettings.ambientLight + " skybox " + (RenderSettings.skybox ? RenderSettings.skybox.name : "null") + " sun " + (RenderSettings.sun ? RenderSettings.sun.name : "null") + " UT " + Planetarium.GetUniversalTime());
         }
 
+
+        IEnumerator AiDiag(string tag)
+        {
+            var fc = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : null;
+            for (int i = 0; i < UnityEngine.SceneManagement.SceneManager.sceneCount; i++)
+            {
+                var sc = UnityEngine.SceneManagement.SceneManager.GetSceneAt(i);
+                int n = 0, on = 0;
+                foreach (var go in sc.GetRootGameObjects()) foreach (var r in go.GetComponentsInChildren<Renderer>(true)) { n++; if (r.enabled && r.gameObject.activeInHierarchy) on++; }
+                L("AI diag " + tag + ": scene '" + sc.name + "' renderers " + on + "/" + n);
+            }
+            if (!Flag("shipyard-dev-immersive-lights")) { } else foreach (var lt in Object.FindObjectsOfType<Light>())
+                if (lt.enabled) L("AI diag " + tag + ": light '" + lt.name + "' scene " + lt.gameObject.scene.name + " " + lt.type + " int " + lt.intensity + " col " + lt.color + " mask 0x" + lt.cullingMask.ToString("X") + " dir " + lt.transform.forward);
+            var body = FlightGlobals.currentMainBody;
+            var star = Planetarium.fetch != null ? Planetarium.fetch.Sun : null;
+            if (star != null && body != null && fc != null)
+                L("AI diag " + tag + ": sun elevation dot " + Vector3d.Dot((star.position - body.position).normalized, ((Vector3d)fc.transform.position - body.position).normalized).ToString("F2")
+                    + (Sun.Instance != null && Sun.Instance.sunLight ? " sunLight '" + Sun.Instance.sunLight.name + "' en " + Sun.Instance.sunLight.enabled + " active " + Sun.Instance.sunLight.gameObject.activeInHierarchy + " int " + Sun.Instance.sunLight.intensity + " dir " + Sun.Instance.sunLight.transform.forward : " no Sun light"));
+            foreach (var c in Camera.allCameras) L("AI diag " + tag + ": cam " + c.name + " path " + c.actualRenderingPath);
+            if (fc != null)
+                foreach (var f in new[] { new Vector2(0.42f, 0.42f), new Vector2(0.55f, 0.57f), new Vector2(0.75f, 0.45f), new Vector2(0.3f, 0.5f) })
+                {
+                    var sp = new Vector2(f.x * Screen.width, f.y * Screen.height);
+                    var hits = Physics.RaycastAll(fc.ScreenPointToRay(sp), 5000f).OrderBy(h => h.distance).Take(4);
+                    foreach (var h in hits)
+                    {
+                        var r = h.collider.GetComponent<Renderer>();
+                        L("AI diag " + tag + ": ray " + f + " hit '" + h.collider.name + "' path " + PathOf(h.collider.transform) + " layer " + h.collider.gameObject.layer + " d " + h.distance.ToString("F1") + " scene " + h.collider.gameObject.scene.name
+                            + (r ? " renderer en " + r.enabled + " vis " + r.isVisible + " shader " + (r.sharedMaterial ? r.sharedMaterial.shader.name : "null") : " no renderer"));
+                    }
+                }
+            var pqs = body != null ? body.pqsController : null;
+            if (pqs != null) L("AI diag " + tag + ": pqs " + pqs.name + " active " + pqs.isActive + " target " + (pqs.target ? pqs.target.name : "null") + " maxLevel " + pqs.maxLevel + " visRad " + pqs.visibleRadius + " relTarget " + pqs.relativeTargetPosition.magnitude + " radius " + pqs.radius + " quadAllowBuild " + pqs.quadAllowBuild);
+            yield break;
+        }
+        static string PathOf(Transform t) { var s = t.name; for (int i = 0; i < 4 && t.parent != null; i++) { t = t.parent; s = t.name + "/" + s; } return s; }
+
         IEnumerator AiCloseDialogs(string M)
         {
             foreach (var d in Object.FindObjectsOfType<PopupDialog>().ToList())
@@ -86,6 +123,25 @@ public partial class ShipyardDevDriver
                 if (HighLogic.LoadedScene != GameScenes.SPACECENTER) { HighLogic.LoadScene(GameScenes.SPACECENTER); yield return AiWaitScene(GameScenes.SPACECENTER, "ksc"); }
                 if (aiTimedOut) yield break;
                 yield return Wait(6, "space center settles");
+                if (Flag("shipyard-dev-immersive-night") && f == EditorFacility.VAB)
+                {
+                    // Dev-only: night at the KSC (the test save starts near noon: sun elevation dot 0.96). Picks the lowest sun. Sun elevation = dot(sun dir, local up) at the KSC.
+                    var star = Planetarium.fetch.Sun; var kb = FlightGlobals.GetHomeBody();
+                    double ut0 = Planetarium.GetUniversalTime(), best = ut0, bestDot = 2;
+                    for (int h = 0; h < 24; h++)
+                    {
+                        double ut = ut0 + h * kb.rotationPeriod / 24;
+                        Planetarium.SetUniversalTime(ut);
+                        yield return null; yield return null;
+                        var site = SpaceCenter.Instance.SpaceCenterTransform.position;
+                        double d = Vector3d.Dot((star.position - kb.position).normalized, ((Vector3d)site - kb.position).normalized);
+                        if (d < bestDot) { bestDot = d; best = ut; }
+                    }
+                    Planetarium.SetUniversalTime(best);
+                    L(M + ": night test: UT " + ut0 + " -> " + best + " (sun elevation dot " + bestDot.ToString("F2") + ")");
+                    yield return Wait(4, "night");
+                }
+                AiCams("ksc-" + f);
                 foreach (var d in Object.FindObjectsOfType<PopupDialog>().ToList())
                 {
                     var btn = d.GetComponentsInChildren<UnityEngine.UI.Button>(false).FirstOrDefault();
@@ -136,6 +192,7 @@ public partial class ShipyardDevDriver
                     Check(root != null, M + ": a part is placed as root in the " + f + " (" + (root ? root.name + " at " + root.transform.position : "none") + ")");
                     Shot("ai-" + f + "-2-part");
                     yield return Wait(1, "shot");
+                    yield return AiDiag(f.ToString());
                 }
                 var ex = EditorLogic.fetch.exitBtn;
                 yield return OsClick(ScreenCenter(ex.gameObject), false);

@@ -53,6 +53,10 @@ namespace KSPShipyard
         private Camera editorCam;
         private CameraClearFlags editorClear;
         private int editorMask;
+        private float editorNear, editorFar;
+        private bool savedFog;
+        private Material savedSkybox;
+        private Light savedSun;
         private Camera[] flightCams;
         private int[] flightMasks;
         private Transform spawn;
@@ -72,9 +76,16 @@ namespace KSPShipyard
             {
                 var sc = UnityEngine.SceneManagement.SceneManager.GetSceneAt(i);
                 if (!sc.isLoaded || sc == main || sc.name == "DontDestroyOnLoad") continue;
+                int k = 0;
                 foreach (var go in sc.GetRootGameObjects())
                     foreach (var r in go.GetComponentsInChildren<Renderer>(true))
-                        if (r.enabled) { r.enabled = false; n++; }
+                        if (r.enabled) { r.enabled = false; k++; }
+                // The building's own lights (indoor spots, its "Shadow Light" sun stand-in) would light the world: off.
+                foreach (var go in sc.GetRootGameObjects())
+                    foreach (var l in go.GetComponentsInChildren<Light>(true))
+                        if (l.enabled) { l.enabled = false; k++; }
+                if (k > 0) ImmersiveEditor.Log($"hid {k} renderer(s) in scene '{sc.name}' (roots: {string.Join(", ", System.Array.ConvertAll(sc.GetRootGameObjects(), g => g.name))})");
+                n += k;
             }
             return n;
         }
@@ -115,6 +126,13 @@ namespace KSPShipyard
             if (spawn == null) { ImmersiveEditor.Log("no spawn point for '" + site + "'; world not shown"); return; }
 
             int hidden = HideScenery();
+            // The world is lit by the Sun as at the Space Center (SetSpaceCentre switched it on; make sure nothing turned it off).
+            var sun = Sun.Instance;
+            if (sun != null)
+            {
+                sun.SunlightEnabled(true);
+                ImmersiveEditor.Log($"sun light '{(sun.sunLight ? sun.sunLight.name : "null")}' enabled {(sun.sunLight ? sun.sunLight.enabled : false)} active {(sun.sunLight ? sun.sunLight.gameObject.activeInHierarchy : false)} intensity {(sun.sunLight ? sun.sunLight.intensity : 0)}");
+            }
 
             FloatingOrigin.SetOffset(spawn.position);
 
@@ -124,7 +142,12 @@ namespace KSPShipyard
             editorCam = EditorCamera.Instance != null ? EditorCamera.Instance.cam : Camera.main;
             editorClear = editorCam.clearFlags;
             editorMask = editorCam.cullingMask;
-            editorCam.clearFlags = CameraClearFlags.Depth;
+            editorNear = editorCam.nearClipPlane;
+            editorFar = editorCam.farClipPlane;
+            // Shared depth: the flight camera has the editor camera's pose (in site coordinates) and field of view; with the same
+            // near/far its depth buffer means the same thing to the editor camera, which then keeps it (no clear) so terrain and
+            // buildings occlude parts and parts occlude them.
+            editorCam.clearFlags = CameraClearFlags.Nothing;
             editorCam.cullingMask &= ~WorldLayers;
 
             // The editor's sceneryCam draws the building's layer 15 with its skybox: off. Order: galaxy, scaled, flight cams, then
@@ -135,6 +158,12 @@ namespace KSPShipyard
             for (int i = 0; i < flightCams.Length; i++) { flightMasks[i] = flightCams[i].cullingMask; flightCams[i].cullingMask &= ~PartLayers; }
             flightDepth = flightCams.Length > 0 ? flightCams[0].depth : 0;
             for (int i = 0; i < flightCams.Length; i++) flightCams[i].depth = editorCam.depth - 1.5f + i * 0.1f;
+
+            // Lighting as at the Space Center: the Sun's light, no editor fog or editor skybox (logged in the Space Center scene:
+            // fog off, skybox none, RenderSettings.sun = SunLight). The editor keeps switching the Sun light off, so this is
+            // enforced before every camera renders (OnCameraPreCull).
+            savedFog = RenderSettings.fog; savedSkybox = RenderSettings.skybox; savedSun = RenderSettings.sun;
+            Camera.onPreCull += OnCameraPreCull;
 
             on = true;
             hideUntil = Time.realtimeSinceStartup + 20;
@@ -161,7 +190,15 @@ namespace KSPShipyard
             if (Time.realtimeSinceStartup < hideUntil) { int n = HideScenery(); if (n > 0) ImmersiveEditor.Log(n + " more scenery renderer(s) hidden"); }
             Pose();
         }
-        private void OnPreCull() { }
+        private void OnCameraPreCull(Camera c)
+        {
+            if (!on) return;
+            RenderSettings.fog = false;
+            RenderSettings.skybox = null;
+            var sl = Sun.Instance != null ? Sun.Instance.sunLight : null;
+            if (sl != null) { if (!sl.enabled) sl.enabled = true; RenderSettings.sun = sl; }
+            if (c == editorCam && flightCams.Length > 0) { c.nearClipPlane = flightCams[0].nearClipPlane; c.farClipPlane = flightCams[0].farClipPlane; }
+        }
 
         /// <summary>FlightCamera = spawn frame * (editor camera relative to the editor floor). Same projection as the editor camera.</summary>
         private void Pose()
@@ -173,6 +210,7 @@ namespace KSPShipyard
             t.position = spawn.position + frame * rel;
             t.rotation = frame * editorCam.transform.rotation;
             foreach (var c in flightCams) c.fieldOfView = editorCam.fieldOfView;
+            if (flightCams.Length > 0) { editorCam.nearClipPlane = flightCams[0].nearClipPlane; editorCam.farClipPlane = flightCams[0].farClipPlane; }
         }
 
         /// <summary>Editor axes to world: editor up = the body's local up at the site; editor forward = the spawn transform's
@@ -190,11 +228,13 @@ namespace KSPShipyard
         {
             if (!on) return;
             on = false;
+            Camera.onPreCull -= OnCameraPreCull;
+            RenderSettings.fog = savedFog; RenderSettings.skybox = savedSkybox; RenderSettings.sun = savedSun;
             ImmersiveEditor.Active = false;
             if (flightCams != null) for (int i = 0; i < flightCams.Length; i++) if (flightCams[i] != null) flightCams[i].cullingMask = flightMasks[i];
             if (flightCams != null) for (int i = 0; i < flightCams.Length; i++) if (flightCams[i] != null) flightCams[i].depth = flightDepth + i;
             if (sceneryCam != null) sceneryCam.enabled = true;
-            if (editorCam != null) { editorCam.clearFlags = editorClear; editorCam.cullingMask = editorMask; }
+            if (editorCam != null) { editorCam.clearFlags = editorClear; editorCam.cullingMask = editorMask; editorCam.nearClipPlane = editorNear; editorCam.farClipPlane = editorFar; }
             FlightCamera.fetch?.SetDefaultFoV();
             // PSystemSetup.OnSceneChange -> SetDisabled switches the planet system off again for the next scene.
         }
