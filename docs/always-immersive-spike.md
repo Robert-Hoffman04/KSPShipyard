@@ -159,3 +159,31 @@ Still wrong, compared with the Space Center view:
 3. Shared depth not yet verified with an occluding object.
 4. The SPH interior's colliders (e.g. `ShadowPlane`, layer 0) are still there; editor raycasts hit them.
 Next step suggestion: confirm the stock look in an instance without visual mods, then decide on per-mod shims.
+
+## Visual mods run as at the Space Center (run 2026-12-06 17:35-17:50, `runs/20261206-173933` day, `-174321` night, `-174729` first frames)
+
+Gates found (decompiled): Parallax `ParallaxGUI.Awake` destroys itself unless FLIGHT/TRACKSTATION; `RuntimeOperations` (feeds
+`_PlanetOrigin`, `_TerrainShaderOffset`, camera data, quad range checks) is a `FlightAndKSC` addon, so never started in the
+editor (this was the black near terrain); its `MainCamera` is `Camera.main` (the editor camera). Scatterer (`EveryScene`)
+activates in `Awake` only for FLIGHT/SPACECENTER/TRACKSTATION/MAINMENU and keeps a static singleton. EVE `GlobalEVEManager`
+(`EveryScene`) sets up the managers whose `SceneLoad == HighLogic.LoadedScene`. Deferred `KSCReflectionProbe` is `SpaceCentre`.
+
+Fix (`src/KSPShipyard/ImmersiveVisualMods.cs`, started from ImmersiveEditorWorld.Enable, stopped in OnDestroy):
+- Transpiler on every method of the listed assemblies (KSPSHIPYARD_SETTINGS `immersiveVisualMod`, default Scatterer,
+  ParallaxContinued, Deferred and the EVE dlls) that reads `HighLogic.LoadedScene` (ldsfld/ldsflda) or `Camera.main`: they
+  read SPACECENTER and the flight main camera while immersive. KSP and every other mod still read EDITOR.
+- Their non-once KSPAddons that AddonLoader starts for SpaceCentre are started in the editor scene; editor-scene instances of
+  every-scene addons are replaced (destroyed, stale static singleton fields nulled, recreated). They go with the scene.
+Result: day VAB/SPH match the Space Center (blue Scatterer sky, ocean, Parallax grass/scatter, same brightness); night matches
+(dark, stars); Exit back to the Space Center renders as before. No CHECK-FAILED.
+
+Leftover edits of the stopped agent: kept (scenery colliders off; VAB depth-test shot). It had also disabled the visual mods
+in shipyard-dev's mods.lock.json (forbidden); restored from the backup.
+
+First frame (user item 1): scenery renderers/lights/colliders and sceneryCam are now hidden every frame from the editor's
+first frame (no VAB/SPH building shown, `ai-VAB-0c-active.png`). STILL OPEN: for the first ~1-2 s after the world appears the
+near terrain and sky are black while Scatterer (Init after 5 fixed frames) and Parallax quads initialise, and before Enable the
+view shows parts only. Next: keep KSP's loading screen (or LoadingCover) up from scene load until Scatterer.Instance is
+initialised and Parallax has run a frame, and enable the world earlier (before EditorDriver's first rendered frame).
+Also seen: a bright flare sprite on the pad water tower in the editor views (also present before this change; not in SC view).
+EVE clouds are not visible near the horizon in the editor views (SC shows a few); not investigated.

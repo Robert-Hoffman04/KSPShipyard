@@ -67,7 +67,7 @@ namespace KSPShipyard
         private float hideUntil;
         /// <summary>Renderers off in the building's additive scenes: VABscenery/SPHscenery and the upgrade-level interior
         /// (VABmodern, SPHmodern ..., loaded later by UpgradeableInteriorScene, so this repeats for a while). Every loaded scene
-        /// except the editor scene itself and DontDestroyOnLoad (planet, KSC, UI). Colliders stay.</summary>
+        /// except the editor scene itself and DontDestroyOnLoad (planet, KSC, UI). Their lights and colliders are switched off too.</summary>
         private int HideScenery()
         {
             int n = 0;
@@ -84,7 +84,11 @@ namespace KSPShipyard
                 foreach (var go in sc.GetRootGameObjects())
                     foreach (var l in go.GetComponentsInChildren<Light>(true))
                         if (l.enabled) { l.enabled = false; k++; }
-                if (k > 0) ImmersiveEditor.Log($"hid {k} renderer(s) in scene '{sc.name}' (roots: {string.Join(", ", System.Array.ConvertAll(sc.GetRootGameObjects(), g => g.name))})");
+                // Their colliders too (e.g. the SPH's ShadowPlane, the floor): invisible building geometry must not take editor raycasts.
+                foreach (var go in sc.GetRootGameObjects())
+                    foreach (var c in go.GetComponentsInChildren<Collider>(true))
+                        if (c.enabled) { c.enabled = false; k++; }
+                if (k > 0) ImmersiveEditor.Log($"hid {k} renderer(s)/light(s)/collider(s) in scene '{sc.name}' (roots: {string.Join(", ", System.Array.ConvertAll(sc.GetRootGameObjects(), g => g.name))})");
                 n += k;
             }
             return n;
@@ -98,6 +102,10 @@ namespace KSPShipyard
             for (int i = 0; i < 600 && (scenery == null || EditorBounds.Instance == null || EditorLogic.fetch == null); i++)
             {
                 scenery = GameObject.Find(root);
+                // From the first editor frame on: no building (its scenes load additively over these frames) and no building
+                // camera, so the editor never shows the VAB/SPH before the world appears.
+                HideScenery();
+                foreach (var c in Camera.allCameras) if (c.name == "sceneryCam" && c.enabled) { sceneryCam = c; c.enabled = false; }
                 yield return null;
             }
             if (scenery == null) { ImmersiveEditor.Log("no " + root + "; world not shown"); yield break; }
@@ -165,6 +173,9 @@ namespace KSPShipyard
             savedFog = RenderSettings.fog; savedSkybox = RenderSettings.skybox; savedSun = RenderSettings.sun;
             Camera.onPreCull += OnCameraPreCull;
 
+            // Parallax, Scatterer, EVE ... start as at the Space Center (they idle or destroy themselves in the editor scene).
+            ImmersiveVisualMods.Start(gameObject.scene);
+
             on = true;
             hideUntil = Time.realtimeSinceStartup + 20;
             ImmersiveEditor.Active = true;
@@ -226,9 +237,11 @@ namespace KSPShipyard
 
         private void OnDestroy()
         {
+            if (sceneryCam != null) sceneryCam.enabled = true;
             if (!on) return;
             on = false;
             Camera.onPreCull -= OnCameraPreCull;
+            ImmersiveVisualMods.Stop();
             RenderSettings.fog = savedFog; RenderSettings.skybox = savedSkybox; RenderSettings.sun = savedSun;
             ImmersiveEditor.Active = false;
             if (flightCams != null) for (int i = 0; i < flightCams.Length; i++) if (flightCams[i] != null) flightCams[i].cullingMask = flightMasks[i];

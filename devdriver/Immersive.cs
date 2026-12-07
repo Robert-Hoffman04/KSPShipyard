@@ -164,7 +164,11 @@ public partial class ShipyardDevDriver
                 if (HighLogic.LoadedScene == GameScenes.SPACECENTER) yield return OsClick(at, false);   // first click may only select
                 yield return AiWaitScene(GameScenes.EDITOR, f + "-noeditor");
                 if (aiTimedOut) yield break;
+                // The first editor frames: no VAB/SPH building may show before the world appears.
+                Shot("ai-" + f + "-0b-first");
                 float t0 = Time.realtimeSinceStartup;
+                while (!ImmersiveEditor.Active && Time.realtimeSinceStartup - t0 < 30) yield return null;
+                Shot("ai-" + f + "-0c-active");
                 while (!ImmersiveEditor.Active && Time.realtimeSinceStartup - t0 < 30) yield return new WaitForSeconds(1);
                 Check(ImmersiveEditor.Active, M + ": the world is shown in the " + f + " editor");
                 if (!ImmersiveEditor.Active) { Shot("ai-" + f + "-noworld"); yield return Wait(1, "shot"); yield break; }
@@ -192,6 +196,20 @@ public partial class ShipyardDevDriver
                     Check(root != null, M + ": a part is placed as root in the " + f + " (" + (root ? root.name + " at " + root.transform.position : "none") + ")");
                     Shot("ai-" + f + "-2-part");
                     yield return Wait(1, "shot");
+                    if (root != null && f == EditorFacility.VAB)
+                    {
+                        // Shared depth: sink the pod half into the pad (the editor floor maps onto the pad surface); the pad must
+                        // hide its lower half. Also log what is under the pod with a ray from the flight camera.
+                        var eb = EditorBounds.Instance;
+                        var p0 = root.transform.position;
+                        root.transform.position = new Vector3(p0.x, eb.constructionBounds.min.y + 0.2f, p0.z);
+                        L(M + ": depth test: pod moved from " + p0 + " to " + root.transform.position + " (floor y " + eb.constructionBounds.min.y + ")");
+                        yield return Wait(2, "pod sunk");
+                        Shot("ai-" + f + "-2b-depth");
+                        yield return Wait(1, "shot");
+                        root.transform.position = p0;
+                        yield return Wait(1, "pod back");
+                    }
                     yield return AiDiag(f.ToString());
                 }
                 var ex = EditorLogic.fetch.exitBtn;
