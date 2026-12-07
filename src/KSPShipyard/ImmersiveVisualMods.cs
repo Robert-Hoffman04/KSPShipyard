@@ -93,6 +93,10 @@ namespace KSPShipyard
                         catch (Exception e) { failed++; Debug.LogWarning($"[{ShipyardVersion.Name}] immersive: {t.FullName}.{m.Name} not patched: {e.Message}"); }
                     }
                 }
+            // Stock KSC night lights (DayNightGameObjectSwitch, e.g. the LaunchPad water tower's flare billboard) switch by local
+            // time only in FLIGHT/SPACECENTER; in the editor they keep the prefab state (on), a flare by day. They read SPACECENTER too.
+            try { Harmony.Patch(AccessTools.Method(typeof(DayNightGameObjectSwitch), "Update"), transpiler: new HarmonyMethod(typeof(ImmersiveVisualMods), nameof(Transpiler))); n++; }
+            catch (Exception e) { failed++; Debug.LogWarning($"[{ShipyardVersion.Name}] immersive: DayNightGameObjectSwitch.Update not patched: {e.Message}"); }
             ImmersiveEditor.Log($"visual mods: {n} method(s) in [{string.Join(", ", asms.Select(a => a.GetName().Name).ToArray())}] read the Space Center scene while immersive ({failed} failed)");
         }
 

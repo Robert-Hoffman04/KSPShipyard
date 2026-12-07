@@ -99,6 +99,102 @@ public partial class ShipyardDevDriver
             if (pqs != null) L("AI diag " + tag + ": pqs " + pqs.name + " active " + pqs.isActive + " target " + (pqs.target ? pqs.target.name : "null") + " maxLevel " + pqs.maxLevel + " visRad " + pqs.visibleRadius + " relTarget " + pqs.relativeTargetPosition.magnitude + " radius " + pqs.radius + " quadAllowBuild " + pqs.quadAllowBuild);
             yield break;
         }
+        static System.Collections.Generic.HashSet<string> renderSeen;
+        /// <summary>Once per camera (by name + matrix): which cameras render, their mask and lens shift at render time.</summary>
+        static void AiRenderLog(string tag)
+        {
+            renderSeen = new System.Collections.Generic.HashSet<string>();
+            Camera.CameraCallback cb = null;
+            int frames = 0;
+            cb = c =>
+            {
+                string k = c.name + " " + c.projectionMatrix.m02.ToString("F3") + " " + c.cullingMask.ToString("X");
+                if (renderSeen.Add(k)) L("AI render " + tag + ": camera '" + c.name + "' depth " + c.depth + " mask 0x" + c.cullingMask.ToString("X") + " m02 " + c.projectionMatrix.m02.ToString("F3") + " nonJitP m02 " + c.nonJitteredProjectionMatrix.m02.ToString("F3") + " target " + (c.targetTexture ? c.targetTexture.name : "screen") + " pos " + c.transform.position.ToString("F1"));
+                if (c.name == "UIMainCamera" && ++frames > 20) Camera.onPreRender -= cb;
+            };
+            Camera.onPreRender += cb;
+        }
+
+        /// <summary>Every lens flare / light flare in the loaded scenes (the water-tower glare).</summary>
+        static void AiFlares(string tag)
+        {
+            foreach (var lf in Resources.FindObjectsOfTypeAll<LensFlare>())
+                if (lf.gameObject.scene.IsValid()) L("AI flare " + tag + ": LensFlare '" + PathOf(lf.transform) + "' en " + lf.enabled + " active " + lf.gameObject.activeInHierarchy + " layer " + lf.gameObject.layer + " bright " + lf.brightness + " flare " + (lf.flare ? lf.flare.name : "null") + " scene " + lf.gameObject.scene.name + " pos " + lf.transform.position);
+            foreach (var lt in Resources.FindObjectsOfTypeAll<Light>())
+                if (lt.gameObject.scene.IsValid() && (lt.flare != null || lt.name.ToLower().Contains("tower"))) L("AI flare " + tag + ": Light '" + PathOf(lt.transform) + "' en " + lt.enabled + " active " + lt.gameObject.activeInHierarchy + " flare " + (lt.flare ? lt.flare.name : "null") + " int " + lt.intensity + " scene " + lt.gameObject.scene.name);
+            foreach (var t in System.AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("Scatterer.SunFlare", false)).Where(x => x != null))
+                foreach (var o in Object.FindObjectsOfType(t))
+                {
+                    var mat = (Material)t.GetField("sunglareMaterial").GetValue(o);
+                    var src = (Transform)t.GetField("sourceScaledTransform").GetValue(o);
+                    var wp = mat != null && mat.HasProperty("sunWorldPosition") ? (Vector3)mat.GetVector("sunWorldPosition") : Vector3.zero;
+                    string sc = string.Join(" ", Camera.allCameras.Where(c => c.name == "Camera 00" || c.name == "Camera ScaledSpace" || c.name == "Main Camera").Select(c => c.name + " vp " + c.WorldToViewportPoint(c.name == "Camera ScaledSpace" && src ? src.position : wp).ToString("F3") + " fov " + c.fieldOfView.ToString("F1") + " m02 " + c.projectionMatrix.m02.ToString("F3")).ToArray());
+                    L("AI flare " + tag + ": Scatterer SunFlare '" + t.GetField("sourceName").GetValue(o) + "' rendering " + t.GetProperty("FlareRendering").GetValue(o, null) + " sunWorldPos " + wp + " | " + sc);
+                    var go = ((Component)o).gameObject;
+                    foreach (var r in Resources.FindObjectsOfTypeAll<Renderer>()) if (r.sharedMaterial == mat) L("AI flare " + tag + ": sunglare renderer '" + PathOf(r.transform) + "' layer " + r.gameObject.layer + " en " + r.enabled + " active " + r.gameObject.activeInHierarchy + " pos " + r.transform.position + " bounds " + r.bounds.center);
+                }
+            foreach (var r in Resources.FindObjectsOfTypeAll<Renderer>())
+            {
+                if (!r.gameObject.scene.IsValid() || !r.name.Contains("fx_flare")) continue;
+                if (!r.transform.IsChildOf(r.transform.root) || !PathOf(r.transform).Contains("LaunchPad")) continue;
+                var comps = string.Join(",", r.GetComponents<Component>().Select(x => x.GetType().Name).ToArray()) + " | parent " + string.Join(",", r.transform.parent.GetComponents<Component>().Select(x => x.GetType().Name).ToArray());
+                var m = r.sharedMaterial;
+                var tw = r.transform.parent.parent;
+                L("AI flare " + tag + ": fx local to '" + tw.name + "' pos " + tw.InverseTransformPoint(r.bounds.center).ToString("F2") + " rot " + (Quaternion.Inverse(tw.rotation) * r.transform.rotation).eulerAngles.ToString("F0"));
+                L("AI flare " + tag + ": fx '" + PathOf(r.transform) + "' en " + r.enabled + " active " + r.gameObject.activeInHierarchy + " vis " + r.isVisible + " rot " + r.transform.rotation.eulerAngles.ToString("F0") + " fwd " + r.transform.forward.ToString("F2") + " scale " + r.transform.lossyScale.ToString("F2") + " comps " + comps
+                    + " mat " + (m ? m.name + " col " + (m.HasProperty("_Color") ? m.color.ToString() : "-") + " tint " + (m.HasProperty("_TintColor") ? m.GetColor("_TintColor").ToString() : "-") : "null"));
+            }
+            // Renderers drawn near the glare seen at the tower top in the editor view (screen ~ (606, 1372) of 2560x1600).
+            var c00 = Camera.allCameras.FirstOrDefault(c => c.name == "Camera 00");
+            if (c00 != null)
+            {
+                var g = new Vector2(606f / 2560f * Screen.width, 1372f / 1600f * Screen.height);
+                foreach (var r in Object.FindObjectsOfType<Renderer>())
+                {
+                    if (!r.enabled || !r.isVisible) continue;
+                    var sp = c00.WorldToScreenPoint(r.bounds.center);
+                    if (sp.z <= 0 || ((Vector2)sp - g).magnitude > 150 || r.bounds.size.magnitude > 60) continue;
+                    L("AI flare " + tag + ": near glare '" + PathOf(r.transform) + "' " + r.GetType().Name + " layer " + r.gameObject.layer + " scr " + ((Vector2)sp).ToString("F0") + " size " + r.bounds.size.magnitude.ToString("F1") + " shader " + (r.sharedMaterial ? r.sharedMaterial.shader.name : "null") + " scene " + r.gameObject.scene.name);
+                }
+                foreach (var lt in Object.FindObjectsOfType<Light>())
+                {
+                    if (!lt.enabled) continue;
+                    var sp = c00.WorldToScreenPoint(lt.transform.position);
+                    if (sp.z > 0 && ((Vector2)sp - g).magnitude < 300) L("AI flare " + tag + ": light near glare '" + PathOf(lt.transform) + "' " + lt.type + " int " + lt.intensity + " scr " + ((Vector2)sp).ToString("F0") + " flare " + (lt.flare ? lt.flare.name : "none") + " scene " + lt.gameObject.scene.name);
+                }
+            }
+            foreach (var c in Camera.allCameras) L("AI flare " + tag + ": cam " + c.name + " flareLayer " + (c.GetComponent<FlareLayer>() != null ? c.GetComponent<FlareLayer>().enabled.ToString() : "none"));
+        }
+
+        /// <summary>Real click on the stock switch-editor button; the world must show the new editor's default site.</summary>
+        IEnumerator AiSwitchEditor(string M, EditorFacility to)
+        {
+            var btn = EditorLogic.fetch.switchEditorBtn;
+            L(M + ": switch editor to " + to + ": button interactable " + btn.interactable + " ui hit [" + UiHitAt(ScreenCenter(btn.gameObject)) + "]");
+            yield return OsClick(ScreenCenter(btn.gameObject), false);
+            float t0 = Time.realtimeSinceStartup;
+            int fr = 0;
+            while (Time.realtimeSinceStartup - t0 < 30)
+            {
+                if (fr % 10 == 0) Shot("ai-switch-" + to + "-" + fr.ToString("D3"));
+                yield return null; fr++;
+                if (EditorDriver.editorFacility == to && !ImmersiveEditor.HoldingLoadingScreen && Time.realtimeSinceStartup - t0 > 2 && EditorLogic.fetch.launchSiteName == ImmersiveEditor.SiteName) break;
+            }
+            string want = to == EditorFacility.SPH ? "Runway" : "LaunchPad";
+            L(M + ": after switch to " + to + ": facility " + EditorDriver.editorFacility + " site " + EditorLogic.fetch.launchSiteName + " world site " + ImmersiveEditor.SiteName + " active " + ImmersiveEditor.Active + " hold " + ImmersiveEditor.HoldingLoadingScreen + " (" + (Time.realtimeSinceStartup - t0).ToString("F1") + " s)");
+            Check(EditorDriver.editorFacility == to && ImmersiveEditor.Active && ImmersiveEditor.SiteName == want && !ImmersiveEditor.HoldingLoadingScreen, M + ": switch editor to " + to + " shows " + want);
+            yield return Wait(4, "settle");
+            AiCams("switch-" + to);
+            yield return AiDiag("switch-" + to);
+            AiFlares("switch-" + to);
+            AiRenderLog("switch-" + to);
+            Shot("ai-switch-" + to + "-final");
+            yield return Wait(1, "shot");
+            yield return Wait(10, "later");
+            Shot("ai-switch-" + to + "-late");
+            yield return Wait(1, "shot");
+        }
+
         static string PathOf(Transform t) { var s = t.name; for (int i = 0; i < 4 && t.parent != null; i++) { t = t.parent; s = t.name + "/" + s; } return s; }
 
         IEnumerator AiCloseDialogs(string M)
@@ -149,6 +245,7 @@ public partial class ShipyardDevDriver
                     L("AI ref " + site + ": root part in spawn-transform coordinates pos " + rp.ToString("F2") + " rot " + rr.ToString("F1"));
                 }
                 L("AI ref " + site + ": vessel " + (v ? v.vesselName + " lat " + v.latitude.ToString("F4") + " lon " + v.longitude.ToString("F4") + " alt " + v.altitude.ToString("F1") + " landedAt " + v.landedAt : "none"));
+                AiFlares("ref-" + site);
                 Shot("ai-ref-" + site + "-flight");
                 yield return Wait(1, "shot");
                 if (editorViews.TryGetValue(site, out var ev) && v != null)
@@ -212,6 +309,74 @@ public partial class ShipyardDevDriver
             GamePersistence.SaveGame("persistent", HighLogic.SaveFolder, SaveMode.OVERWRITE);
         }
 
+        /// <summary>Clean sandbox save "ManualTest" for hand testing: every facility at max level, other launch sites allowed,
+        /// every POI site discovered the stock way; then the VAB and SPH pickers are opened and their sites logged.</summary>
+        IEnumerator MakeManualTest()
+        {
+            const string M = "MT", name = "ManualTest";
+            yield return new WaitForSeconds(5);
+            Step(M + " create");
+            HighLogic.SaveFolder = name;
+            var gp = new GameParameters();
+            gp.Difficulty.AllowOtherLaunchSites = true;
+            var g = GamePersistence.CreateNewGame(name, Game.Modes.SANDBOX, gp, "Squad/Flags/default", GameScenes.SPACECENTER, EditorFacility.VAB);
+            HighLogic.CurrentGame = g;
+            GamePersistence.SaveGame(g, "persistent", HighLogic.SaveFolder, SaveMode.OVERWRITE);
+            g.Start();
+            yield return AiWaitScene(GameScenes.SPACECENTER, "mt-ksc");
+            if (aiTimedOut) yield break;
+            yield return Wait(5, "space center settles");
+            stockEditorVisit = true;
+            foreach (var kv in ScenarioUpgradeableFacilities.protoUpgradeables)
+            {
+                foreach (var fr in kv.Value.facilityRefs)
+                    if (fr.FacilityLevel != fr.MaxLevel) fr.SetLevel(fr.MaxLevel);
+                float lv = ScenarioUpgradeableFacilities.GetFacilityLevel(kv.Key);
+                L(M + ": facility " + kv.Key + " level " + lv.ToString("F2") + " (refs " + kv.Value.facilityRefs.Count + ")");
+                Check(lv >= 0.999f, M + ": " + kv.Key + " at max level");
+            }
+            L(M + ": sandbox " + (HighLogic.CurrentGame.Mode == Game.Modes.SANDBOX) + ", AllowOtherLaunchSites " + HighLogic.CurrentGame.Parameters.Difficulty.AllowOtherLaunchSites);
+            AiUnlockSites();   // completes the POI nodes, saves persistent
+            Check(HighLogic.CurrentGame.Parameters.Difficulty.AllowOtherLaunchSites, M + ": other launch sites allowed");
+            foreach (var f in new[] { EditorFacility.VAB, EditorFacility.SPH })
+            {
+                EditorDriver.StartEditor(f);
+                yield return AiWaitScene(GameScenes.EDITOR, "mt-" + f);
+                if (aiTimedOut) yield break;
+                float t0 = Time.realtimeSinceStartup;
+                while (ImmersiveEditor.HoldingLoadingScreen && Time.realtimeSinceStartup - t0 < 30) yield return null;
+                yield return Wait(8, "editor settles");
+                yield return AiCloseDialogs(M);
+                var ctl = Resources.FindObjectsOfTypeAll<KSP.UI.UILaunchsiteController>().FirstOrDefault(x => x.gameObject.scene.IsValid() && x.gameObject.activeInHierarchy) ?? Resources.FindObjectsOfTypeAll<KSP.UI.UILaunchsiteController>().FirstOrDefault(x => x.gameObject.scene.IsValid());
+                if (ctl != null)
+                {
+                    var sel0 = (Component)typeof(KSP.UI.UILaunchsiteController).GetField("launchSitesSelectable", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(ctl);
+                    var hover0 = VisibleStrip(sel0.gameObject);
+                    for (int k = 0; k <= 10; k++) { MoveCursor(hover0 + new Vector2(0, (10 - k) * -8f)); yield return null; }
+                    yield return Wait(2, "picker open");
+                }
+                var sites = ctl != null ? PadItems(ctl, true).Select(i => PadSite(i)).ToList() : new System.Collections.Generic.List<string>();
+                var expect = new[] { "LaunchPad", "Runway" }.Concat(PSystemSetup.Instance.LaunchSites.Select(x => x.name)).Where(s => EditorDriver.editorFacility == EditorFacility.SPH ? PSystemSetup.Instance.GetLaunchSite(s) == null ? s == "Runway" : PSystemSetup.Instance.GetLaunchSite(s).editorFacility == EditorFacility.SPH : PSystemSetup.Instance.GetLaunchSite(s) == null ? s == "LaunchPad" : PSystemSetup.Instance.GetLaunchSite(s).editorFacility == EditorFacility.VAB).Distinct().ToList();
+                L(M + ": " + f + " controller " + (ctl != null) + " valid [" + string.Join(", ", EditorDriver.ValidLaunchSites.ToArray()) + "] picker sites [" + string.Join(", ", sites.ToArray()) + "] expected [" + string.Join(", ", expect.ToArray()) + "]");
+                Check(expect.All(sites.Contains), M + ": every " + f + " site is in the picker");
+                if (ctl != null)
+                {
+                    var sel = (Component)typeof(KSP.UI.UILaunchsiteController).GetField("launchSitesSelectable", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(ctl);
+                    var hover = VisibleStrip(sel.gameObject);
+                    for (int k = 0; k <= 10; k++) { MoveCursor(hover + new Vector2(0, (10 - k) * -8f)); yield return null; }
+                    yield return Wait(1.5f, "picker open");
+                }
+                Shot("mt-" + f + "-picker");
+                yield return Wait(1, "shot");
+                MoveCursor(new Vector2(Screen.width * 0.5f, Screen.height * 0.5f));
+            }
+            HighLogic.LoadScene(GameScenes.SPACECENTER);
+            yield return AiWaitScene(GameScenes.SPACECENTER, "mt-back");
+            yield return Wait(4, "back");
+            GamePersistence.SaveGame("persistent", HighLogic.SaveFolder, SaveMode.OVERWRITE);
+            L(M + ": saved " + name);
+        }
+
         IEnumerator Immersive(string refCraft)
         {
             const string M = "AI";
@@ -226,7 +391,7 @@ public partial class ShipyardDevDriver
             foreach (var f in new[] { EditorFacility.VAB, EditorFacility.SPH })
             {
                 if (f == EditorFacility.SPH && Flag("shipyard-dev-immersive-ref")) yield return AiStockRefs(refCraft, new[] { "LaunchPad", "Runway" }.Concat(PSystemSetup.Instance.LaunchSites.Select(x => x.name)).Where(OnlySite).ToArray());
-                if (f == EditorFacility.SPH && SiteFilter() != null) break;   // site-filtered runs check the VAB only
+                if (f == EditorFacility.SPH && (SiteFilter() != null || Flag("shipyard-dev-immersive-switch"))) break;   // site-filtered runs check the VAB only
                 editorViews.Clear();
                 Step(M + " " + f);
                 if (HighLogic.LoadedScene != GameScenes.SPACECENTER) { HighLogic.LoadScene(GameScenes.SPACECENTER); yield return AiWaitScene(GameScenes.SPACECENTER, "ksc"); }
@@ -251,6 +416,7 @@ public partial class ShipyardDevDriver
                     yield return Wait(4, "night");
                 }
                 AiCams("ksc-" + f);
+                AiFlares("ksc-" + f);
                 foreach (var d in Object.FindObjectsOfType<PopupDialog>().ToList())
                 {
                     var btn = d.GetComponentsInChildren<UnityEngine.UI.Button>(false).FirstOrDefault();
@@ -327,7 +493,21 @@ public partial class ShipyardDevDriver
                         yield return Wait(1, "pod back");
                     }
                     yield return AiDiag(f.ToString());
-                    yield return AiSwitchSites(M, f.ToString(), root);
+                    AiFlares("editor-" + f);
+                    AiRenderLog("editor-" + f);
+                    ImmersiveEditorWorld.DebugNoLensShift = true;
+                    yield return Wait(1, "no shift");
+                    Shot("ai-" + f + "-2c-noshift");
+                    yield return Wait(1, "shot");
+                    ImmersiveEditorWorld.DebugNoLensShift = false;
+                    yield return Wait(1, "shift back");
+                    if (Flag("shipyard-dev-immersive-switch") && f == EditorFacility.VAB)
+                    {
+                        // Stock "switch editor" button, real clicks, VAB -> SPH -> VAB, then exit; the SPH pass is skipped.
+                        yield return AiSwitchEditor(M, EditorFacility.SPH);
+                        yield return AiSwitchEditor(M, EditorFacility.VAB);
+                    }
+                    else yield return AiSwitchSites(M, f.ToString(), root);
                 }
                 var ex = EditorLogic.fetch.exitBtn;
                 yield return OsClick(ScreenCenter(ex.gameObject), false);

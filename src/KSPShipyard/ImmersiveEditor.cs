@@ -98,9 +98,50 @@ namespace KSPShipyard
         private static bool Prefix() => !ImmersiveEditor.HoldActive();
     }
 
+    /// <summary>The stock switch-editor button (VAB <-> SPH) swaps the building scenes inside the open editor scene
+    /// (EditorDriver.initEditor) instead of reloading it: cover the swap with the loading screen like a site switch.</summary>
+    [HarmonyLib.HarmonyPatch(typeof(EditorDriver), "SwitchEditor")]
+    internal static class EditorDriverSwitchEditorHold
+    {
+        private static void Prefix(EditorFacility facility)
+        {
+            if (ImmersiveEditor.Active && EditorDriver.fetch != null && facility != EditorDriver.editorFacility)
+                ImmersiveEditor.HoldLoadingScreenNow("switch editor " + EditorDriver.editorFacility + " -> " + facility);
+        }
+    }
+
+    /// <summary>PSystemSetup switches the planet system off (SetEditor) on every scene load that maps to EDITOR, which includes
+    /// the building scenes a VAB <-> SPH switch loads additively: while the world is shown it is switched on again.</summary>
+    [HarmonyLib.HarmonyPatch(typeof(PSystemSetup), "OnLevelLoaded")]
+    internal static class PSystemSetupLevelLoadedKeepWorld
+    {
+        private static void Postfix(GameScenes level)
+        {
+            ImmersiveEditor.Log($"PSystemSetup.OnLevelLoaded({level}) active {ImmersiveEditor.Active} world {(ImmersiveEditorWorld.Instance != null)}");
+            // The building scenes load additively and map to their own build indices (logged 10, 11, 14, 17), which PSystemSetup
+            // treats as "no planet" scenes; the game scene is still EDITOR.
+            if (ImmersiveEditor.Active && HighLogic.LoadedScene == GameScenes.EDITOR) ImmersiveEditorWorld.Instance?.WorldOn("PSystemSetup.OnLevelLoaded(" + level + ") for an additive building scene");
+        }
+    }
+
     [KSPAddon(KSPAddon.Startup.EditorAny, false)]
     public class ImmersiveEditorWorld : MonoBehaviour
     {
+        internal static ImmersiveEditorWorld Instance;
+        private void Awake() { ImmersiveEditor.Log($"world addon {GetInstanceID()} awake (previous {(Instance != null ? Instance.GetInstanceID().ToString() : "none")})"); Instance = this; }
+
+        /// <summary>The Space Center's set-up of the planet system (ScaledSpace, galaxy, FlightCamera stack, Sun, KSC PQS) and
+        /// the KSC facility models, as on open; then the floating origin back on the current site.</summary>
+        internal void WorldOn(string why)
+        {
+            typeof(PSystemSetup).GetMethod("SetSpaceCentre", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(PSystemSetup.Instance, null);
+            foreach (var uo in Resources.FindObjectsOfTypeAll<Upgradeables.UpgradeableObject>())
+                if (uo != null && uo.gameObject.scene.IsValid()) uo.setLevel(uo.FacilityLevel);
+            Sun.Instance?.SunlightEnabled(true);
+            if (spawn != null) FloatingOrigin.SetOffset(spawn.position);
+            Pose();
+            ImmersiveEditor.Log("world switched on again (" + why + ")");
+        }
         // Layers: 0 parts, 15 local scenery (terrain, KSC), 9 atmosphere, 10 scaled scenery, 18 skybox, 23 sun flare.
         private const int WorldLayers = (1 << 15) | (1 << 9) | (1 << 10) | (1 << 18) | (1 << 23);
         private const int PartLayers = 1 << 0;
@@ -215,6 +256,44 @@ namespace KSPShipyard
             switching = false;
         }
 
+        /// <summary>After a stock VAB <-> SPH switch (onEditorRestart, fired from EditorLogic.StartEditor(isRestart) once the
+        /// new building scene is loaded and EditorBounds re-centred): the new building, its lights, colliders and sceneryCam
+        /// are hidden like on the first open, the editor floor is taken from the new bounds, and the world moves to the new
+        /// editor's default site (EditorLogic.launchSiteName, set by initEditor) under the held loading screen.</summary>
+        private void OnEditorRestart()
+        {
+            ImmersiveEditor.Log($"onEditorRestart: world addon {GetInstanceID()} on {on}");
+            if (!on) return;
+            StartCoroutine(Restart());
+        }
+
+        private IEnumerator Restart()
+        {
+            switching = true;
+            if (!ImmersiveEditor.HoldingLoadingScreen) ImmersiveEditor.HoldLoadingScreenNow("editor restart");
+            hideUntil = Time.realtimeSinceStartup + 20;
+            HideScenery();
+            foreach (var c in Camera.allCameras) if (c.name == "sceneryCam" && c.enabled) { sceneryCam = c; c.enabled = false; }
+            var eb = EditorBounds.Instance;
+            if (eb != null) floor = new Vector3(0, eb.constructionBounds.min.y, 0);
+            editorCam.clearFlags = CameraClearFlags.Nothing;
+            editorCam.cullingMask &= ~WorldLayers;
+            // AddonLoader started a second set of every-scene addons for the building scenes (Scatterer, EVE ...): the visual
+            // mods are set up for the Space Center again, as on open.
+            ImmersiveVisualMods.Stop();
+            ImmersiveVisualMods.Start(gameObject.scene);
+            yield return null;
+            string site = EditorLogic.fetch.launchSiteName;
+            if (string.IsNullOrEmpty(site)) site = EditorDriver.SelectedLaunchSiteName;
+            var sp = SpawnTransform(site);
+            if (sp != null) { spawn = sp; FloatingOrigin.SetOffset(spawn.position); ImmersiveEditor.SiteName = site; }
+            else ImmersiveEditor.Log("no spawn point for '" + site + "' after the editor switch; world stays at '" + ImmersiveEditor.SiteName + "'");
+            Pose();
+            ImmersiveEditor.Log($"editor switched to {EditorDriver.editorFacility}: site '{ImmersiveEditor.SiteName}', editor floor {floor}");
+            yield return WaitReadyThenRelease(2f, "the editor switch");
+            switching = false;
+        }
+
         private void Enable(GameObject scenery)
         {
             string site = EditorLogic.fetch.launchSiteName;
@@ -279,6 +358,7 @@ namespace KSPShipyard
             // Parallax, Scatterer, EVE ... start as at the Space Center (they idle or destroy themselves in the editor scene).
             ImmersiveVisualMods.Start(gameObject.scene);
 
+            GameEvents.onEditorRestart.Add(OnEditorRestart);
             on = true;
             hideUntil = Time.realtimeSinceStartup + 20;
             ImmersiveEditor.Active = true;
@@ -329,6 +409,8 @@ namespace KSPShipyard
             RenderSettings.skybox = null;
             var sl = Sun.Instance != null ? Sun.Instance.sunLight : null;
             if (sl != null) { if (!sl.enabled) sl.enabled = true; RenderSettings.sun = sl; }
+            // Something resets a flight camera's projection between LateUpdate and its render now and then: shift again here.
+            if (editorCam != null && System.Array.IndexOf(flightCams, c) >= 0 && !DebugNoLensShift && (c.projectionMatrix.m02 != editorCam.projectionMatrix.m02 || c.nonJitteredProjectionMatrix.m02 != editorCam.projectionMatrix.m02)) LensShift(c);
             if (c == editorCam && flightCams.Length > 0) { c.nearClipPlane = flightCams[0].nearClipPlane; c.farClipPlane = flightCams[0].farClipPlane; }
         }
 
@@ -343,17 +425,27 @@ namespace KSPShipyard
             t.rotation = frame * editorCam.transform.rotation;
             // The editor camera's projection is off-centre (the view centre sits right of the screen centre, clear of the parts
             // panel): the flight cameras take the same lens shift, or the world is drawn shifted sideways under the craft.
-            var ep = editorCam.projectionMatrix;
-            foreach (var c in flightCams)
-            {
-                c.fieldOfView = editorCam.fieldOfView;
-                c.ResetProjectionMatrix();
-                var pm = c.projectionMatrix; pm.m02 = ep.m02; pm.m12 = ep.m12; c.projectionMatrix = pm;
-            }
+            foreach (var c in flightCams) LensShift(c);
             if (flightCams.Length > 0) { editorCam.nearClipPlane = flightCams[0].nearClipPlane; editorCam.farClipPlane = flightCams[0].farClipPlane; }
-            if (!loggedShift) { loggedShift = true; ImmersiveEditor.Log($"editor camera lens shift m02 {ep.m02:F4} m12 {ep.m12:F4}; flight cameras follow"); }
+            if (!loggedShift) { loggedShift = true; ImmersiveEditor.Log($"editor camera lens shift m02 {editorCam.projectionMatrix.m02:F4} m12 {editorCam.projectionMatrix.m12:F4}; flight cameras follow"); }
         }
         private bool loggedShift;
+
+        /// <summary>The editor camera's field of view and lens shift on a flight camera. Both projection matrices: Unity draws
+        /// transparent objects (e.g. the KSC night-light flare billboards) with the non-jittered one, which a plain
+        /// projectionMatrix assignment leaves unshifted, so they were drawn 128 px beside their place.</summary>
+        /// <summary>Dev driver only: flight cameras without the lens shift (diagnosis).</summary>
+        public static bool DebugNoLensShift;
+        private void LensShift(Camera c)
+        {
+            if (DebugNoLensShift) { c.fieldOfView = editorCam.fieldOfView; c.ResetProjectionMatrix(); return; }
+            var ep = editorCam.projectionMatrix;
+            c.fieldOfView = editorCam.fieldOfView;
+            c.ResetProjectionMatrix();
+            var pm = c.projectionMatrix; pm.m02 = ep.m02; pm.m12 = ep.m12;
+            c.projectionMatrix = pm;
+            c.nonJitteredProjectionMatrix = pm;
+        }
 
         /// <summary>Editor axes to world exactly as a stock launch: ShipConstruction.PutShipToGround rotates the craft (built in
         /// editor axes, editor origin on the spawn point) by the spawn transform's rotation.</summary>
@@ -361,9 +453,12 @@ namespace KSPShipyard
 
         private void OnDestroy()
         {
+            ImmersiveEditor.Log($"world addon {GetInstanceID()} destroyed (on {on})");
+            if (Instance == this) Instance = null;
             if (sceneryCam != null) sceneryCam.enabled = true;
             if (!on) return;
             on = false;
+            GameEvents.onEditorRestart.Remove(OnEditorRestart);
             Camera.onPreCull -= OnCameraPreCull;
             ImmersiveVisualMods.Stop();
             RenderSettings.fog = savedFog; RenderSettings.skybox = savedSkybox; RenderSettings.sun = savedSun;

@@ -270,3 +270,31 @@ EVE clouds are not visible near the horizon in the editor views (SC shows a few)
   now gives the flight cameras the editor camera's m02/m12 each frame (reset on exit).
 - Driver: flag file `shipyard-dev-immersive-sites` (comma list) limits refs and site switches and skips the SPH; refs now run after
   the VAB and add `ai-ref-<site>-editorview` and `-editorview-heightmatched` shots from the editor camera's pose.
+
+## Switch-editor button and the water-tower flare (runs 2026-12-06 19:52-20:39, final `runs/20261206-203514` day, `-203050` night)
+
+- **Switch editor (VAB <-> SPH) went black.** The stock button does not reload the editor scene: `EditorDriver.initEditor`
+  unloads the building scenes and loads the other ones additively (`SPHscenery`, `SPHmodern` ...). Each additive load fires
+  `PSystemSetup.OnLevelLoaded` with the building scene's own build index (logged 10, 11, 14, 17), which PSystemSetup treats as
+  a scene without planet: ScaledSpace, Camera 00 and the PQS were switched off (log: "Unload requested: Kerbin",
+  "'Camera ScaledSpace' is inactive"). AddonLoader also started a second set of every-scene addons (Scatterer, EVE).
+  Fix (`ImmersiveEditor.cs`): a prefix on `EditorDriver.SwitchEditor` holds KSP's loading screen; a postfix on
+  `PSystemSetup.OnLevelLoaded` switches the world on again while immersive (`WorldOn`: SetSpaceCentre, facility levels, Sun,
+  floating origin back on the site); `onEditorRestart` (fired once the new building is in) hides the new building, its lights,
+  colliders and sceneryCam, takes the new editor floor, restarts the visual mods for the Space Center and moves the world to the
+  new editor's default site (`EditorLogic.launchSiteName`), then releases the loading screen with the usual readiness wait.
+  Test: flag `shipyard-dev-immersive-switch` (VAB only): real clicks on `switchEditorBtn` VAB -> SPH -> VAB; checks the world
+  shows Runway / LaunchPad; shots `ai-switch-{SPH,VAB}-{final,late}`.
+- **Water-tower flare.** It is the KSC night light billboard `ksp_pad_waterTower/model_runway_new_fx_flare_wide_02`
+  (layer 15, shader MaskedTexture, parent has `DayNightGameObjectSwitch`). Two faults:
+  1. *Shown by day*: `DayNightGameObjectSwitch.Update` only runs in FLIGHT/SPACECENTER; in the editor the respawned facility
+     keeps the prefab state (on). Its `Update` now gets the visual-mod transpiler (reads SPACECENTER while immersive): off by
+     day, on at night, as at the Space Center and in flight.
+  2. *Wrong spot* (128 px left of the lamp, exactly the editor lens shift): Unity draws transparent objects with
+     `Camera.nonJitteredProjectionMatrix`, which assigning `projectionMatrix` left unshifted. `LensShift` sets both, and
+     `OnCameraPreCull` re-applies it when something reset a flight camera's projection before its render (seen in the log).
+  Its pad-local position was identical in the Space Center, the editor and flight (-51.2, 30.8, -50.9).
+  Night shot `runs/20261206-203050/shots/ai-VAB-2-part.png`: flare on the dome front, as in `ai-ref-LaunchPad-flight.png`.
+- STILL OPEN: after VAB -> SPH -> VAB by day the ocean at the horizon shows white patches and the sky is hazier than on the
+  first open (`runs/20261206-203514/shots/ai-switch-VAB-late.png` vs `ai-VAB-2-part.png`), still there 10 s later. Likely
+  Scatterer's ocean/sky state after the second addon set; not fixed.
