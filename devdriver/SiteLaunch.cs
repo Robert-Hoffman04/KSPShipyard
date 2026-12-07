@@ -129,7 +129,9 @@ public partial class ShipyardDevDriver
             // ---- the flag site (launched from the pad, then given resources).
             Step(M + " flag");
             yield return StToKsc();
-            yield return StOpen(Object.FindObjectOfType<VehicleAssemblyBuilding>(), M + " VAB (flag)");
+            // Flag run: the flag is placed from the SPH, so it stands on the runway (flat open ground, not the pad's hardware).
+            if (flagRun) yield return StOpen(Object.FindObjectOfType<SpacePlaneHangarBuilding>(), M + " SPH (flag)");
+            else yield return StOpen(Object.FindObjectOfType<VehicleAssemblyBuilding>(), M + " VAB (flag)");
             if (aiTimedOut) yield break;
             if (EditorLogic.RootPart != null)
             {
@@ -141,6 +143,14 @@ public partial class ShipyardDevDriver
                 Check(EditorLogic.RootPart == null, M + ": New cleared the editor");
             }
             yield return StPlaceRoot(M, "KSPShipyard.ConstructionFlag");
+            if (flagRun && EditorLogic.RootPart != null)
+            {
+                // The SPH places a root part pitched onto its side (part up along the hangar's +Z, as a plane's nose): stand
+                // the flag up (VAB orientation) so it stands upright on the runway.
+                L(M + ": flag root up in the SPH " + EditorLogic.RootPart.transform.up + "; set upright");
+                EditorLogic.RootPart.transform.rotation = Quaternion.identity;
+                yield return Wait(1, "upright");
+            }
             yield return SlLaunchClick(M);
             yield return StWaitScene(GameScenes.FLIGHT, "flag launch");
             if (aiTimedOut) yield break;
@@ -164,11 +174,10 @@ public partial class ShipyardDevDriver
             {
                 yield return SlSite(M, "Minimus Launch Pad", "sl-pad", Object.FindObjectOfType<VehicleAssemblyBuilding>(), "VAB", "Kerbal X");
                 if (aiTimedOut) yield break;
-                SlFlagEditor("SPH");
-                yield return SlSite(M, "Flag Site", "sl-flag-sph", Object.FindObjectOfType<SpacePlaneHangarBuilding>(), "SPH", "E42", true);
+                // The flag starts as a VAB site; after the VAB launch, with the flag's real part menu, it becomes an SPH site.
+                yield return SlSite(M, "Flag Site", "sl-flag-vab", Object.FindObjectOfType<VehicleAssemblyBuilding>(), "VAB", "Kerbal X", true, () => SlFlagPaw(M, "SPH"));
                 if (aiTimedOut) yield break;
-                SlFlagEditor("VAB");
-                yield return SlSite(M, "Flag Site", "sl-flag-vab", Object.FindObjectOfType<VehicleAssemblyBuilding>(), "VAB", "Kerbal X", true);
+                yield return SlSite(M, "Flag Site", "sl-flag-sph", Object.FindObjectOfType<SpacePlaneHangarBuilding>(), "SPH", "E42", true);
                 yield break;
             }
             for (int i = 0; i < (quick ? 2 : want.Length); i++)
@@ -188,9 +197,41 @@ public partial class ShipyardDevDriver
             GamePersistence.SaveGame("persistent", StSave, SaveMode.OVERWRITE);
         }
 
-        IEnumerator SlSite(string M, string want, string tag, SpaceCenterBuilding building, string ed, string craft, bool remove = false)
+        /// <summary>In flight: a real right-click on the flag, then real clicks on its Site editor arrow until it reads ed.</summary>
+        IEnumerator SlFlagPaw(string M, string ed)
+        {
+            var site = FlightGlobals.Vessels.FirstOrDefault(v => v != null && v.loaded && v.vesselName == "Flag Site");
+            var fp = site?.parts.FirstOrDefault(q => q.FindModuleImplementing<ModuleConstructionSite>() != null);
+            Check(fp != null, M + ": flag loaded for its part menu");
+            if (fp == null) yield break;
+            // Test cleanup: the launched craft's leftovers (its launch clamps are separate vessels) block the view; the camera
+            // goes to the flag.
+            foreach (var v in FlightGlobals.Vessels.Where(v => v != null && v != site && v.loaded && (v.transform.position - site.transform.position).magnitude < 300).ToList()) v.Die();
+            FlightGlobals.ForceSetActiveVessel(site);
+            yield return Wait(2, "flag focus");
+            FlightCamera.fetch.SetDistanceImmediate(8f);
+            yield return Wait(1, "camera");
+            var mod = fp.FindModuleImplementing<ModuleConstructionSite>();
+            var cam = FlightCamera.fetch.mainCamera;
+            var got = new List<string>();
+            // In flight the editor is a part menu button ("Editor: VAB"), usable on the uncontrolled flag.
+            if (mod.siteEditor != ed) yield return PawButton(w => (Vector2)cam.WorldToScreenPoint(w), fp, t => t.StartsWith("Editor"), "flag-paw", got, true);
+            L(M + ": flag part menu button clicked: " + string.Join(",", got.ToArray()));
+            var win = UIPartActionController.Instance.windows.Find(x => x != null && x.part == fp);
+            yield return Wait(1, "menu");
+            Shot("sl-flag-paw-" + ed.ToLowerInvariant());
+            yield return Wait(1, "shot");
+            Check(mod.siteEditor == ed, M + ": a real click in the flag's part menu set its editor to " + mod.siteEditor + " ('" + (win != null ? string.Join(" || ", win.ListItems.Where(i => i != null && i.gameObject.activeInHierarchy).Select(Texts).Where(t => t.Contains("Editor")).ToArray()) : "no menu") + "')");
+            UIPartActionController.Instance.Deselect(true);
+        }
+
+        IEnumerator SlSite(string M, string want, string tag, SpaceCenterBuilding building, string ed, string craft, bool remove = false, System.Func<IEnumerator> afterRemove = null)
         {
             Step(M + " " + want);
+            // After a flight round-trip KSP can leave its "Saving" input lock up at the Space Center, which blocks building
+            // clicks; the earlier flow saved the game here (SlFlagEditor), which clears it. Wait briefly, then save as before.
+            for (float t = Time.realtimeSinceStartup; InputLockManager.lockStack.ContainsKey("Saving") && Time.realtimeSinceStartup - t < 5;) yield return null;
+            if (InputLockManager.lockStack.ContainsKey("Saving")) { L(M + ": 'Saving' input lock still up at the Space Center; saving the game"); GamePersistence.SaveGame("persistent", StSave, SaveMode.OVERWRITE); yield return Wait(1, "saved"); L(M + ": 'Saving' lock " + (InputLockManager.lockStack.ContainsKey("Saving") ? "still up" : "cleared")); }
             yield return StOpen(building, M + " " + ed + " " + want);
             if (aiTimedOut) yield break;
             var s = CraftSites.All().FirstOrDefault(x => x.Display.StartsWith(want) && x.Editor == ed);
@@ -223,6 +264,25 @@ public partial class ShipyardDevDriver
             var site = FlightGlobals.Vessels.FirstOrDefault(v => v.persistentId == s.Vessel.persistentId);
             yield return Wait(1.5f, "settle");
             Shot(tag + "-flight-0");
+            yield return Wait(0.5f, "shot");
+            if (ed == "SPH")
+            {
+                // The flag's arrow is the site frame's +Z; an SPH craft's nose (root part up, as built in the SPH) must point along it.
+                var sp = site.parts.FirstOrDefault(q => q.FindModuleImplementing<ModuleConstructionSite>() != null);
+                if (sp != null)
+                {
+                    ModuleBuildPad.SiteFrameOf(sp, out _, out var fr);
+                    Vector3 arrow = sp.transform.rotation * fr * Vector3.forward, nose = nv.rootPart.transform.up;
+                    var am = sp.transform.Find("KSPShipyard site forward arrow");
+                    Vector3 bodyUp = (nv.rootPart.transform.position - nv.mainBody.position).normalized;
+                    Vector3 mesh = am != null ? am.TransformDirection(Vector3.forward) : Vector3.zero;   // the mesh's tail-to-tip axis (CreateUpArrow sideways)
+                    L(M + ": " + want + " t=0 arrow mesh " + mesh + " (angle to body up " + Vector3.Angle(mesh, bodyUp).ToString("F1") + ", to the frame arrow " + Vector3.Angle(mesh, arrow).ToString("F1") + "), nose elevation " + (90 - Vector3.Angle(nose, bodyUp)).ToString("F1") + ", wings: root forward vs body up " + Vector3.Angle(nv.rootPart.transform.forward, bodyUp).ToString("F1"));
+                    float ang = Vector3.Angle(arrow, nose);
+                    L(M + ": " + want + " SPH arrow " + arrow + " craft nose " + nose + " root fwd " + nv.rootPart.transform.forward + " angle " + ang.ToString("F1"));
+                    Check(ang < 5f && Mathf.Abs(90 - Vector3.Angle(nose, bodyUp)) < 5f, M + ": " + want + " SPH craft at t=0 level, nose along the flag's arrow (" + ang.ToString("F1") + " deg)");
+                }
+                else Check(false, M + ": " + want + " flag part found on the site");
+            }
             Vector3 rel0 = site.transform.InverseTransformPoint(nv.transform.position);
             int parts0 = nv.parts.Count, siteParts0 = site.parts.Count;
             float maxRelV = 0, maxMove = 0;
@@ -252,23 +312,10 @@ public partial class ShipyardDevDriver
                 Check(nv.situation == Vessel.Situations.ORBITING && site.situation == Vessel.Situations.ORBITING, M + ": dock craft is ORBITING (" + nv.situation + ")");
             L(M + ": " + want + " stability: parts " + parts0 + " -> " + nv.parts.Count + ", site parts " + siteParts0 + " -> " + site.parts.Count + ", max rel speed " + maxRelV.ToString("F3") + " m/s, max move " + maxMove.ToString("F3") + " m, max dist " + maxDist.ToString("F2") + " m, sit " + nv.situation + ", dist to site root " + (nv.transform.position - site.transform.position).magnitude.ToString("F1") + " m");
             Check(nv.parts.Count == parts0 && site.parts.Count == siteParts0 && maxRelV < 1f && maxMove < 1f, M + ": " + want + " stable for 15 s at the site");
-            if (ed == "SPH")
-            {
-                // The flag's arrow is the site frame's +Z; an SPH craft's nose (root part up, as built in the SPH) must point along it.
-                var sp = site.parts.FirstOrDefault(q => q.FindModuleImplementing<ModuleConstructionSite>() != null);
-                if (sp != null)
-                {
-                    ModuleBuildPad.SiteFrameOf(sp, out _, out var fr);
-                    Vector3 arrow = sp.transform.rotation * fr * Vector3.forward, nose = nv.rootPart.transform.up;
-                    float ang = Vector3.Angle(arrow, nose);
-                    L(M + ": " + want + " SPH arrow " + arrow + " craft nose " + nose + " root fwd " + nv.rootPart.transform.forward + " angle " + ang.ToString("F1"));
-                    Check(ang < 5f, M + ": " + want + " SPH craft forward matches the flag's arrow (" + ang.ToString("F1") + " deg)");
-                }
-                else Check(false, M + ": " + want + " flag part found on the site");
-            }
             Shot(tag + "-flight-15");
             yield return Wait(1, "shot");
-            if (remove && nv != null) { nv.Die(); yield return Wait(1, "removed"); }
+            if (remove && nv != null) { nv.Die(); yield return Wait(2, "removed"); }
+            if (afterRemove != null) yield return afterRemove();
             yield return StToKsc();
         }
 

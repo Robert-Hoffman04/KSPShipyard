@@ -376,3 +376,20 @@ Yard - Alpha" are both listed (`sf-vab-both-listed.png`). Picking the pad with a
   message. (EL instead swaps in its own extending clamp; we have no such module, so stock's precedent wins.)
 - Dock: 70 parts, max move 0.91 m, rel speed 0.06 m/s over 15 s, Valentina moved over. Pad unchanged: 73 parts with clamps,
   LANDED, stable. Remaining joint-break log lines are only landingLeg1-2 suspension joints (also on the stable pad).
+
+## SPH launch at a flag site (run 2026-12-07 05:35, `runs/20261207-053501`, flag `shipyard-dev-site-flagrun`)
+
+- **Rotation was not the cause.** The SPH places a root part with its up along the hangar's +Z (a plane's nose), and the flag's
+  frame maps editor axes 1:1 onto the flag (part up = up, part +Z = SPH forward), so the E42's nose already lay along the arrow
+  at spawn (earlier log: root up (0,1,0) = arrow (0,1,0); at KSC body up is (-0.8,0,0.6), so world +Y is horizontal, north;
+  the arrow mesh is drawn along the frame's +Z, measured 0.0 deg from the frame arrow, 90.1 deg from body up).
+- **Cause: the editor pose floats.** The E42's lowest collider was 9.7 m above the editor floor; keeping the editor pose dropped
+  it 9.7 m onto its gear, which broke and rolled it onto the pad hardware. Fix: on the ground a craft without launch clamps is
+  lowered (or raised) so its lowest collider is the stock clearance above the ground under it (frame plane, the site's
+  colliders, terrain), as stock PutShipToGround does; with clamps the editor pose is kept (raise only).
+- **Flag editor in flight.** The flag has no control, and stock locks every part-menu field (TWEAKABLES) of an uncontrolled
+  active vessel, even with requireFullControl off: the Editor chooser did nothing in flight. In flight it is now a part-menu
+  button ("Editor: VAB" / "Editor: SPH"); the editor keeps the chooser.
+- Test: the flag is placed from the SPH (stood upright) onto the runway; Kerbal X at the flag (VAB), then a real click on the
+  flag's "Editor" button, then E42 at the flag (SPH): lowered 9.34 m, nose 0.9 deg from the arrow, elevation -0.1 deg, 48/48
+  parts, max move 0.03 m over 15 s. Minimus pad and the VAB flag launch still stable (73/73 parts).

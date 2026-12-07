@@ -16,7 +16,9 @@ namespace KSPShipyard
     /// </summary>
     public class ModuleConstructionSite : PartModule
     {
-        [KSPField(isPersistant = true, guiActive = true, guiActiveEditor = true, guiActiveUnfocused = true, unfocusedRange = 200f, guiName = "#KSPShipyard_SiteEditor")]
+        // The chooser in the editor; in flight the ToggleEditor button below (a flag has no control, and stock locks every
+        // part menu field (TWEAKABLES) of an uncontrolled active vessel, even with requireFullControl off).
+        [KSPField(isPersistant = true, guiActive = false, guiActiveEditor = true, guiName = "#KSPShipyard_SiteEditor")]
         [UI_ChooseOption(scene = UI_Scene.All, requireFullControl = false, options = new[] { "VAB", "SPH" })]
         public string siteEditor = "VAB";
 
@@ -32,8 +34,22 @@ namespace KSPShipyard
 
         public bool IsSph => siteEditor == "SPH";
 
+        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiActiveUnfocused = true, unfocusedRange = 200f, guiActiveEditor = false, guiName = "#KSPShipyard_SiteEditor")]
+        public void ToggleEditor()
+        {
+            siteEditor = IsSph ? "VAB" : "SPH";
+            UpdateEditorLabel();
+        }
+
+        private void UpdateEditorLabel()
+        {
+            var e = Events[nameof(ToggleEditor)];
+            if (e != null) e.guiName = KSP.Localization.Localizer.Format("#KSPShipyard_SiteEditor") + ": " + siteEditor;
+        }
+
         public override void OnStart(StartState state)
         {
+            UpdateEditorLabel();
             UpdateArrow();
         }
 

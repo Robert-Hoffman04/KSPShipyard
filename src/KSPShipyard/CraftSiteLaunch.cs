@@ -228,30 +228,41 @@ namespace KSPShipyard
             root.transform.SetPositionAndRotation(RootPos(), RootRot());   // the other parts are its children until assembly
             if (p.Landed)
             {
-                // The pad's own colliders (deck, rim) may stand above the frame point: raise the craft until no collider bottom
-                // under it is below the site's surface straight beneath it, plus the clearance.
+                // The ground under the craft: the frame plane, the site's own colliders (deck, rim) and the terrain, straight
+                // beneath sample points of every craft collider. The craft is raised out of anything above its bottom; a craft
+                // without launch clamps is also lowered onto the ground, as stock PutShipToGround puts the lowest point on the
+                // spawn point (an SPH craft floats in the editor: E42 dropped 9.7 m onto its gear, broke them and rolled). With
+                // clamps the editor pose is kept (the clamps reach the ground themselves).
                 Physics.SyncTransforms();
                 var up = (sitePart.transform.rotation * fr) * Vector3.up;
-                float raise = 0;
+                var fpw = sitePart.transform.TransformPoint(fp);
+                bool clamped = ship.parts.Any(q => q.FindModuleImplementing<LaunchClamp>() != null);
+                float minGap = float.MaxValue;
                 foreach (var q in ship.parts)
                     foreach (var c in q.GetComponentsInChildren<Collider>())
                     {
                         if (!c.enabled || c.isTrigger || c.gameObject.layer == 21) continue;
                         var b = c.bounds;
+                        float bottom = Vector3.Dot(b.center - fpw, up) - Vector3.Dot(b.extents, new Vector3(Mathf.Abs(up.x), Mathf.Abs(up.y), Mathf.Abs(up.z)));
                         for (int i = 0; i < 5; i++)
                         {
                             var pt = b.center + (i == 0 ? Vector3.zero : Vector3.ProjectOnPlane(new Vector3((i & 1) * 2 - 1, 0, (i & 2) - 1), up).normalized * b.extents.magnitude * 0.5f);
-                            float bottom = Vector3.Dot(pt - b.center, up) - Vector3.Dot(b.extents, new Vector3(Mathf.Abs(up.x), Mathf.Abs(up.y), Mathf.Abs(up.z)));
+                            float ground = 0;
                             foreach (var h in Physics.RaycastAll(pt + up * 100f, -up, 200f, ~0, QueryTriggerInteraction.Ignore))
                             {
                                 var hp = FlightGlobals.GetPartUpwardsCached(h.collider.gameObject);
-                                if (hp == null || hp.vessel != site) continue;
-                                raise = Mathf.Max(raise, Vector3.Dot(h.point - b.center, up) - bottom);
+                                bool terrain = hp == null && h.collider.gameObject.layer == 15;
+                                if (!terrain && (hp == null || hp.vessel != site)) continue;
+                                if (Vector3.Dot(h.point - b.center, up) > 0) continue;   // above this collider's centre: not ground under it
+                                ground = Mathf.Max(ground, Vector3.Dot(h.point - fpw, up));
                             }
+                            minGap = Mathf.Min(minGap, bottom - ground);
                         }
                     }
-                if (raise > 0) { rootLocal.position += Vector3.up * (raise + GroundClearance); root.transform.SetPositionAndRotation(RootPos(), RootRot()); }
-                Log($"raised {raise:F2} m above the site's colliders under the craft");
+                float shift = minGap == float.MaxValue ? 0 : GroundClearance - minGap;
+                if (clamped) shift = Mathf.Max(0, shift);
+                if (shift != 0) { rootLocal.position += Vector3.up * shift; root.transform.SetPositionAndRotation(RootPos(), RootRot()); }
+                Log($"{(shift >= 0 ? "raised" : "lowered")} {Mathf.Abs(shift):F2} m onto the ground under the craft (lowest gap {minGap:F2} m{(clamped ? ", clamps: raise only" : "")})");
             }
             var od = root.gameObject.GetComponent<OrbitDriver>() ?? root.gameObject.AddComponent<OrbitDriver>();
             od.orbit = new Orbit(site.orbit);
