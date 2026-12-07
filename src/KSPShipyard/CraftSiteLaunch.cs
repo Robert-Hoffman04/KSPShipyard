@@ -100,6 +100,14 @@ namespace KSPShipyard
                     seats.Add(new DesignCrew.Seat { CraftId = o.Key, Index = o.Value, Name = c.name });
                 }
             }
+            if (seats.Count == 0 && crew.Count > 0)
+            {
+                // Nobody seated in the editor: the site's kerbals take the first seats, as stock auto-crews at the pads.
+                var free = new Queue<ProtoCrewMember>(crew);
+                foreach (var part in parts)
+                    for (int i = 0; i < part.CrewCapacity && free.Count > 0; i++)
+                        seats.Add(new DesignCrew.Seat { CraftId = part.craftID, Index = i, Name = free.Dequeue().name });
+            }
             Log($"site crew {string.Join(", ", crew.Select(c => c.name).ToArray())}; seats {string.Join(", ", seats.Select(s => s.Name + "@" + s.CraftId + "/" + s.Index).ToArray())}");
 
             var craft = el.ship.SaveShip();
@@ -216,15 +224,24 @@ namespace KSPShipyard
             for (int i = 0; i < 10; i++) { Place(); yield return null; }
             yield return new WaitForFixedUpdate();
             Place();
-            holding = false;
-            // Off rails here, from this pose: on rails the vessel would follow its orbit (the site's) instead.
-            nv.GoOffRails();
-            nv.IgnoreGForces(20);
-            // A craft from ship assembly starts as PRELAUNCH at rest on the body; here it moves with the site (its orbit, or
-            // the ground's rotation), so it takes the site's situation and velocity, held for the first physics frames.
+            // A craft from ship assembly starts as PRELAUNCH at rest on the body. GoOffRails gives the parts the surface
+            // velocity for a landed/prelaunch vessel and the orbit's velocity otherwise, so the situation and the orbit (from
+            // this pose and the site's orbital velocity) are set before it goes off rails.
             nv.vesselSpawning = false;
-            nv.Landed = false;
-            nv.situation = p.Landed ? Vessel.Situations.FLYING : site.situation;
+            if (p.Landed) { nv.situation = Vessel.Situations.LANDED; nv.Landed = true; nv.landedAt = site.landedAt; }
+            else
+            {
+                nv.situation = site.situation; nv.Landed = false; nv.Splashed = false;
+                double ut = Planetarium.GetUniversalTime();
+                nv.orbit.UpdateFromStateVectors((nv.transform.position - site.mainBody.position).xzy, site.obt_velocity.xzy, site.mainBody, ut);
+                // Assembly leaves the orbit driver in its landed (body-fixed) mode; on rails it must follow the orbit.
+                nv.orbitDriver.updateMode = OrbitDriver.UpdateMode.UPDATE;
+            }
+            holding = false;
+            // Off rails here, from this pose; wait until the parts really have physics before matching velocities.
+            for (float t3 = Time.realtimeSinceStartup; nv.packed && Time.realtimeSinceStartup - t3 < 5; ) { nv.GoOffRails(); yield return new WaitForFixedUpdate(); }
+            Log($"off rails: packed {nv.packed}, {nv.situation}, obt {nv.obt_velocity.magnitude:F1} m/s, {(nv.transform.position - site.transform.position).magnitude:F1} m from the site");
+            nv.IgnoreGForces(20);
             for (int i = 0; i < 5; i++)
             {
                 var sv = site.rootPart.Rigidbody != null ? site.rootPart.Rigidbody.velocity : Vector3.zero;

@@ -16,6 +16,8 @@ public partial class ShipyardDevDriver
     {
         static readonly string[] SlRes = { "Ore", "LiquidFuel", "Oxidizer", "MonoPropellant", "ElectricCharge", "Food", "Water", "Oxygen", "Nitrogen", "Hydrogen", "Ammonia", "Shielding", "SolidFuel" };
 
+        const string SlCrew = "Valentina Kerman";
+
         void SlFill(ConfigNode partNode)
         {
             foreach (var r in SlRes)
@@ -63,6 +65,20 @@ public partial class ShipyardDevDriver
                 if (name != "Kerbin Ship Yard - Alpha" && name != "Minimus Launch Pad - Alpha") continue;
                 SlFill(vn.GetNodes("PART")[0]);
                 L(M + ": resources put aboard '" + name + "' in the copy");
+                if (name != "Kerbin Ship Yard - Alpha") continue;
+                // Crew transfer test: a Mk1 pod with Valentina aboard the dock (cloned from its last part, so it has a parent).
+                var parts = vn.GetNodes("PART");
+                var pod = parts[parts.Length - 1].CreateCopy();
+                foreach (var sub in pod.GetNodes()) pod.RemoveNode(sub);
+                pod.SetValue("name", "mk1pod.v2");
+                pod.SetValue("uid", "1234567");
+                pod.SetValue("persistentId", "77123123");
+                pod.RemoveValues("crew");
+                pod.AddValue("crew", SlCrew);
+                vn.AddNode(pod);
+                foreach (var k in game.GetNode("ROSTER").GetNodes("KERBAL"))
+                    if (k.GetValue("name") == SlCrew) k.SetValue("state", "Assigned");
+                L(M + ": pod with " + SlCrew + " added to '" + name + "' in the copy");
             }
             sfs.Save(sfsPath);
             var g = GamePersistence.LoadGame("persistent", StSave, true, false);
@@ -173,12 +189,15 @@ public partial class ShipyardDevDriver
                 Vector3 rel0 = site.transform.InverseTransformPoint(nv.transform.position);
                 int parts0 = nv.parts.Count, siteParts0 = site.parts.Count;
                 float maxRelV = 0, maxMove = 0;
-                for (int k = 0; k < 24; k++)
+                float maxDist = 0;
+                for (int k = 0; k < 30; k++)
                 {
                     yield return new WaitForSeconds(0.5f);
                     if (nv == null || site == null) break;
                     maxRelV = Mathf.Max(maxRelV, (float)(nv.obt_velocity - site.obt_velocity).magnitude);
                     maxMove = Mathf.Max(maxMove, (site.transform.InverseTransformPoint(nv.transform.position) - rel0).magnitude);
+                    maxDist = Mathf.Max(maxDist, (nv.transform.position - site.transform.position).magnitude);
+                    if (k % 6 == 5) L(M + ": " + want[i] + " t=" + (k + 1) / 2f + " s dist " + (nv.transform.position - site.transform.position).magnitude.ToString("F2") + " m, rel v " + (nv.obt_velocity - site.obt_velocity).magnitude.ToString("F3") + " sit " + nv.situation + "/" + site.situation);
                 }
                 bool alive = nv != null && site != null;
                 Check(alive && FlightGlobals.ActiveVessel == nv, M + ": " + want[i] + " new craft is the active vessel and both survive");
@@ -190,9 +209,13 @@ public partial class ShipyardDevDriver
                 var crew = nv.GetVesselCrew().Select(c => c.name).ToList();
                 L(M + ": " + want[i] + " craft crew [" + string.Join(", ", crew.ToArray()) + "]");
                 Check(crew.All(siteCrew.Contains), M + ": " + want[i] + " crew only from the site (" + crew.Count + " aboard, site had " + siteCrew.Count + ")");
-                L(M + ": " + want[i] + " stability: parts " + parts0 + " -> " + nv.parts.Count + ", site parts " + siteParts0 + " -> " + site.parts.Count + ", max rel speed " + maxRelV.ToString("F3") + " m/s, max move " + maxMove.ToString("F3") + " m, sit " + nv.situation + ", dist to site root " + (nv.transform.position - site.transform.position).magnitude.ToString("F1") + " m");
-                Check(nv.parts.Count == parts0 && site.parts.Count == siteParts0 && maxRelV < 1f && maxMove < 1f, M + ": " + want[i] + " stable for 12 s at the site");
-                Shot(tags[i] + "-flight-12");
+                if (siteCrew.Contains(SlCrew))
+                    Check(crew.Contains(SlCrew) && !site.GetVesselCrew().Any(c => c.name == SlCrew), M + ": " + want[i] + " " + SlCrew + " moved from the site to the new craft");
+                if (want[i] == "Kerbin Ship Yard")
+                    Check(nv.situation == Vessel.Situations.ORBITING && site.situation == Vessel.Situations.ORBITING, M + ": dock craft is ORBITING (" + nv.situation + ")");
+                L(M + ": " + want[i] + " stability: parts " + parts0 + " -> " + nv.parts.Count + ", site parts " + siteParts0 + " -> " + site.parts.Count + ", max rel speed " + maxRelV.ToString("F3") + " m/s, max move " + maxMove.ToString("F3") + " m, max dist " + maxDist.ToString("F2") + " m, sit " + nv.situation + ", dist to site root " + (nv.transform.position - site.transform.position).magnitude.ToString("F1") + " m");
+                Check(nv.parts.Count == parts0 && site.parts.Count == siteParts0 && maxRelV < 1f && maxMove < 1f, M + ": " + want[i] + " stable for 15 s at the site");
+                Shot(tags[i] + "-flight-15");
                 yield return Wait(1, "shot");
                 yield return StToKsc();
             }

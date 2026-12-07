@@ -61,10 +61,17 @@ public partial class ShipyardDevDriver
             bool ok = b != null && BuildingPoint(b, out var at, out var how);
             Check(ok, M + ": a screen point on the building");
             if (!ok) { aiTimedOut = true; yield break; }
-            BuildingPoint(b, out at, out how);
-            yield return OsClick(at, false);
-            yield return Wait(1, "hover");
-            if (HighLogic.LoadedScene == GameScenes.SPACECENTER) yield return OsClick(at, false);
+            // Retry: a click can land while the KSC camera still moves or a dialog fades (seen before the flag site).
+            for (int tries = 0; tries < 6 && HighLogic.LoadedScene == GameScenes.SPACECENTER; tries++)
+            {
+                yield return AiCloseDialogs(M);
+                if (!BuildingPoint(b, out at, out how)) { yield return Wait(1, "building point"); continue; }
+                yield return OsClick(at, false);
+                yield return Wait(1, "hover");
+                if (HighLogic.LoadedScene == GameScenes.SPACECENTER) yield return OsClick(at, false);
+                for (float tw = Time.realtimeSinceStartup; HighLogic.LoadedScene == GameScenes.SPACECENTER && Time.realtimeSinceStartup - tw < 4;) yield return null;
+                if (HighLogic.LoadedScene == GameScenes.SPACECENTER) { L(M + ": building click " + (tries + 1) + " at " + at + " (" + how + ") did not open the editor, retrying; input locks " + InputLockManager.PrintLockStack()); if (tries == 0) { Shot("st-click-miss"); yield return Wait(1, "shot"); } }
+            }
             ImmersiveEditor.Enabled = true;
             yield return StWaitScene(GameScenes.EDITOR, M);
             if (aiTimedOut) yield break;
