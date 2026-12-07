@@ -2,7 +2,7 @@
 
 ## 0.2.0
 
-- Always-immersive VAB/SPH (setting `alwaysImmersive`, off by default): the stock editor shows the live world at the
+- Immersive VAB/SPH, always on: the stock editor shows the live world at the
   selected launch site (terrain, KSC buildings, the pad or runway, sky, sun and visual mods such as Scatterer, EVE and
   Parallax) instead of the VAB/SPH building. Parts are lit by the Sun like the scenery. The stock launch-site picker
   and the VAB/SPH switch move the world to the new site; New, Load, Save and Exit work as stock.

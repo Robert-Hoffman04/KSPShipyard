@@ -20,7 +20,7 @@ How to stand the frozen flight scene up at a launch site with no player vessel, 
 - Postfix on `ShipConstruction.FindVesselsLandedAt` while the anchor launch is pending: no recovery of vessels on the site.
 - `ImmersiveEditorFlight` (Flight addon): hides the anchor, waits until it is unpacked, opens `EditorHost.Open(port)`.
 - `DesignSession.Exit` prefix while active: close the editor, `Die()` the anchor, save, load the Space Center.
-- Off by default: `KSPSHIPYARD_SETTINGS { alwaysImmersive = true }` turns it on (the dev driver sets `ImmersiveEditor.Enabled`).
+- Always on (there is no setting); only the dev driver can turn it off via `ImmersiveEditor.Enabled`.
 
 ## In-game evidence (shipyard-dev, run 2026-12-06 14:51, flag `shipyard-dev-immersive`, devdriver/Immersive.cs)
 Real OS click on the VAB building at the KSC: no VAB scene loaded; flight started at LaunchPad in ~8 s; anchor PRELAUNCH,
@@ -82,7 +82,7 @@ landedAt 'LaunchPad', 0 visible renderers; hosted editor open, world frozen, VAB
 - Editor cameras: `Main Camera` (depth -1, parts/editor layers) and `sceneryCam` (depth -2, layer 15 + skybox: the building).
   FlightCamera's `Camera 00` is depth 0, i.e. after the editor camera.
 
-## Approach (src/KSPShipyard/ImmersiveEditor.cs, `ImmersiveEditorWorld`, EditorAny addon, alwaysImmersive only)
+## Approach (src/KSPShipyard/ImmersiveEditor.cs, `ImmersiveEditorWorld`, EditorAny addon, always on)
 1. Wait for `VABscenery`/`SPHscenery`, EditorBounds and EditorLogic; disable the scenery's renderers (colliders stay).
 2. Invoke the private `PSystemSetup.SetSpaceCentre` (reflection), respawn the KSC facility levels, find the launch site's
    spawn transform (SpaceCenterFacility spawn point, else LaunchSite), `FloatingOrigin.SetOffset(spawn.position)`.

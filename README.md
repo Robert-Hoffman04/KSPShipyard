@@ -70,8 +70,8 @@ Install `GameData/KSPShipyard` from the release zip into your GameData.
    Parts of the ship outside the build area are frozen (tinted blue): they can't be changed and come back as they were.
    A grappled asteroid or comet (stock or Volumetric Asteroids) is frozen too, and new parts can be built onto it.
 
-7. **Immersive VAB/SPH (optional).** With `alwaysImmersive = true` in `KSPShipyard.cfg`, the VAB/SPH shows the live
-   world at the launch site instead of the building. A *Construction Flag* (or a pad or dock with its own build area)
+7. **Immersive VAB/SPH.** The VAB/SPH always shows the live world at the selected launch site (terrain, KSC, the pad or
+   runway, sky and visual mods) instead of the building, and you build right there. A *Construction Flag* (or a pad or dock with its own build area)
    on a craft whose build area is valid becomes a launch site in the editor's site list: pick *Editor: VAB / SPH* in its
    part menu (in SPH mode an arrow shows forward). Launching there takes the craft's resources from the site vessel and
    crews it from the kerbals at the site. If a stock launch site is occupied, its "not clear" dialog offers *Refit* to

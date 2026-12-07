@@ -55,24 +55,14 @@ namespace KSPShipyard
     /// building's renderers, and every frame poses the FlightCamera (which ScaledCamera and the galaxy camera follow) so that it
     /// sees the site the way the editor camera sees the editor floor: world = spawn.position + spawn.rotation * (p - floor),
     /// the same mapping ShipConstruction.PutShipToGround uses for a launch. The editor camera then draws the craft on top.
-    /// Off unless <see cref="Enabled"/> (KSPSHIPYARD_SETTINGS alwaysImmersive = true).
+    /// Always on: this is the mod's core editor behaviour. <see cref="Enabled"/> is settable only by the dev driver.
     /// </summary>
     public static class ImmersiveEditor
     {
-        private static bool? enabled;
+        private static bool enabled = true;
         public static bool Enabled
         {
-            get
-            {
-                if (enabled == null)
-                {
-                    bool on = false;
-                    var nodes = GameDatabase.Instance?.GetConfigNodes(ShipyardConfig.NodeName);
-                    if (nodes != null && nodes.Length > 0) bool.TryParse(nodes[0].GetValue("alwaysImmersive"), out on);
-                    enabled = on;
-                }
-                return enabled.Value;
-            }
+            get { return enabled; }
             set { enabled = value; }
         }
 
