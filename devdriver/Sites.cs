@@ -55,6 +55,15 @@ public partial class ShipyardDevDriver
             yield return Wait(5, "ksc settles");
         }
 
+        void StClickDiag(string M, Vector2 at)
+        {
+            var es = UnityEngine.EventSystems.EventSystem.current;
+            var hits = new System.Collections.Generic.List<UnityEngine.EventSystems.RaycastResult>();
+            if (es != null) es.RaycastAll(new UnityEngine.EventSystems.PointerEventData(es) { position = at }, hits);
+            L(M + ": miss diag: pointer over UI " + (es != null && es.IsPointerOverGameObject()) + ", UI hits [" + string.Join(", ", hits.Select(h => h.gameObject.name + "@" + h.gameObject.transform.root.name).ToArray())
+                + "], scene " + HighLogic.LoadedScene + ", loadingScreen " + (LoadingScreen.Instance != null && LoadingScreen.Instance.isActiveAndEnabled) + ", timeScale " + Time.timeScale + ", ShipConfig " + (ShipConstruction.ShipConfig != null) + ", CanGoInVAB " + HighLogic.CurrentGame.Parameters.SpaceCenter.CanGoInVAB);
+        }
+
         IEnumerator StOpen(SpaceCenterBuilding b, string M)
         {
             yield return AiCloseDialogs(M);
@@ -70,7 +79,7 @@ public partial class ShipyardDevDriver
                 yield return Wait(1, "hover");
                 if (HighLogic.LoadedScene == GameScenes.SPACECENTER) yield return OsClick(at, false);
                 for (float tw = Time.realtimeSinceStartup; HighLogic.LoadedScene == GameScenes.SPACECENTER && Time.realtimeSinceStartup - tw < 4;) yield return null;
-                if (HighLogic.LoadedScene == GameScenes.SPACECENTER) { L(M + ": building click " + (tries + 1) + " at " + at + " (" + how + ") did not open the editor, retrying; input locks " + InputLockManager.PrintLockStack()); if (tries == 0) { Shot("st-click-miss"); yield return Wait(1, "shot"); } }
+                if (HighLogic.LoadedScene == GameScenes.SPACECENTER) { L(M + ": building click " + (tries + 1) + " at " + at + " (" + how + ") did not open the editor, retrying; input locks " + InputLockManager.PrintLockStack()); StClickDiag(M, at); if (tries == 0) { Shot("st-click-miss"); yield return Wait(1, "shot"); } }
             }
             ImmersiveEditor.Enabled = true;
             yield return StWaitScene(GameScenes.EDITOR, M);

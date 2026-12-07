@@ -132,6 +132,7 @@ namespace KSPShipyard
 
         // ---------------------------------------------------------------- in flight
 
+
         private static readonly MethodInfo assemble = AccessTools.GetDeclaredMethods(typeof(ShipConstruction))
             .FirstOrDefault(mi => mi.Name == "AssembleForLaunch" && mi.GetParameters().Length == 13);
 
@@ -177,82 +178,97 @@ namespace KSPShipyard
             }
             Log($"charged '{site.vesselName}': {Amounts(taken)} (had {Amounts(have)})");
 
-            // The craft, posed with its editor floor on the site frame.
+            // The craft, posed with its editor floor on the site frame. This follows Extraplanetary Launchpads' build-and-launch
+            // (ELBuildControl.BuildAndLaunchCraft / CaptureCraft): the root is posed and given an orbit driver with the site's
+            // orbit before stock ship assembly; on the ground the vessel is left to KSP (LANDED, idle orbit driver, it unpacks by
+            // itself); in orbit it is re-posed and its orbit set from the site's each frame, held packed, until every part has
+            // started, then it goes off rails once.
             var ship = new ShipConstruct();
             if (!ship.LoadShip(p.Craft)) { Fail(p, "the craft did not load"); yield break; }
             ship.shipName = p.ShipName;
             ModuleBuildPad.SiteFrameOf(sitePart, out var fp, out var fr);
             float lowest = float.MaxValue;
-            var phq = new PartHeightQuery(float.MaxValue);
             foreach (var q in ship.parts)
-            {
-                phq.lowestOnParts[q] = float.MaxValue;
                 foreach (var c in q.GetComponentsInChildren<Collider>())
                 {
                     if (!c.enabled || c.isTrigger || c.gameObject.layer == 21) continue;
                     lowest = Mathf.Min(lowest, c.bounds.min.y);
-                    phq.lowestOnParts[q] = Mathf.Min(phq.lowestOnParts[q], c.bounds.min.y);
                 }
-            }
-            phq.lowestPoint = lowest;
-            // Ground: the lowest point just above the floor (launch clamps reach down to it, OnPutToGround). Orbit: the editor pose.
+            // Ground: the lowest collider just above the floor. Orbit: the editor pose.
             float lift = p.Landed && lowest < float.MaxValue ? p.FloorY + GroundClearance - lowest : 0;
-            if (p.Landed) foreach (var q in ship.parts) q.SendMessage("OnPutToGround", phq, SendMessageOptions.DontRequireReceiver);
-            var local = ship.parts.Select(q => new KeyValuePair<Part, Pose>(q, new Pose(q.transform.position + Vector3.up * (lift - p.FloorY), q.transform.rotation))).ToList();
-            void Place()
-            {
-                var pos = sitePart.transform.TransformPoint(fp);
-                var rot = sitePart.transform.rotation * fr;
-                foreach (var kv in local) if (kv.Key != null) kv.Key.transform.SetPositionAndRotation(pos + rot * kv.Value.position, rot * kv.Value.rotation);
-            }
-            Place();
+            var root = ship.parts[0].localRoot;
+            var rootLocal = new Pose(root.transform.position + Vector3.up * (lift - p.FloorY), root.transform.rotation);
+            Vector3 RootPos() => sitePart.transform.TransformPoint(fp) + sitePart.transform.rotation * fr * rootLocal.position;
+            Quaternion RootRot() => sitePart.transform.rotation * fr * rootLocal.rotation;
+            root.transform.SetPositionAndRotation(RootPos(), RootRot());   // the other parts are its children until assembly
+            var od = root.gameObject.GetComponent<OrbitDriver>() ?? root.gameObject.AddComponent<OrbitDriver>();
+            od.orbit = new Orbit(site.orbit);
             Log($"'{p.ShipName}': {ship.parts.Count} part(s), lowest {lowest:F2} floor {p.FloorY:F2} lift {lift:F2}; frame at {sitePart.transform.TransformPoint(fp)} up {(sitePart.transform.rotation * fr) * Vector3.up}");
 
-            bool holding = true;
-            IEnumerator Hold() { while (holding) { OrbitPhysicsManager.HoldVesselUnpack(2); yield return null; } }
-            var host = ShipyardScenario.Instance;
-            host.StartCoroutine(Hold());
-            var crew = VesselCrewManifest.FromConfigNode(p.Craft);
-            var nv = (Vessel)assemble.Invoke(null, new object[] { ship, "", "", sitePart.flagURL ?? HighLogic.CurrentGame.flagURL, HighLogic.CurrentGame, crew,
-                true, false, false, false, new Orbit(site.orbit), !p.Landed, false });
-            nv.skipGroundPositioning = true;
-            // Packed until it is placed: an assembled craft starts with physics on (at rest, PRELAUNCH), so on the ground it
-            // would fall while being placed, and in orbit it would lose the site's velocity.
-            foreach (var q in ship.parts) if (q != null && !q.packed) q.Pack();
-            for (float t2 = Time.realtimeSinceStartup; ship.parts.Any(q => q != null && !q.started) && Time.realtimeSinceStartup - t2 < 20; ) { Place(); yield return null; }
-            if (ship.parts.Any(q => q == null || !q.started)) { holding = false; Fail(p, "the new parts did not start"); yield break; }
-            for (int i = 0; i < 10; i++) { Place(); yield return null; }
-            yield return new WaitForFixedUpdate();
-            Place();
-            // A craft from ship assembly starts as PRELAUNCH at rest on the body. GoOffRails gives the parts the surface
-            // velocity for a landed/prelaunch vessel and the orbit's velocity otherwise, so the situation and the orbit (from
-            // this pose and the site's orbital velocity) are set before it goes off rails.
-            nv.vesselSpawning = false;
-            if (p.Landed) { nv.situation = Vessel.Situations.LANDED; nv.Landed = true; nv.landedAt = site.landedAt; }
+            // On the ground the site stays the active vessel until the craft has unpacked: switching at once repacks the site,
+            // and as it unpacks again stock's ground-contact search lifts it into the craft (seen at the Minimus pad).
+            assemble.Invoke(null, new object[] { ship, "", "", sitePart.flagURL ?? HighLogic.CurrentGame.flagURL, HighLogic.CurrentGame, new VesselCrewManifest(),
+                true, !p.Landed, true, false, null, false, false });
+            var nv = root.GetComponent<Vessel>();
+            od.vessel = nv;
+            if (!p.Landed) FlightGlobals.ForceSetActiveVessel(nv);
+            void SetCraftOrbit(OrbitDriver.UpdateMode mode)
+            {
+                nv.orbitDriver.SetOrbitMode(mode);
+                var off = (Vector3d)(nv.rootPart.partTransform.TransformPoint(nv.localCoM) - site.rootPart.partTransform.TransformPoint(site.localCoM));
+                nv.orbit.UpdateFromStateVectors(site.orbit.pos + off.xzy, site.orbit.vel, site.orbit.referenceBody, Planetarium.GetUniversalTime());
+            }
+            SetCraftOrbit(OrbitDriver.UpdateMode.IDLE);
+            if (p.Landed)
+            {
+                bool loaded = nv.loaded, packed = nv.packed;
+                nv.loaded = true; nv.packed = false;
+                nv.situation = Vessel.Situations.LANDED;
+                nv.GetHeightFromTerrain(false);
+                nv.loaded = loaded; nv.packed = packed;
+                KSP.UI.Screens.StageManager.BeginFlight();
+                for (float t3 = Time.realtimeSinceStartup; (nv.packed || nv.parts.Any(q => !q.started)) && Time.realtimeSinceStartup - t3 < 20; ) yield return null;
+                for (float t4 = Time.realtimeSinceStartup; Time.realtimeSinceStartup - t4 < 2; ) yield return new WaitForFixedUpdate();
+                Log($"unpacked on the ground: {nv.situation}, site {(site.packed ? "packed" : "unpacked")}; switching to the craft");
+                FlightGlobals.ForceSetActiveVessel(nv);
+            }
             else
             {
-                nv.situation = site.situation; nv.Landed = false; nv.Splashed = false;
-                double ut = Planetarium.GetUniversalTime();
-                nv.orbit.UpdateFromStateVectors((nv.transform.position - site.mainBody.position).xzy, site.obt_velocity.xzy, site.mainBody, ut);
-                // Assembly leaves the orbit driver in its landed (body-fixed) mode; on rails it must follow the orbit.
-                nv.orbitDriver.updateMode = OrbitDriver.UpdateMode.UPDATE;
+                nv.Landed = nv.Splashed = false;
+                KSP.UI.Screens.StageManager.BeginFlight();
+                FlightGlobals.overrideOrbit = true;
+                try
+                {
+                    for (float t2 = Time.realtimeSinceStartup; Time.realtimeSinceStartup - t2 < 20; )
+                    {
+                        bool started = nv.parts.All(q => q.started);
+                        nv.SetRotation(RootRot(), false);
+                        nv.SetPosition(RootPos(), true);
+                        SetCraftOrbit(OrbitDriver.UpdateMode.UPDATE);
+                        if (started) break;
+                        OrbitPhysicsManager.HoldVesselUnpack(2);
+                        yield return null;
+                    }
+                }
+                finally { FlightGlobals.overrideOrbit = false; }
+                SetCraftOrbit(OrbitDriver.UpdateMode.UPDATE);
+                nv.situation = Vessel.Situations.ORBITING;
+                // Off rails once, then the parts take the site's velocity in the physics frame: stock unpacking an assembled
+                // craft gives it the body-fixed (prelaunch) velocity, which in orbit is a few km/s off.
+                for (float t3 = Time.realtimeSinceStartup; nv.packed && Time.realtimeSinceStartup - t3 < 5; ) { nv.GoOffRails(); yield return new WaitForFixedUpdate(); }
+                nv.IgnoreGForces(20);
+                for (int i = 0; i < 5; i++)
+                {
+                    var sv = site.rootPart.Rigidbody != null ? site.rootPart.Rigidbody.velocity : Vector3.zero;
+                    foreach (var q in nv.parts) if (q.Rigidbody != null) { q.Rigidbody.velocity = sv; q.Rigidbody.angularVelocity = Vector3.zero; }
+                    yield return new WaitForFixedUpdate();
+                }
+                Log($"off rails: packed {nv.packed}, {nv.situation}, relative {(nv.obt_velocity - site.obt_velocity).magnitude:F3} m/s");
             }
-            holding = false;
-            // Off rails here, from this pose; wait until the parts really have physics before matching velocities.
-            for (float t3 = Time.realtimeSinceStartup; nv.packed && Time.realtimeSinceStartup - t3 < 5; ) { nv.GoOffRails(); yield return new WaitForFixedUpdate(); }
-            Log($"off rails: packed {nv.packed}, {nv.situation}, obt {nv.obt_velocity.magnitude:F1} m/s, {(nv.transform.position - site.transform.position).magnitude:F1} m from the site");
-            nv.IgnoreGForces(20);
-            for (int i = 0; i < 5; i++)
-            {
-                var sv = site.rootPart.Rigidbody != null ? site.rootPart.Rigidbody.velocity : Vector3.zero;
-                foreach (var q in nv.parts) if (q.Rigidbody != null) { q.Rigidbody.velocity = sv; q.Rigidbody.angularVelocity = Vector3.zero; }
-                if (i == 0) Log($"velocity matched to the site's: {sv.magnitude:F2} m/s (frame), site obt {site.obt_velocity.magnitude:F1} m/s");
-                yield return new WaitForFixedUpdate();
-            }
-            Log($"after 5 physics frames: craft obt {nv.obt_velocity.magnitude:F1} m/s, site obt {site.obt_velocity.magnitude:F1} m/s, relative {(nv.obt_velocity - site.obt_velocity).magnitude:F3} m/s, {nv.situation}");
-            FlightGlobals.ForceSetActiveVessel(nv);
+            if (nv.parts.Any(q => q == null || !q.started)) { Fail(p, "the new parts did not start"); yield break; }
+            yield return new WaitForFixedUpdate();
             Spawned = nv;
-            Log($"spawned '{nv.vesselName}' ({nv.parts.Count} parts) {(nv.packed ? "packed" : "unpacked")} at {(nv.transform.position - sitePart.transform.TransformPoint(fp)).magnitude:F2} m from the frame; site '{site.vesselName}' {site.situation}");
+            Log($"spawned '{nv.vesselName}' ({nv.parts.Count} parts) {(nv.packed ? "packed" : "unpacked")} {nv.situation}, {(nv.transform.position - site.transform.position).magnitude:F1} m from the site, relative {(nv.obt_velocity - site.obt_velocity).magnitude:F3} m/s; site '{site.vesselName}' {site.situation}");
 
             yield return new WaitForSeconds(1);
             int moved = DesignCrew.MoveIn(p.Seats, site, nv.parts, p.ShipName);
