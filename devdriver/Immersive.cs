@@ -112,9 +112,40 @@ public partial class ShipyardDevDriver
             }
         }
 
-        IEnumerator Immersive()
+        /// <summary>Reference: a stock launch (immersive off) to each named site, screenshotted in flight.</summary>
+        IEnumerator AiStockRefs(string craft, string[] sites)
+        {
+            ImmersiveEditor.Enabled = false;
+            foreach (var site in sites)
+            {
+                if (PSystemSetup.Instance.GetLaunchSite(site) == null && PSystemSetup.Instance.GetSpaceCenterFacility(site) == null) { L("AI ref: no site " + site); continue; }
+                L("AI ref: stock launch to " + site);
+                FlightDriver.StartWithNewLaunch(craft, "Squad/Flags/default", site, new VesselCrewManifest());
+                yield return AiWaitScene(GameScenes.FLIGHT, "ref-" + site);
+                if (aiTimedOut) yield break;
+                yield return Wait(12, "flight settles");
+                var v = FlightGlobals.ActiveVessel;
+                L("AI ref " + site + ": vessel " + (v ? v.vesselName + " lat " + v.latitude.ToString("F4") + " lon " + v.longitude.ToString("F4") + " alt " + v.altitude.ToString("F1") + " landedAt " + v.landedAt : "none"));
+                Shot("ai-ref-" + site + "-flight");
+                yield return Wait(1, "shot");
+                AiSiteDump("ref-" + site, site);
+                yield return AiDiag("ref-" + site);
+                HighLogic.LoadScene(GameScenes.SPACECENTER);
+                yield return AiWaitScene(GameScenes.SPACECENTER, "ref-back");
+                if (aiTimedOut) yield break;
+            }
+            ImmersiveEditor.Enabled = true;
+        }
+
+        IEnumerator Immersive(string refCraft)
         {
             const string M = "AI";
+            // Making History's Desert/Woomerang pads are offered only with the game's "Allow other launch sites" option
+            // (EditorDriver.OtherLaunchSitesValid); the test save has it off.
+            var dif = HighLogic.CurrentGame.Parameters.Difficulty;
+            L(M + ": AllowOtherLaunchSites was " + dif.AllowOtherLaunchSites + "; set true for the test");
+            dif.AllowOtherLaunchSites = true;
+            if (Flag("shipyard-dev-immersive-ref")) yield return AiStockRefs(refCraft, new[] { "Island_Airfield", "Desert_Launch_Site", "Woomerang_Launch_Site" });
             ImmersiveEditor.Enabled = true;
             stockEditorVisit = true;   // this route loads the stock editor scene (its building is hidden, not skipped)
             foreach (var f in new[] { EditorFacility.VAB, EditorFacility.SPH })
@@ -337,6 +368,30 @@ public partial class ShipyardDevDriver
                 Check(root == null || (root.transform.position - rootPos).magnitude < 0.01f, M + ": the root part stays on the editor floor at " + site + " (" + (root ? root.transform.position.ToString() : "none") + ")");
                 Shot("ai-" + f + "-site-" + site + "-final");
                 yield return Wait(1, "shot");
+                yield return AiDiag(f + "-" + site);
+                AiSiteDump(f + "-" + site, site);
+            }
+        }
+
+        /// <summary>Launch site model state: its PQSCity/PQSCity2, transform, and every renderer's material, shader, main texture and light state.</summary>
+        void AiSiteDump(string tag, string site)
+        {
+            var ls = PSystemSetup.Instance.GetLaunchSite(site);
+            if (ls == null) { L("AI site " + tag + ": no LaunchSite (facility " + (PSystemSetup.Instance.GetSpaceCenterFacility(site) != null) + ")"); return; }
+            Component city = (Component)ls.pqsCity ?? ls.pqsCity2;
+            L("AI site " + tag + ": city " + (city ? city.GetType().Name + " '" + city.name + "' active " + city.gameObject.activeInHierarchy + " pos " + city.transform.position : "null")
+                + " lsTransform " + (ls.launchSiteTransform ? PathOf(ls.launchSiteTransform) + " pos " + ls.launchSiteTransform.position + " active " + ls.launchSiteTransform.gameObject.activeInHierarchy : "null")
+               );
+            if (ls.pqsCity2 != null) L("AI site " + tag + ": pqsCity2 lat " + ls.pqsCity2.lat + " lon " + ls.pqsCity2.lon + " alt " + ls.pqsCity2.alt + " up " + ls.pqsCity2.up + " rot " + ls.pqsCity2.rotation);
+            if (city == null) return;
+            int n = 0;
+            foreach (var r in city.GetComponentsInChildren<Renderer>(true))
+            {
+                if (n++ > 40) break;
+                var m = r.sharedMaterial;
+                L("AI site " + tag + ": r '" + PathOf(r.transform) + "' en " + r.enabled + " act " + r.gameObject.activeInHierarchy + " layer " + r.gameObject.layer + " vis " + r.isVisible
+                    + " mat " + (m ? m.name + " shader " + m.shader.name + " tex " + (m.HasProperty("_MainTex") && m.mainTexture ? m.mainTexture.name + " " + m.mainTexture.width : "none") + " col " + (m.HasProperty("_Color") ? m.color.ToString() : "-") : "null")
+                    + " bounds " + r.bounds.center + " " + r.bounds.size);
             }
         }
     }

@@ -223,3 +223,27 @@ EVE clouds are not visible near the horizon in the editor views (SC shows a few)
   activated/lit (its LOD/`OnSetup` keyed to the Space Center camera), Scatterer ocean or Parallax near quads not re-targeted
   after a large origin jump (try `FloatingOrigin.ResetOffset`/PQS `ForceStart`/Scatterer body re-init), or a wrong spawn
   height. Next: log PQSCity2 state + a flight-camera raycast at the island, and compare with launching to the island in stock.
+
+### Island_Airfield and the Making History pads (run 2026-12-06 18:36, `runs/20261206-183609`)
+
+- **Island black ground is not ours.** A stock launch (immersive off, `FlightDriver.StartWithNewLaunch` to
+  `Island_Airfield`, `ai-ref-Island_Airfield-flight.png`) shows the same flat black ground under the craft in flight.
+  The black surface is the island's own PQSCity model (`IslandAirfield/model_island_ap_exterior_v41/..._v46_ground`,
+  shader KSP/Scenery/Diffuse, texture `ksc_exterior_terrain_tile_01`, layer 15): flight-camera rays hit its
+  `_ground_collider` at 42-74 m, Parallax terrain behind it. In the editor and in flight the model has the same
+  position relative to the spawn point (154, -121, 207), is active and enabled with the same material, texture and colour.
+  So the editor renders the island exactly as flight does in this instance; the black comes from an installed mod
+  combination (KSC runway models with the same shader render fine; the island ground's material is an "(Instance)",
+  so something rewrites it — candidates: Kopernicus/Parallax KSC ground texture replacement, Deferred). Not changed (mods
+  are off limits). Spawn: Island_Airfield is a LaunchSite (no SpaceCenterFacility), its spawn transform's forward is the
+  site's up, so `SiteFrame` uses the spawn transform's up projected on the horizon — same path as LaunchPad.
+- **VAB Desert/Woomerang pads:** stock hides them because the test save has the difficulty option
+  `AllowOtherLaunchSites = False` (`EditorDriver.setupValidLaunchSites` adds `makinghistory_assets` sites only when
+  `OtherLaunchSitesValid()`, which checks that option). Stock would not offer them either. With the option set true by
+  the driver, the VAB picker offers `LaunchPad, Woomerang_Launch_Site, Desert_Launch_Site` and the SPH also
+  `Desert_Airfield`; real-click switches to all of them work (`ai-VAB-site-*-final.png`, `ai-SPH-site-Desert_Airfield-final.png`),
+  Woomerang shows local night (correct for its longitude). Exit still works; no CHECK-FAILED.
+- Gap: the stock in-flight references for Desert/Woomerang (`ai-ref-*-flight.png`) were taken while KSP's loading
+  screen was still up (12 s wait too short for Making History sites); retake with a wait on `FlightGlobals.ready` and
+  the loading screen gone.
+- Driver: flag `shipyard-dev-immersive-ref` runs the stock reference launches first; `AiSiteDump` logs the site model.

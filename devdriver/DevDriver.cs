@@ -170,7 +170,7 @@ public partial class ShipyardDevDriver : MonoBehaviour
             L("wrote " + orbitalCraft + ", " + groundCraft + ", " + yardCraft + " and " + orbitalYardCraft);
 
             SceneManager.sceneLoaded += OnSceneLoaded;
-            if (Flag("shipyard-dev-immersive")) { yield return Immersive(); yield break; }
+            if (Flag("shipyard-dev-immersive")) { yield return Immersive(groundCraft); yield break; }
             if (Flag("shipyard-dev-bugfix24")) { yield return Bugfix24(); yield break; }
             if (Flag("shipyard-dev-bugfix31")) { yield return Bugfix31(orbitalYardCraft); yield break; }
             if (Flag("shipyard-dev-bugfix29")) { if (!Flag("shipyard-dev-bugfix29-docked-only")) yield return Bugfix29(yardCraft); yield return Bugfix29Docked(orbitalYardCraft); yield break; }
