@@ -377,6 +377,40 @@ public partial class ShipyardDevDriver
             L(M + ": saved " + name);
         }
 
+        /// <summary>Flag "shipyard-dev-immersive-kx": stock Kerbal X loaded in the VAB; logs every light and each launch clamp's
+        /// tower, screenshots from two angles (part lighting vs the scenery, clamp towers).</summary>
+        IEnumerator AiKerbalX(string M)
+        {
+            string path = Path.Combine(KSPUtil.ApplicationRootPath, "Ships/VAB/Kerbal X.craft");
+            L(M + ": loading " + path + " exists " + File.Exists(path));
+            EditorLogic.LoadShipFromFile(path);
+            yield return Wait(4, "craft loads");
+            foreach (var lt in Resources.FindObjectsOfTypeAll<Light>())
+                if (lt.gameObject.scene.IsValid() && lt.enabled && lt.gameObject.activeInHierarchy)
+                    L(M + " kx light '" + PathOf(lt.transform) + "' scene " + lt.gameObject.scene.name + " " + lt.type + " int " + lt.intensity + " col " + lt.color + " mask 0x" + lt.cullingMask.ToString("X") + " mode " + lt.renderMode + " dir " + lt.transform.forward + " pos " + lt.transform.position + " range " + lt.range);
+            L(M + " kx render: sun " + (RenderSettings.sun ? RenderSettings.sun.name : "null") + " ambient " + RenderSettings.ambientMode + " " + RenderSettings.ambientLight + " sky " + RenderSettings.ambientSkyColor + " intensity " + RenderSettings.ambientIntensity + " refl " + RenderSettings.reflectionIntensity + " customRefl " + (RenderSettings.customReflection ? RenderSettings.customReflection.name : "null") + " defaultRefl " + RenderSettings.defaultReflectionMode);
+            var ship = EditorLogic.fetch.ship;
+            if (ship != null) foreach (var p in ship.parts)
+            {
+                var c = p.FindModuleImplementing<LaunchClamp>();
+                if (c == null) continue;
+                var ts = p.FindModelTransform(c.trf_towerStretch_name);
+                L(M + " kx clamp " + p.persistentId + " pos " + p.transform.position + " layer " + p.gameObject.layer + " height " + c.height + " initialHeight " + c.initialHeight + " scale " + c.scaleFactor + " stretch " + (ts ? ts.position + " lscale " + ts.localScale + " lossy " + ts.lossyScale : "null"));
+                foreach (var r in p.GetComponentsInChildren<Renderer>(true))
+                    L(M + " kx clamp r '" + PathOf(r.transform) + "' en " + r.enabled + " active " + r.gameObject.activeInHierarchy + " layer " + r.gameObject.layer + " vis " + r.isVisible + " bounds " + r.bounds.center + " " + r.bounds.size + " shader " + (r.sharedMaterial ? r.sharedMaterial.shader.name : "null"));
+            }
+            var r0 = ship != null && ship.parts.Count > 0 ? ship.parts[0] : null;
+            if (r0 != null) foreach (var r in r0.GetComponentsInChildren<Renderer>(true).Take(3)) L(M + " kx root r '" + r.name + "' layer " + r.gameObject.layer + " shader " + (r.sharedMaterial ? r.sharedMaterial.shader.name : "null"));
+            AiCams("kx");
+            Shot("ai-kx-1");
+            yield return Wait(1, "shot");
+            var ec = EditorCamera.Instance;
+            if (ec != null) { var vc = ec.GetComponentInParent<VABCamera>() ?? Object.FindObjectOfType<VABCamera>(); if (vc != null) { vc.camPitch = 0.05f; vc.camHdg += 2.0f; } }
+            yield return Wait(2, "camera turns");
+            Shot("ai-kx-2");
+            yield return Wait(1, "shot");
+        }
+
         IEnumerator Immersive(string refCraft)
         {
             const string M = "AI";
@@ -391,7 +425,7 @@ public partial class ShipyardDevDriver
             foreach (var f in new[] { EditorFacility.VAB, EditorFacility.SPH })
             {
                 if (f == EditorFacility.SPH && Flag("shipyard-dev-immersive-ref")) yield return AiStockRefs(refCraft, new[] { "LaunchPad", "Runway" }.Concat(PSystemSetup.Instance.LaunchSites.Select(x => x.name)).Where(OnlySite).ToArray());
-                if (f == EditorFacility.SPH && (SiteFilter() != null || Flag("shipyard-dev-immersive-switch"))) break;   // site-filtered runs check the VAB only
+                if (f == EditorFacility.SPH && (Flag("shipyard-dev-immersive-kx") || SiteFilter() != null || Flag("shipyard-dev-immersive-switch"))) break;   // site-filtered runs check the VAB only
                 editorViews.Clear();
                 Step(M + " " + f);
                 if (HighLogic.LoadedScene != GameScenes.SPACECENTER) { HighLogic.LoadScene(GameScenes.SPACECENTER); yield return AiWaitScene(GameScenes.SPACECENTER, "ksc"); }
@@ -461,7 +495,8 @@ public partial class ShipyardDevDriver
                 Shot("ai-" + f + "-1-editor");
                 yield return Wait(1, "shot");
                 // A part placed the stock way (spawned as root at the stock spawn point).
-                var pod = PartLoader.getPartInfoByName(f == EditorFacility.VAB ? "mk1pod.v2" : "Mark1Cockpit");
+                if (Flag("shipyard-dev-immersive-kx")) yield return AiKerbalX(M);
+                var pod = Flag("shipyard-dev-immersive-kx") ? null : PartLoader.getPartInfoByName(f == EditorFacility.VAB ? "mk1pod.v2" : "Mark1Cockpit");
                 if (pod != null)
                 {
                     // Real click on the part's icon in the part list picks it up (stock), then the cursor carries it.

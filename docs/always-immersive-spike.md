@@ -304,3 +304,14 @@ EVE clouds are not visible near the horizon in the editor views (SC shows a few)
   (`AddonLoaderSkipVisualModsWhilePresenting`), and `Restart` no longer stops/starts the visual mods (they live in the editor scene
   and survive the building swap). Driver now does two round trips (`ai-switch-*`, `ai-switch2-*`): VAB after one and two round
   trips (`ai-switch-VAB-late.png`, `ai-switch2-VAB-late.png`) match the first open (`ai-VAB-2-part.png`): blue ocean, clear sky.
+
+## Part lighting and launch clamps (run 2026-12-06 22:59, flag `shipyard-dev-immersive-kx`: Kerbal X loaded in the VAB)
+- **Washed-out parts.** Only one light reaches the parts (SunLight, mask includes layer 0); no building/editor light is left on.
+  Scatterer tints and dims the Sun light per camera (`SunlightModulatorCameraRenderingHook`: modulated colour on OnPreCull,
+  original back on OnPostRender) and puts that hook only on the flight cameras. In flight those cameras draw the parts; here
+  the editor camera draws them afterwards and got the raw white Sun (worst with a low, reddened sun; looked right before the
+  visual mods ran in the editor). Fix: the same hook on the editor camera while immersive (removed on exit).
+- **Launch clamp towers missing.** ReStock replaces LaunchClamp with `ModuleRestockLaunchClamp`, which in the editor turns the
+  girder renderer off and draws it with `Graphics.DrawMeshInstanced`; that draw does not show here. Fix: each clamp is switched
+  to ReStock's own non-instancing fallback (`instancingEnabled = false`, girder renderer on), which builds the girder mesh as in
+  flight. Shots `ai-kx-1/2`: towers reach the pad.

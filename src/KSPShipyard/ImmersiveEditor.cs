@@ -357,6 +357,7 @@ namespace KSPShipyard
 
             // Parallax, Scatterer, EVE ... start as at the Space Center (they idle or destroy themselves in the editor scene).
             ImmersiveVisualMods.Start(gameObject.scene);
+            AddSunlightHook();
 
             GameEvents.onEditorRestart.Add(OnEditorRestart);
             on = true;
@@ -399,6 +400,7 @@ namespace KSPShipyard
             if (Time.realtimeSinceStartup < hideUntil) { int n = HideScenery(); if (n > 0) ImmersiveEditor.Log(n + " more scenery renderer(s) hidden"); }
             Pose();
             var el = EditorLogic.fetch;
+            FixClampGirders(el);
             if (!switching && el != null && !string.IsNullOrEmpty(el.launchSiteName) && el.launchSiteName != ImmersiveEditor.SiteName)
                 StartCoroutine(SwitchSite(el.launchSiteName));
         }
@@ -451,6 +453,45 @@ namespace KSPShipyard
         /// editor axes, editor origin on the spawn point) by the spawn transform's rotation.</summary>
         private Quaternion SiteFrame() => spawn.rotation;
 
+        private Component sunlightHook;
+        /// <summary>Scatterer tints and dims the Sun light for the atmosphere between the Sun and the camera
+        /// (SunlightModulatorCameraRenderingHook: modulated colour on OnPreCull, original back on OnPostRender). It puts the hook
+        /// only on the flight cameras, which in flight also draw the parts; here the editor camera draws the parts after them
+        /// and saw the raw white Sun (parts washed out on the sun side, worst with a low sun). The editor camera gets the same hook.</summary>
+        private void AddSunlightHook()
+        {
+            var t = System.Type.GetType("Scatterer.SunlightModulatorCameraRenderingHook, Scatterer", false);
+            if (t == null || editorCam == null) return;
+            sunlightHook = editorCam.GetComponent(t) ?? editorCam.gameObject.AddComponent(t);
+            ImmersiveEditor.Log("Scatterer sunlight modulation hooked on the editor camera");
+        }
+
+        private static readonly System.Type restockClamp = System.Type.GetType("Restock.ModuleRestockLaunchClamp, Restock", false);
+        private static readonly FieldInfo restockInstancing = restockClamp?.GetField("instancingEnabled");
+        private static readonly FieldInfo restockGirder = restockClamp?.GetField("towerGirder", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+        /// <summary>ReStock's launch clamp draws its editor girder with Graphics.DrawMeshInstanced (its girder renderer off), which
+        /// draws nothing here. Its own fallback for machines without instancing builds the girder as a real mesh (as in flight):
+        /// switch each clamp to it.</summary>
+        private static void FixClampGirders(EditorLogic el)
+        {
+            if (restockInstancing == null || el == null || el.ship == null) return;
+            foreach (var p in el.ship.parts) FixClamp(p);
+            if (EditorLogic.SelectedPart != null) foreach (var p in EditorLogic.SelectedPart.GetComponentsInChildren<Part>()) FixClamp(p);
+        }
+        private static void FixClamp(Part p)
+        {
+            if (p == null) return;
+            foreach (var m in p.Modules)
+            {
+                if (m == null || !restockClamp.IsInstanceOfType(m) || !(bool)restockInstancing.GetValue(m)) continue;
+                restockInstancing.SetValue(m, false);
+                var g = restockGirder?.GetValue(m) as Transform;
+                var r = g != null ? g.GetComponent<MeshRenderer>() : null;
+                if (r != null) r.enabled = true;
+                ImmersiveEditor.Log($"launch clamp {p.persistentId}: girder drawn as a mesh (instanced draw does not show)");
+            }
+        }
+
         private void OnDestroy()
         {
             ImmersiveEditor.Log($"world addon {GetInstanceID()} destroyed (on {on})");
@@ -460,6 +501,7 @@ namespace KSPShipyard
             on = false;
             GameEvents.onEditorRestart.Remove(OnEditorRestart);
             Camera.onPreCull -= OnCameraPreCull;
+            if (sunlightHook != null) Destroy(sunlightHook);
             ImmersiveVisualMods.Stop();
             RenderSettings.fog = savedFog; RenderSettings.skybox = savedSkybox; RenderSettings.sun = savedSun;
             ImmersiveEditor.Active = false;
