@@ -605,3 +605,6 @@ Design:
 - **Behaviour:** the vessel opens in that pad's editor under the §17 refit rules. It is moved to the pad only when the refit
   is successfully launched, and launching replaces it there. Leaving the editor without launching leaves the vessel
   exactly as it was.
+- **Orbital shipyards count too** (user, 2026-12-07: "make sure an orbit shipyard can count for a refit too"). A vessel in
+  orbit within range of an orbital craft site, such as a space dock, is offered the refit there. Launching it there uses
+  the orbital craft-site launch.
