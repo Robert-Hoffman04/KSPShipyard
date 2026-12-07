@@ -591,3 +591,5 @@ Design:
 - The stock "launch site not clear" dialog gets a **Refit** button beside its stock options.
 - Refit brings the vessel occupying the site into the editor, using the §14 refit rules.
 - Launching the refitted craft replaces that vessel. It never duplicates it.
+- The same dialog, Refit included, also appears when the user switches the editor to an occupied site in the launch-site
+  list (user, 2026-12-07: "The popup should probably also now show up whenever you switch to that pad").
