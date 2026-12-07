@@ -95,7 +95,7 @@ public partial class ShipyardDevDriver
         {
             var pads = PartLoader.LoadedPartsList.Where(a => a.partPrefab != null && a.partPrefab.FindModuleImplementing<ModuleBuildPad>() != null).ToList();
             L(M + ": " + pads.Count + " part(s) with a build area: " + string.Join(", ", pads.Select(a => a.name + " [" + a.partUrl + "]").ToArray()));
-            string[] small = { "nanoDock", "microDock", "miniDock" };
+            string[] small = { "nanoDock", "microDock", "miniDock", "KD-OrbitalHangar" };
             pads = pads.OrderBy(a => small.Contains(a.name) ? 1 : 0).ToList();
             float floorY = EditorBounds.Instance != null ? EditorBounds.Instance.constructionBounds.min.y : 0;
             bool smallCraft = false;
@@ -121,14 +121,24 @@ public partial class ShipyardDevDriver
                     yield return StPlaceRoot(M, "mk1pod.v2");
                     var tank = PartLoader.getPartInfoByName("fuelTankSmallFlat");
                     var ticon = EditorPartList.Instance.GetComponentsInChildren<EditorPartIcon>().FirstOrDefault(i => i.partInfo == tank && i.gameObject.activeInHierarchy);
-                    if (ticon != null && EditorLogic.RootPart != null)
+                    if (EditorLogic.RootPart != null)
                     {
-                        yield return OsClick(ScreenCenter(ticon.gameObject), false);
+                        if (ticon != null) yield return OsClick(ScreenCenter(ticon.gameObject), false);
+                        else { L(M + ": no visible icon for the tank; held with SpawnPart"); EditorLogic.fetch.SpawnPart(tank); }
                         var below = (Vector2)cam.WorldToScreenPoint(EditorLogic.RootPart.transform.position - EditorLogic.RootPart.transform.up * 0.9f);
                         MoveCursor(below);
                         yield return Wait(1, "held at the pod's bottom");
                         yield return OsClick(below, false);
                         yield return Wait(1, "attached");
+                    }
+                    // The pod was dropped where the cursor was: stand the craft on the floor origin, as a loaded craft stands.
+                    if (EditorLogic.RootPart != null)
+                    {
+                        float lo = float.MaxValue;
+                        foreach (var q in EditorLogic.fetch.ship.parts) foreach (var r in q.GetComponentsInChildren<Renderer>()) if (r.enabled) lo = Mathf.Min(lo, r.bounds.min.y);
+                        var rp = EditorLogic.RootPart.transform.position;
+                        EditorLogic.RootPart.transform.position = new Vector3(0, rp.y - lo + floorY, 0);
+                        yield return Wait(1, "on the floor");
                     }
                     L(M + ": small craft " + string.Join(", ", EditorLogic.fetch.ship.parts.Select(q => q.partInfo.name).ToArray()));
                 }
@@ -167,6 +177,12 @@ public partial class ShipyardDevDriver
                     var mc = go.AddComponent<MeshCollider>(); mc.sharedMesh = mesh;
                     padCols.Add(mc);
                 }
+                foreach (var r in c.GetComponentsInChildren<Renderer>(true))
+                {
+                    var mf = r.GetComponent<MeshFilter>(); var sm = mf != null ? mf.sharedMesh : (r as SkinnedMeshRenderer)?.sharedMesh;
+                    L(M + ": " + info.name + " renderer '" + r.name + "' " + r.GetType().Name + " enabled " + r.enabled + " active " + r.gameObject.activeInHierarchy + " mesh '" + (sm ? sm.name : "-") + "' verts " + (sm ? sm.vertexCount : 0) + " readable " + (sm ? sm.isReadable : false) + " lossyScale " + r.transform.lossyScale + " bounds " + r.bounds.min + ".." + r.bounds.max + " shader " + (r.sharedMaterial ? r.sharedMaterial.shader.name : "-"));
+                }
+                foreach (var oc in padCols) L(M + ": " + info.name + " collider '" + oc.name + "' " + oc.GetType().Name + " bounds " + oc.bounds.min + ".." + oc.bounds.max);
                 Physics.SyncTransforms();
                 var craftB = new Bounds(Vector3.zero, Vector3.zero); bool cb = false;
                 var hits = new System.Collections.Generic.List<string>();
@@ -188,6 +204,17 @@ public partial class ShipyardDevDriver
                 foreach (var h in hits.Distinct().Take(12)) L(M + ": " + info.name + " overlap " + h);
                 Check(padCols.Count > 0 && hits.Count == 0, M + ": " + info.name + " craft (" + ship.parts.Count + " parts) clear of the pad's meshes (" + hits.Count + " overlap(s))");
                 yield return SfAngles("sfr-all-" + info.name, smallCraft ? 14f : 45f);
+                if (info.name == "sssyeSpaceDockLargeS3")
+                {
+                    // Diagnosis: the same view without the editor's off-centre projection.
+                    var ec = EditorCamera.Instance.cam; var pm0 = ec.projectionMatrix;
+                    ImmersiveEditorWorld.DebugNoLensShift = true;
+                    for (int k = 0; k < 20; k++) { ec.ResetProjectionMatrix(); yield return null; }
+                    Shot("sfr-all-" + info.name + "-a1-noshift");
+                    yield return Wait(1, "shot");
+                    ImmersiveEditorWorld.DebugNoLensShift = false; ec.projectionMatrix = pm0;
+                    yield return Wait(1, "shift back");
+                }
                 Object.Destroy(holder);
                 yield return null;
             }
