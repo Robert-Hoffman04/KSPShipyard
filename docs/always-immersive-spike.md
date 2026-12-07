@@ -260,3 +260,13 @@ EVE clouds are not visible near the horizon in the editor views (SC shows a few)
   completes the POI node (Crater, MahiMahi, Cove, GlacierLake) and saves.
 - Open: editor shots for every site not yet looked at; vertical offset (editor root y 10 vs stock lowest point on spawn);
   Island black ground must be re-checked against the new settled reference shot.
+
+### Spawn point alignment (run 2026-12-06 19:19)
+
+- Geometry was already right: the editor root is at (0, 15, 0) in spawn-transform coordinates at LaunchPad, Desert and Woomerang
+  (horizontal offset 0.00 m), and the pad grid centre is at x/z ~0.03 m of the spawn transform in both editor and flight.
+- The sideways offset was the editor camera's off-centre projection (lens shift m02 = -0.1, 128 px at 2560 wide, keeping the view
+  centre clear of the parts panel). The flight cameras drew the world without it, so the world was shifted against the craft. Pose
+  now gives the flight cameras the editor camera's m02/m12 each frame (reset on exit).
+- Driver: flag file `shipyard-dev-immersive-sites` (comma list) limits refs and site switches and skips the SPH; refs now run after
+  the VAB and add `ai-ref-<site>-editorview` and `-editorview-heightmatched` shots from the editor camera's pose.

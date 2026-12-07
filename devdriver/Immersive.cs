@@ -1,4 +1,5 @@
 using System.Collections;
+using System.IO;
 using System.Linq;
 using KSPShipyard;
 using UnityEngine;
@@ -150,6 +151,32 @@ public partial class ShipyardDevDriver
                 L("AI ref " + site + ": vessel " + (v ? v.vesselName + " lat " + v.latitude.ToString("F4") + " lon " + v.longitude.ToString("F4") + " alt " + v.altitude.ToString("F1") + " landedAt " + v.landedAt : "none"));
                 Shot("ai-ref-" + site + "-flight");
                 yield return Wait(1, "shot");
+                if (editorViews.TryGetValue(site, out var ev) && v != null)
+                {
+                    // The same camera as the editor shot, relative to the spawn transform: the craft must be over the same spot.
+                    var sp = SpawnOf(site); var fc = FlightCamera.fetch;
+                    fc.enabled = false;
+                    for (int k = 0; k < 10; k++)
+                    {
+                        fc.transform.position = sp.position + sp.rotation * ev.rel; fc.transform.rotation = sp.rotation * ev.rot;
+                        foreach (var c in fc.cameras) { c.fieldOfView = ev.fov; c.ResetProjectionMatrix(); var pm = c.projectionMatrix; pm.m02 = ev.m02; pm.m12 = ev.m12; c.projectionMatrix = pm; }
+                        yield return null;
+                    }
+                    var cam0 = fc.cameras[0];
+                    L("AI ref " + site + ": editor-view camera rel spawn " + ev.rel.ToString("F2") + "; root part on screen " + cam0.WorldToScreenPoint(v.rootPart.transform.position).ToString("F0")
+                        + ", editor shot had root on screen " + ev.rootScreen.ToString("F0") + " (root " + ev.rootUp.ToString("F2") + " m up the spawn axis there vs " + (Vector3.Dot(v.rootPart.transform.position - sp.position, sp.up)).ToString("F2") + " here)");
+                    Shot("ai-ref-" + site + "-editorview");
+                    yield return Wait(1, "shot");
+                    // The editor craft floats; lower the camera by the height difference along the spawn axis so the craft is
+                    // at the same height relative to the camera: same screen point iff same horizontal spot.
+                    float dh = ev.rootUp - Vector3.Dot(v.rootPart.transform.position - sp.position, sp.up);
+                    for (int k = 0; k < 10; k++) { fc.transform.position = sp.position + sp.rotation * ev.rel - sp.up * dh; fc.transform.rotation = sp.rotation * ev.rot; yield return null; }
+                    L("AI ref " + site + ": height-matched editor view: root part on screen " + cam0.WorldToScreenPoint(v.rootPart.transform.position).ToString("F0") + ", editor shot " + ev.rootScreen.ToString("F0"));
+                    Shot("ai-ref-" + site + "-editorview-heightmatched");
+                    yield return Wait(1, "shot");
+                    foreach (var c in fc.cameras) c.ResetProjectionMatrix();
+                    fc.enabled = true;
+                }
                 AiSiteDump("ref-" + site, site);
                 yield return AiDiag("ref-" + site);
                 HighLogic.LoadScene(GameScenes.SPACECENTER);
@@ -194,11 +221,13 @@ public partial class ShipyardDevDriver
             L(M + ": AllowOtherLaunchSites was " + dif.AllowOtherLaunchSites + "; set true for the test");
             dif.AllowOtherLaunchSites = true;
             AiUnlockSites();
-            if (Flag("shipyard-dev-immersive-ref")) yield return AiStockRefs(refCraft, new[] { "LaunchPad", "Runway" }.Concat(PSystemSetup.Instance.LaunchSites.Select(x => x.name)).ToArray());
             ImmersiveEditor.Enabled = true;
             stockEditorVisit = true;   // this route loads the stock editor scene (its building is hidden, not skipped)
             foreach (var f in new[] { EditorFacility.VAB, EditorFacility.SPH })
             {
+                if (f == EditorFacility.SPH && Flag("shipyard-dev-immersive-ref")) yield return AiStockRefs(refCraft, new[] { "LaunchPad", "Runway" }.Concat(PSystemSetup.Instance.LaunchSites.Select(x => x.name)).Where(OnlySite).ToArray());
+                if (f == EditorFacility.SPH && SiteFilter() != null) break;   // site-filtered runs check the VAB only
+                editorViews.Clear();
                 Step(M + " " + f);
                 if (HighLogic.LoadedScene != GameScenes.SPACECENTER) { HighLogic.LoadScene(GameScenes.SPACECENTER); yield return AiWaitScene(GameScenes.SPACECENTER, "ksc"); }
                 if (aiTimedOut) yield break;
@@ -364,10 +393,11 @@ public partial class ShipyardDevDriver
             string first = EditorLogic.fetch.launchSiteName;
             var sites = PadItems(ctl, true).Select(i => PadSite(i)).ToList();
             L(M + ": " + f + " picker sites [" + string.Join(", ", sites.ToArray()) + "], current " + first + ", valid [" + string.Join(", ", EditorDriver.ValidLaunchSites.ToArray()) + "]");
-            var order = sites.Where(x => x != first).ToList();
+            var order = sites.Where(x => x != first && OnlySite(x)).ToList();
             if (!order.Any()) { L(M + ": only one site in the picker"); yield break; }
             order.Add(first);
             Vector3 rootPos = root != null ? root.transform.position : Vector3.zero;
+            RecordEditorView(M, first, root);
             foreach (var site in order)
             {
                 // Hover the picker so it slides open, then click the site's toggle.
@@ -417,6 +447,7 @@ public partial class ShipyardDevDriver
                 L(M + ": " + site + " editor root pos " + (root ? root.transform.position.ToString("F2") + " rot " + root.transform.rotation.eulerAngles.ToString("F1") : "none"));
                 Check(root == null || (root.transform.position - rootPos).magnitude < 0.01f, M + ": the root part stays on the editor floor at " + site + " (" + (root ? root.transform.position.ToString() : "none") + ")");
                 Shot("ai-" + f + "-site-" + site + "-final");
+                RecordEditorView(M, site, root);
                 yield return Wait(1, "shot");
                 yield return AiDiag(f + "-" + site);
                 AiSiteDump(f + "-" + site, site);
@@ -424,6 +455,35 @@ public partial class ShipyardDevDriver
         }
 
         /// <summary>Launch site model state: its PQSCity/PQSCity2, transform, and every renderer's material, shader, main texture and light state.</summary>
+        struct EditorView { public Vector3 rel; public Quaternion rot; public float fov; public float m02, m12; public Vector3 rootScreen; public float rootUp; }
+        static readonly System.Collections.Generic.Dictionary<string, EditorView> editorViews = new System.Collections.Generic.Dictionary<string, EditorView>();
+        static Transform SpawnOf(string site)
+        {
+            var fac = PSystemSetup.Instance.GetSpaceCenterFacility(site); var fsp = fac?.GetSpawnPoint(site);
+            if (fsp != null) return fsp.GetSpawnPointTransform();
+            return PSystemSetup.Instance.GetLaunchSite(site)?.GetSpawnPoint(site)?.GetSpawnPointTransform();
+        }
+        /// <summary>The world camera pose relative to the spawn transform while the editor shows the site, and the root part's
+        /// screen point and height in spawn axes; logs the root's horizontal offset from the spawn axis (must be 0).</summary>
+        void RecordEditorView(string M, string site, Part root)
+        {
+            var sp = SpawnOf(site); var fc = FlightCamera.fetch;
+            if (sp == null || fc == null || root == null) return;
+            var ecam = EditorCamera.Instance != null ? EditorCamera.Instance.cam : Camera.main;
+            var inv = Quaternion.Inverse(sp.rotation);
+            // Where the root part appears in the world: the world camera is spawn * (editor camera rel floor), so the root's
+            // world-equivalent point is the world camera's view of the editor camera's view of the root.
+            var rootView = ecam.transform.InverseTransformPoint(root.transform.position);
+            var rootWorld = fc.transform.TransformPoint(rootView);
+            var rel = inv * (rootWorld - sp.position);
+            editorViews[site] = new EditorView { rel = inv * (fc.transform.position - sp.position), rot = inv * fc.transform.rotation, fov = fc.cameras[0].fieldOfView, m02 = ecam.projectionMatrix.m02, m12 = ecam.projectionMatrix.m12, rootScreen = ecam.WorldToScreenPoint(root.transform.position), rootUp = rel.y };
+            L(M + ": " + site + " editor root in spawn coords " + rel.ToString("F2") + " (horizontal offset " + new Vector2(rel.x, rel.z).magnitude.ToString("F2") + " m)");
+        }
+
+        /// <summary>Dev flag file "shipyard-dev-immersive-sites": comma-separated site names; refs and switches only to those.</summary>
+        static string[] SiteFilter() { var f = Path.Combine(KSPUtil.ApplicationRootPath, "shipyard-dev-immersive-sites"); return File.Exists(f) ? File.ReadAllText(f).Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray() : null; }
+        static bool OnlySite(string s) { var f = SiteFilter(); return f == null || f.Contains(s); }
+
         void AiSiteDump(string tag, string site)
         {
             var ls = PSystemSetup.Instance.GetLaunchSite(site);
@@ -434,6 +494,16 @@ public partial class ShipyardDevDriver
                );
             if (ls.pqsCity2 != null) L("AI site " + tag + ": pqsCity2 lat " + ls.pqsCity2.lat + " lon " + ls.pqsCity2.lon + " alt " + ls.pqsCity2.alt + " up " + ls.pqsCity2.up + " rot " + ls.pqsCity2.rotation);
             if (city == null) return;
+            var spx = ls.GetSpawnPoint(site)?.GetSpawnPointTransform();
+            if (spx != null)
+            {
+                L("AI site " + tag + ": spawn " + PathOf(spx) + " pos " + spx.position.ToString("F2") + " rot " + spx.rotation.eulerAngles.ToString("F1") + " city rot " + city.transform.rotation.eulerAngles.ToString("F1")
+                    + " city in spawn coords " + (Quaternion.Inverse(spx.rotation) * (city.transform.position - spx.position)).ToString("F2"));
+                foreach (var r in city.GetComponentsInChildren<Renderer>(false))
+                    if (r.name == "grid") L("AI site " + tag + ": pad grid centre in spawn coords " + (Quaternion.Inverse(spx.rotation) * (r.bounds.center - spx.position)).ToString("F2"));
+                var el = EditorLogic.fetch; var rp = el != null && el.ship != null && el.ship.parts.Count > 0 ? el.ship.parts[0] : null;
+                if (rp != null && EditorBounds.Instance != null) L("AI site " + tag + ": editor root rel editor origin " + (rp.transform.position - new Vector3(0, EditorBounds.Instance.constructionBounds.min.y, 0)).ToString("F2"));
+            }
             int n = 0;
             foreach (var r in city.GetComponentsInChildren<Renderer>(true))
             {

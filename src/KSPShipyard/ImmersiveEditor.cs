@@ -341,9 +341,19 @@ namespace KSPShipyard
             var frame = SiteFrame();
             t.position = spawn.position + frame * rel;
             t.rotation = frame * editorCam.transform.rotation;
-            foreach (var c in flightCams) c.fieldOfView = editorCam.fieldOfView;
+            // The editor camera's projection is off-centre (the view centre sits right of the screen centre, clear of the parts
+            // panel): the flight cameras take the same lens shift, or the world is drawn shifted sideways under the craft.
+            var ep = editorCam.projectionMatrix;
+            foreach (var c in flightCams)
+            {
+                c.fieldOfView = editorCam.fieldOfView;
+                c.ResetProjectionMatrix();
+                var pm = c.projectionMatrix; pm.m02 = ep.m02; pm.m12 = ep.m12; c.projectionMatrix = pm;
+            }
             if (flightCams.Length > 0) { editorCam.nearClipPlane = flightCams[0].nearClipPlane; editorCam.farClipPlane = flightCams[0].farClipPlane; }
+            if (!loggedShift) { loggedShift = true; ImmersiveEditor.Log($"editor camera lens shift m02 {ep.m02:F4} m12 {ep.m12:F4}; flight cameras follow"); }
         }
+        private bool loggedShift;
 
         /// <summary>Editor axes to world exactly as a stock launch: ShipConstruction.PutShipToGround rotates the craft (built in
         /// editor axes, editor origin on the spawn point) by the spawn transform's rotation.</summary>
@@ -359,7 +369,7 @@ namespace KSPShipyard
             RenderSettings.fog = savedFog; RenderSettings.skybox = savedSkybox; RenderSettings.sun = savedSun;
             ImmersiveEditor.Active = false;
             if (flightCams != null) for (int i = 0; i < flightCams.Length; i++) if (flightCams[i] != null) flightCams[i].cullingMask = flightMasks[i];
-            if (flightCams != null) for (int i = 0; i < flightCams.Length; i++) if (flightCams[i] != null) flightCams[i].depth = flightDepth + i;
+            if (flightCams != null) for (int i = 0; i < flightCams.Length; i++) if (flightCams[i] != null) { flightCams[i].depth = flightDepth + i; flightCams[i].ResetProjectionMatrix(); }
             if (sceneryCam != null) sceneryCam.enabled = true;
             if (editorCam != null) { editorCam.clearFlags = editorClear; editorCam.cullingMask = editorMask; editorCam.nearClipPlane = editorNear; editorCam.farClipPlane = editorFar; }
             FlightCamera.fetch?.SetDefaultFoV();
