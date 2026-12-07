@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.0
+
+- Always-immersive VAB/SPH (setting `alwaysImmersive`, off by default): the stock editor shows the live world at the
+  selected launch site (terrain, KSC buildings, the pad or runway, sky, sun and visual mods such as Scatterer, EVE and
+  Parallax) instead of the VAB/SPH building. Parts are lit by the Sun like the scenery. The stock launch-site picker
+  and the VAB/SPH switch move the world to the new site; New, Load, Save and Exit work as stock.
+- Construction flags and craft launch sites: a new *Construction Flag* part (a placeholder model) and every part with a
+  built-in build area (Sterling, Keridian Dynamics and Spacedocks Redeployed pads and docks) can be a launch site. Pick
+  *Editor: VAB / SPH* in its part menu; in SPH mode an arrow shows forward. A site whose build area was valid the last
+  time its vessel was loaded appears in the editor's launch-site list, and the editor floor stands on it.
+- Launching from a craft site: the launch costs the craft's resources, taken from the site vessel (refused with a
+  message if it is short), and the craft is crewed from the kerbals at the site. Ground craft are set down on the site
+  as stock does; at orbital sites launch clamps are left off and cost nothing.
+- Fixed the Crater mobile launch pad ending up beside or below its deck: it is set down once the terrain is under its
+  legs.
+- Game time is held while the immersive editor is open.
+- The stock editor camera limits are kept, also with WASD Editor Camera (Continued) toggled.
+- Refit from an occupied launch site: the stock "launch site not clear" dialog has a *Refit* button that brings the
+  vessel on the site into the editor (refit rules as for docked ships); launching replaces that vessel. The dialog also
+  appears when you switch the editor to an occupied site.
+
 ## 0.1.30
 
 - Flood marker: the space may now be up to 250 m across (`floodMaxSize`, was 40 m). This is the user's decision and
