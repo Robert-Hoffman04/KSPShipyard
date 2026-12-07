@@ -582,3 +582,12 @@ Design:
   launched craft appears at the site with the editor floor on the site part's transform.
 - **First milestone:** the flag part, the site behaviour on build-area parts, persisted validity, the dropdown entries and the
   editor opening at the site. Launching from these sites can follow in a later milestone.
+
+## 17. Refit from an occupied stock launch site (approved by the user, 2026-12-07)
+
+> "When you attempt to launch something on a stock pad, while an existing craft is already there, it can detect it and
+> gives the option to recover or something else. I want the option to Refit there as well which brings it into the editor"
+
+- The stock "launch site not clear" dialog gets a **Refit** button beside its stock options.
+- Refit brings the vessel occupying the site into the editor, using the §14 refit rules.
+- Launching the refitted craft replaces that vessel. It never duplicates it.
