@@ -193,15 +193,19 @@ namespace KSPShipyard
         }
     }
 
-    [KSPAddon(KSPAddon.Startup.Instantly, true)]
+    [KSPAddon(KSPAddon.Startup.MainMenu, true)]
     internal class SiteRefitEvents : MonoBehaviour
     {
+        // KSP's EventData needs delegates with a target (its EvtDelegate reads evt.Target): instance methods, not static ones.
         private void Awake()
         {
             DontDestroyOnLoad(this);
-            GameEvents.onEditorLoad.Add(SiteRefit.OnEditorLoad);
-            GameEvents.onGameSceneLoadRequested.Add(_ => SiteRefit.Clear());
+            GameEvents.onEditorLoad.Add(OnEditorLoad);
+            GameEvents.onGameSceneLoadRequested.Add(OnSceneLoad);
         }
+
+        private void OnEditorLoad(ShipConstruct s, CraftBrowserDialog.LoadType t) => SiteRefit.OnEditorLoad(s, t);
+        private void OnSceneLoad(GameScenes s) { if (SiteRefit.Site != null) Debug.Log("[KSPShipyard] site refit: scene change, refit dropped"); SiteRefit.Clear(); }
     }
 
     /// <summary>Adds the Refit button to the stock pre-flight "launch site not clear" dialog (PreFlightCheck's TestWarning).</summary>
