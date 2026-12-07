@@ -22,6 +22,7 @@ namespace KSPShipyard
         /// <summary>The kerbals aboard the construction vessel of the open design view.</summary>
         internal static List<ProtoCrewMember> YardCrew()
         {
+            if (CraftSiteLaunch.AtCraftSite) return CraftSiteLaunch.SiteCrew();
             var v = DesignSession.Instance?.Port?.vessel ?? EditorHost.Port?.vessel;
             return v != null ? v.GetVesselCrew().Where(c => c != null).ToList() : new List<ProtoCrewMember>();
         }
@@ -96,7 +97,7 @@ namespace KSPShipyard
         {
             private static bool Prefix(ConfigNode vesselNode, ref VesselCrewManifest __result)
             {
-                if (!EditorHost.Hosting || vesselNode == null) return true;
+                if (!(EditorHost.Hosting || CraftSiteLaunch.AtCraftSite) || vesselNode == null) return true;
                 __result = VesselCrewManifest.FromConfigNode(vesselNode);
                 return false;
             }
@@ -111,7 +112,7 @@ namespace KSPShipyard
         {
             private static bool Prefix(BaseCrewAssignmentDialog __instance, VesselCrewManifest manifest)
             {
-                if (!EditorHost.Hosting || manifest == null) return true;
+                if (!(EditorHost.Hosting || CraftSiteLaunch.AtCraftSite) || manifest == null) return true;
                 __instance.scrollListAvail.Clear(true);
                 foreach (var c in YardCrew())
                     if (!manifest.Contains(c)) addAvail.Invoke(__instance, new object[] { c, null, CrewListItem.ButtonTypes.V });

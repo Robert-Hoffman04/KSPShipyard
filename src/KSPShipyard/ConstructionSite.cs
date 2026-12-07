@@ -347,27 +347,4 @@ namespace KSPShipyard
                 if (CraftSites.IsSite(n)) add.Invoke(__instance, new object[] { n, CraftSites.DisplayName(n) });
         }
     }
-
-    /// <summary>Launching from a craft site is a later milestone (PLAN §16): stock would launch at an unknown site.</summary>
-    [HarmonyPatch(typeof(EditorLogic), nameof(EditorLogic.launchVessel), new Type[0])]
-    internal static class LaunchVesselCraftSite
-    {
-        private static bool Prefix(EditorLogic __instance)
-        {
-            if (!CraftSites.IsSite(__instance.launchSiteName)) return true;
-            ScreenMessages.PostScreenMessage("Launching from a craft site is not available yet.", 5f);
-            return false;
-        }
-    }
-
-    [HarmonyPatch(typeof(EditorLogic), nameof(EditorLogic.launchVessel), new[] { typeof(string) })]
-    internal static class LaunchVesselSiteCraftSite
-    {
-        private static bool Prefix(string siteName)
-        {
-            if (!CraftSites.IsSite(siteName)) return true;
-            ScreenMessages.PostScreenMessage("Launching from a craft site is not available yet.", 5f);
-            return false;
-        }
-    }
 }
