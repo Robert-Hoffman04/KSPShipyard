@@ -186,6 +186,9 @@ namespace KSPShipyard
             var ship = new ShipConstruct();
             if (!ship.LoadShip(p.Craft)) { Fail(p, "the craft did not load"); yield break; }
             ship.shipName = p.ShipName;
+            if (DevStripClamps)
+                foreach (var q in ship.parts.Where(q => q.FindModuleImplementing<LaunchClamp>() != null && q.parent != null).ToList())
+                { q.parent.children.Remove(q); q.parent.attachNodes.ForEach(n => { if (n.attachedPart == q) n.attachedPart = null; }); ship.parts.Remove(q); Object.Destroy(q.gameObject); Log("dev: clamp " + q.partInfo.name + " removed"); }
             ModuleBuildPad.SiteFrameOf(sitePart, out var fp, out var fr);
             float lowest = float.MaxValue;
             foreach (var q in ship.parts)
@@ -201,6 +204,33 @@ namespace KSPShipyard
             Vector3 RootPos() => sitePart.transform.TransformPoint(fp) + sitePart.transform.rotation * fr * rootLocal.position;
             Quaternion RootRot() => sitePart.transform.rotation * fr * rootLocal.rotation;
             root.transform.SetPositionAndRotation(RootPos(), RootRot());   // the other parts are its children until assembly
+            if (p.Landed)
+            {
+                // The pad's own colliders (deck, rim) may stand above the frame point: raise the craft until no collider bottom
+                // under it is below the site's surface straight beneath it, plus the clearance.
+                Physics.SyncTransforms();
+                var up = (sitePart.transform.rotation * fr) * Vector3.up;
+                float raise = 0;
+                foreach (var q in ship.parts)
+                    foreach (var c in q.GetComponentsInChildren<Collider>())
+                    {
+                        if (!c.enabled || c.isTrigger || c.gameObject.layer == 21) continue;
+                        var b = c.bounds;
+                        for (int i = 0; i < 5; i++)
+                        {
+                            var pt = b.center + (i == 0 ? Vector3.zero : Vector3.ProjectOnPlane(new Vector3((i & 1) * 2 - 1, 0, (i & 2) - 1), up).normalized * b.extents.magnitude * 0.5f);
+                            float bottom = Vector3.Dot(pt - b.center, up) - Vector3.Dot(b.extents, new Vector3(Mathf.Abs(up.x), Mathf.Abs(up.y), Mathf.Abs(up.z)));
+                            foreach (var h in Physics.RaycastAll(pt + up * 100f, -up, 200f, ~0, QueryTriggerInteraction.Ignore))
+                            {
+                                var hp = FlightGlobals.GetPartUpwardsCached(h.collider.gameObject);
+                                if (hp == null || hp.vessel != site) continue;
+                                raise = Mathf.Max(raise, Vector3.Dot(h.point - b.center, up) - bottom);
+                            }
+                        }
+                    }
+                if (raise > 0) { rootLocal.position += Vector3.up * (raise + GroundClearance); root.transform.SetPositionAndRotation(RootPos(), RootRot()); }
+                Log($"raised {raise:F2} m above the site's colliders under the craft");
+            }
             var od = root.gameObject.GetComponent<OrbitDriver>() ?? root.gameObject.AddComponent<OrbitDriver>();
             od.orbit = new Orbit(site.orbit);
             Log($"'{p.ShipName}': {ship.parts.Count} part(s), lowest {lowest:F2} floor {p.FloorY:F2} lift {lift:F2}; frame at {sitePart.transform.TransformPoint(fp)} up {(sitePart.transform.rotation * fr) * Vector3.up}");
@@ -211,6 +241,12 @@ namespace KSPShipyard
                 true, !p.Landed, true, false, null, false, false });
             var nv = root.GetComponent<Vessel>();
             od.vessel = nv;
+            Watch(nv, site);
+            IgnoreSite(nv, site);
+            {
+                var bodyUp = (nv.rootPart.transform.position - site.mainBody.position).normalized;
+                Log($"root up {nv.rootPart.transform.up} body up {(Vector3)bodyUp} angle {Vector3.Angle(nv.rootPart.transform.up, bodyUp):F1}; frame up angle {Vector3.Angle((sitePart.transform.rotation * fr) * Vector3.up, bodyUp):F1}; root {Vector3.Dot(nv.rootPart.transform.position - sitePart.transform.TransformPoint(fp), (sitePart.transform.rotation * fr) * Vector3.up):F2} m above the frame; site collider top {SiteTop(site, (sitePart.transform.rotation * fr) * Vector3.up, sitePart.transform.TransformPoint(fp)):F2} m");
+            }
             if (!p.Landed) FlightGlobals.ForceSetActiveVessel(nv);
             void SetCraftOrbit(OrbitDriver.UpdateMode mode)
             {
@@ -242,7 +278,7 @@ namespace KSPShipyard
                     for (float t2 = Time.realtimeSinceStartup; Time.realtimeSinceStartup - t2 < 20; )
                     {
                         bool started = nv.parts.All(q => q.started);
-                        nv.SetRotation(RootRot(), false);
+                        nv.SetRotation(RootRot(), true);
                         nv.SetPosition(RootPos(), true);
                         SetCraftOrbit(OrbitDriver.UpdateMode.UPDATE);
                         if (started) break;
@@ -275,6 +311,47 @@ namespace KSPShipyard
             if (moved > 0) { Vessel.CrewWasModified(nv); nv.DespawnCrew(); yield return null; nv.SpawnCrew(); }
             Log($"crew moved from '{site.vesselName}': {moved} ({string.Join(", ", nv.GetVesselCrew().Select(c => c.name).ToArray())}); site keeps {string.Join(", ", site.GetVesselCrew().Select(c => c.name).ToArray())}");
             ScreenMessages.PostScreenMessage(Loc.T("#KSPShipyard_SiteLaunchCharged", p.SiteDisplay, Amounts(taken)), 6f, ScreenMessageStyle.UPPER_CENTER);
+        }
+
+        public static bool DevStripClamps;
+
+        /// <summary>Craft colliders that overlap (or touch) the site's ignore each other, as ShipyardSpawner.IgnoreOverlaps does
+        /// within one vessel: a craft built in the site's frame may sit in its colliders at the spawn.</summary>
+        private static void IgnoreSite(Vessel nv, Vessel site)
+        {
+            Physics.SyncTransforms();
+            var siteCols = site.parts.SelectMany(q => q.GetComponentsInChildren<Collider>()).Where(c => c.enabled && !c.isTrigger).ToList();
+            int n = 0; var names = new HashSet<string>();
+            foreach (var q in nv.parts) foreach (var c in q.GetComponentsInChildren<Collider>())
+            {
+                if (!c.enabled || c.isTrigger) continue;
+                var b = c.bounds; b.Expand(0.1f);
+                foreach (var o in siteCols)
+                    if (b.Intersects(o.bounds) && !Physics.GetIgnoreCollision(c, o)) { Physics.IgnoreCollision(c, o, true); n++; if (names.Count < 8) names.Add(q.partInfo.name + " x " + FlightGlobals.GetPartUpwardsCached(o.gameObject)?.partInfo?.name); }
+            }
+            Log($"collision ignores with the site: {n} overlapping pair(s){(names.Count > 0 ? ": " + string.Join("; ", names.ToArray()) : "")}");
+        }
+
+        private static float SiteTop(Vessel site, Vector3 up, Vector3 origin)
+        {
+            float top = float.MinValue;
+            foreach (var q in site.parts) foreach (var c in q.GetComponentsInChildren<Collider>())
+                if (c.enabled && !c.isTrigger) { var b = c.bounds; for (int i = 0; i < 8; i++) { var v = b.center + Vector3.Scale(b.extents, new Vector3((i & 1) * 2 - 1, (i & 2) - 1, (i & 4) / 2 - 1)); top = Mathf.Max(top, Vector3.Dot(v - origin, up)); } }
+            return top;
+        }
+
+        /// <summary>Logs the first part deaths, joint breaks and collisions of the new craft (where it comes apart).</summary>
+        private static void Watch(Vessel nv, Vessel site)
+        {
+            int n = 0; float t0 = Time.time;
+            var craft = new HashSet<Part>(nv.parts);
+            EventData<Part>.OnEvent die = null; EventData<PartJoint, float>.OnEvent brk = null; EventData<EventReport>.OnEvent col = null;
+            void Done() { GameEvents.onPartDie.Remove(die); GameEvents.onPartJointBreak.Remove(brk); GameEvents.onCollision.Remove(col); GameEvents.onCrash.Remove(col); GameEvents.onOverheat.Remove(col); }
+            bool Count() { if (++n > 25 || Time.time - t0 > 30) { Done(); return false; } return true; }
+            die = q => { if (craft.Contains(q) && Count()) Log($"dev: t+{Time.time - t0:F2} part died {q.partInfo?.name} ({q.vessel?.vesselName})"); };
+            brk = (j, f) => { if (j != null && (craft.Contains(j.Child) || craft.Contains(j.Parent)) && Count()) Log($"dev: t+{Time.time - t0:F2} joint broke {j.Child?.partInfo?.name} - {j.Parent?.partInfo?.name} force {f:F0}"); };
+            col = r => { if (r != null && r.origin != null && craft.Contains(r.origin) && Count()) Log($"dev: t+{Time.time - t0:F2} {r.eventType} {r.origin.partInfo?.name} with {r.other} {r.msg}"); };
+            GameEvents.onPartDie.Add(die); GameEvents.onPartJointBreak.Add(brk); GameEvents.onCollision.Add(col); GameEvents.onCrash.Add(col); GameEvents.onOverheat.Add(col);
         }
 
         private static void Fail(Pending p, string why)

@@ -91,6 +91,9 @@ public partial class ShipyardDevDriver
             stockEditorVisit = true;
             yield return Wait(3, "ksc");
 
+            CraftSiteLaunch.DevStripClamps = File.Exists(Path.Combine(root, "shipyard-dev-site-noclamps"));
+            bool quick = File.Exists(Path.Combine(root, "shipyard-dev-site-quick"));
+            if (!quick) {
             // ---- stock pad: stock funds and the stock crew assignment.
             Step(M + " stock");
             yield return StOpen(Object.FindObjectOfType<VehicleAssemblyBuilding>(), M + " VAB (stock)");
@@ -148,10 +151,11 @@ public partial class ShipyardDevDriver
                 L(M + ": flag resources " + SlStr(SlHave(flag.vessel)));
             }
             yield return StToKsc();
+            }
 
             string[] want = { "Kerbin Ship Yard", "Minimus Launch Pad", "Flag Site" };
             string[] tags = { "sl-dock", "sl-pad", "sl-flag" };
-            for (int i = 0; i < want.Length; i++)
+            for (int i = 0; i < (quick ? 2 : want.Length); i++)
             {
                 Step(M + " " + want[i]);
                 yield return StOpen(Object.FindObjectOfType<VehicleAssemblyBuilding>(), M + " VAB " + want[i]);
