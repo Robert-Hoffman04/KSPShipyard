@@ -9,8 +9,9 @@ namespace KSPShipyard
 {
     /// <summary>
     /// PLAN §16: a craft launch site. On the Construction Flag part, and added by ModuleManager to every part with built-in
-    /// build areas (ModuleBuildPad). Its transform is the editor floor origin and orientation (part up = editor up, part +Z =
-    /// the SPH's forward, editor +Z). Whenever its vessel is loaded it records whether the vessel's build area is valid; that
+    /// build areas (ModuleBuildPad). The editor floor origin and orientation: on a pad part its build area's frame
+    /// (ModuleBuildPad.SiteFrame: floor of the area, up = the build direction); on the flag the part itself (part up = editor
+    /// up, part +Z = the SPH's forward, editor +Z). Whenever its vessel is loaded it records whether the vessel's build area is valid; that
     /// result is saved with the part, and the stock editor launch-site list offers the site while it is valid.
     /// </summary>
     public class ModuleConstructionSite : PartModule
@@ -41,10 +42,13 @@ namespace KSPShipyard
             bool want = IsSph && (HighLogic.LoadedSceneIsFlight || HighLogic.LoadedSceneIsEditor);
             if (want && arrow == null)
             {
-                // The SPH's forward: the part's +Z, along the floor 0.6 m up (BuildAreaVisual's sideways arrow).
+                // The SPH's forward: the site frame's +Z, along the floor 0.6 m up (BuildAreaVisual's sideways arrow).
                 arrow = BuildAreaVisual.CreateUpArrow(true);
                 arrow.name = "KSPShipyard site forward arrow";
                 arrow.transform.SetParent(part.transform, false);
+                ModuleBuildPad.SiteFrameOf(part, out var fp, out var fr);
+                arrow.transform.localPosition = fp;
+                arrow.transform.localRotation = fr;
             }
             else if (!want && arrow != null) { BuildAreaVisual.Destroy(arrow); arrow = null; }
         }
@@ -230,8 +234,10 @@ namespace KSPShipyard
             }
             var t = anchor.transform;
             t.SetParent(body.bodyTransform, true);
-            t.position = (Vector3)vpos + vrot * s.Part.position;
-            t.rotation = vrot * s.Part.rotation;
+            ModuleBuildPad.SiteFrameOf(s.Part.partInfo?.partPrefab, out var fp, out var fr);
+            var prot = vrot * s.Part.rotation;
+            t.position = (Vector3)vpos + vrot * s.Part.position + prot * fp;
+            t.rotation = prot * fr;
             if (modelFor != name || vesselModel == null) BuildVesselModel(s);
             vesselModel.transform.SetParent(body.bodyTransform, true);
             vesselModel.transform.position = vpos;

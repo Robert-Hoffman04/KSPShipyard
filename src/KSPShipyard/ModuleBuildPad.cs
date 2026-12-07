@@ -91,6 +91,43 @@ namespace KSPShipyard
             }
         }
 
+        /// <summary>PLAN §16: the craft-site frame of this pad's build area, in its part's frame: the editor floor origin and
+        /// orientation (rotation * up = the build direction, rotation * forward = the editor's +Z). The areas are in the model
+        /// frame: a flat area (a ground pad's surface) builds up along the model's +Y; a volume (a dock's space between its
+        /// rings or arms) builds along its longest model axis, towards +. The floor is the area's centre across that axis at its
+        /// lowest point along it, so the craft stands inside the area like on a stock pad. Works on the part prefab (unloaded
+        /// sites): areas tied to a part-switch transform are used only when the part has no unconditional area.</summary>
+        public bool SiteFrame(out Vector3 localPosition, out Quaternion localRotation)
+        {
+            localPosition = Vector3.zero; localRotation = Quaternion.identity;
+            if (parsed == null) ParseAreas();
+            var src = parsed.FindAll(a => a.Transform == null);
+            if (src.Count == 0) src = parsed;
+            var pts = new List<Vector3>();
+            foreach (var a in src) pts.AddRange(a.Points);
+            if (pts.Count == 0) return false;
+            Vector3 lo = pts[0], hi = pts[0];
+            foreach (var p in pts) { lo = Vector3.Min(lo, p); hi = Vector3.Max(hi, p); }
+            var size = hi - lo;
+            int axis = 1;
+            if (size.y > 0.01f) { if (size.x > size[axis]) axis = 0; if (size.z > size[axis]) axis = 2; }
+            var up = Vector3.zero; up[axis] = 1;
+            var fwd = axis == 1 ? Vector3.forward : Vector3.up;
+            var floor = (lo + hi) / 2; floor[axis] = lo[axis];
+            var m = part.transform.Find("model") ?? part.transform;
+            localPosition = part.transform.InverseTransformPoint(m.TransformPoint(floor));
+            localRotation = Quaternion.Inverse(part.transform.rotation) * m.rotation * Quaternion.LookRotation(fwd, up);
+            return true;
+        }
+
+        /// <summary>The craft-site frame of a part (prefab or live) in its part frame: its build pad's area frame, else the
+        /// part itself (the Construction Flag: floor at the flag, up = its up, forward = its +Z arrow).</summary>
+        public static void SiteFrameOf(Part p, out Vector3 localPosition, out Quaternion localRotation)
+        {
+            var pad = p != null ? p.FindModuleImplementing<ModuleBuildPad>() : null;
+            if (pad == null || !pad.SiteFrame(out localPosition, out localRotation)) { localPosition = Vector3.zero; localRotation = Quaternion.identity; }
+        }
+
         public override string GetInfo() => Localizer.Format(padType == "Orbital" ? "#KSPShipyard_DockInfo" : "#KSPShipyard_PadInfo");
     }
 }
