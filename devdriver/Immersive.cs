@@ -464,10 +464,35 @@ public partial class ShipyardDevDriver
                 var pod = PartLoader.getPartInfoByName(f == EditorFacility.VAB ? "mk1pod.v2" : "Mark1Cockpit");
                 if (pod != null)
                 {
-                    EditorLogic.fetch.SpawnPart(pod);
+                    // Real click on the part's icon in the part list picks it up (stock), then the cursor carries it.
+                    KSP.UI.Screens.EditorPartIcon icon = null;
+                    for (float ti = Time.realtimeSinceStartup; icon == null && Time.realtimeSinceStartup - ti < 20;)
+                    {
+                        icon = KSP.UI.Screens.EditorPartList.Instance != null ? KSP.UI.Screens.EditorPartList.Instance.GetComponentsInChildren<KSP.UI.Screens.EditorPartIcon>().FirstOrDefault(i => i.partInfo == pod && i.gameObject.activeInHierarchy) : null;
+                        yield return null;
+                    }
+                    if (icon != null) { yield return OsClick(ScreenCenter(icon.gameObject), false); }
+                    else { L(M + ": no icon for " + pod.name + ", SpawnPart"); EditorLogic.fetch.SpawnPart(pod); }
+                    MoveCursor(new Vector2(Screen.width * 0.45f, Screen.height * 0.45f));
+                    yield return Wait(1, "part held");
+                    MoveCursor(new Vector2(Screen.width * 0.55f, Screen.height * 0.5f));
                     yield return Wait(1, "part held");
                     var held = EditorLogic.SelectedPart;
-                    L(M + ": held part " + (held ? held.name : "none"));
+                    if (held == null && EditorLogic.RootPart != null && icon != null)
+                    {
+                        // The click's release dropped the first part as root; a second real click picks up a new part to carry.
+                        L(M + ": first click placed the root; picking up a second " + pod.name);
+                        yield return OsClick(ScreenCenter(icon.gameObject), false);
+                        MoveCursor(new Vector2(Screen.width * 0.45f, Screen.height * 0.45f));
+                        yield return Wait(1, "part held");
+                        MoveCursor(new Vector2(Screen.width * 0.7f, Screen.height * 0.4f));
+                        yield return Wait(1, "part held");
+                        held = EditorLogic.SelectedPart;
+                    }
+                    L(M + ": held part " + (held ? held.name + " layer " + held.gameObject.layer : "none") + " (icon click " + (icon != null) + ")");
+                    Check(held != null && icon != null, M + ": a real click on the part list icon holds the part");
+                    Shot("ai-" + f + "-1b-held");
+                    yield return Wait(1, "shot");
                     if (held != null)
                     {
                         // Drop it as root with a real click in the middle of the screen.

@@ -144,7 +144,9 @@ namespace KSPShipyard
         }
         // Layers: 0 parts, 15 local scenery (terrain, KSC), 9 atmosphere, 10 scaled scenery, 18 skybox, 23 sun flare.
         private const int WorldLayers = (1 << 15) | (1 << 9) | (1 << 10) | (1 << 18) | (1 << 23);
-        private const int PartLayers = 1 << 0;
+        // Layer 0: placed parts; layer 1 (TransparentFX): the held part (EditorLogic sets selectedPart to layer 1 while it is
+        // dragged). The flight cameras must draw neither, or the part shows a second time in world coordinates.
+        private const int PartLayers = (1 << 0) | (1 << 1);
 
         private Camera editorCam;
         private CameraClearFlags editorClear;
