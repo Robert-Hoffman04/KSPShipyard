@@ -123,8 +123,30 @@ public partial class ShipyardDevDriver
                 FlightDriver.StartWithNewLaunch(craft, "Squad/Flags/default", site, new VesselCrewManifest());
                 yield return AiWaitScene(GameScenes.FLIGHT, "ref-" + site);
                 if (aiTimedOut) yield break;
-                yield return Wait(12, "flight settles");
+                // Flight really ready: vessel loaded and unpacked, the loading screen gone, Scatterer/Parallax ready, then 30
+                // calm frames. CHECK-FAILED + shot after 30 s.
+                float tr = Time.realtimeSinceStartup; int calm = 0; string why = "";
+                while (Time.realtimeSinceStartup - tr < 30)
+                {
+                    yield return null;
+                    var av = FlightGlobals.ActiveVessel;
+                    bool mods = ImmersiveVisualMods.ModsReady(out string ms);
+                    bool cover = LoadingCoverShown();
+                    bool ok = FlightGlobals.ready && av != null && av.loaded && !av.packed && !cover && mods;
+                    why = "ready " + FlightGlobals.ready + " vessel " + (av != null) + " unpacked " + (av != null && !av.packed) + " cover " + cover + " " + ms;
+                    calm = ok && Time.unscaledDeltaTime < 0.3f ? calm + 1 : 0;
+                    if (calm >= 30) break;
+                }
+                Check(calm >= 30, "AI ref " + site + ": flight ready within 30 s (" + (Time.realtimeSinceStartup - tr).ToString("F1") + " s; " + why + ")");
+                if (calm < 30) Shot("ai-ref-" + site + "-notready");
                 var v = FlightGlobals.ActiveVessel;
+                var spt = KSPShipyard.ImmersiveEditorWorld.SpawnTransform(site);
+                if (v != null && spt != null)
+                {
+                    var rp = Quaternion.Inverse(spt.rotation) * (v.rootPart.transform.position - spt.position);
+                    var rr = (Quaternion.Inverse(spt.rotation) * v.rootPart.transform.rotation).eulerAngles;
+                    L("AI ref " + site + ": root part in spawn-transform coordinates pos " + rp.ToString("F2") + " rot " + rr.ToString("F1"));
+                }
                 L("AI ref " + site + ": vessel " + (v ? v.vesselName + " lat " + v.latitude.ToString("F4") + " lon " + v.longitude.ToString("F4") + " alt " + v.altitude.ToString("F1") + " landedAt " + v.landedAt : "none"));
                 Shot("ai-ref-" + site + "-flight");
                 yield return Wait(1, "shot");
@@ -137,6 +159,32 @@ public partial class ShipyardDevDriver
             ImmersiveEditor.Enabled = true;
         }
 
+        static bool LoadingCoverShown()
+        {
+            var inst = HarmonyLib.AccessTools.Field(typeof(LoadingBufferMask), "Instance")?.GetValue(null) as LoadingBufferMask;
+            if (inst == null || !inst.gameObject.activeInHierarchy) return false;
+            var cgs = inst.GetComponentsInChildren<CanvasGroup>(false);
+            if (cgs.Length > 0) return cgs.Any(c => c.alpha > 0.01f);
+            return inst.GetComponentsInChildren<UnityEngine.UI.Graphic>(false).Any(g => g.enabled && g.color.a > 0.01f);
+        }
+
+        /// <summary>Stock discovery for the launch sites that need a point-of-interest visit (LaunchSite.requiresPOIVisit,
+        /// EditorDriver checks ProgressTracking.NodeComplete(poiName)): completes that progress node, as reaching it would.</summary>
+        void AiUnlockSites()
+        {
+            foreach (var ls in PSystemSetup.Instance.LaunchSites)
+            {
+                string st = ls.requiresPOIVisit ? (ProgressTracking.Instance != null && ProgressTracking.Instance.NodeComplete(ls.poiName) ? "discovered" : "locked") : "open";
+                L("AI sites: '" + ls.name + "' facility " + ls.editorFacility + " poi '" + ls.poiName + "' " + st);
+                if (st != "locked") continue;
+                var node = ProgressTracking.Instance.FindNode(ls.poiName);
+                if (node == null) { L("AI sites: no progress node " + ls.poiName); continue; }
+                node.Complete();
+                L("AI sites: '" + ls.name + "' unlocked (" + ls.poiName + " complete " + ProgressTracking.Instance.NodeComplete(ls.poiName) + ")");
+            }
+            GamePersistence.SaveGame("persistent", HighLogic.SaveFolder, SaveMode.OVERWRITE);
+        }
+
         IEnumerator Immersive(string refCraft)
         {
             const string M = "AI";
@@ -145,7 +193,8 @@ public partial class ShipyardDevDriver
             var dif = HighLogic.CurrentGame.Parameters.Difficulty;
             L(M + ": AllowOtherLaunchSites was " + dif.AllowOtherLaunchSites + "; set true for the test");
             dif.AllowOtherLaunchSites = true;
-            if (Flag("shipyard-dev-immersive-ref")) yield return AiStockRefs(refCraft, new[] { "Island_Airfield", "Desert_Launch_Site", "Woomerang_Launch_Site" });
+            AiUnlockSites();
+            if (Flag("shipyard-dev-immersive-ref")) yield return AiStockRefs(refCraft, new[] { "LaunchPad", "Runway" }.Concat(PSystemSetup.Instance.LaunchSites.Select(x => x.name)).ToArray());
             ImmersiveEditor.Enabled = true;
             stockEditorVisit = true;   // this route loads the stock editor scene (its building is hidden, not skipped)
             foreach (var f in new[] { EditorFacility.VAB, EditorFacility.SPH })
@@ -365,6 +414,7 @@ public partial class ShipyardDevDriver
                 for (; Time.realtimeSinceStartup - td < 3; fr++) { if (fr % 6 == 0) Shot("ai-" + f + "-site-" + site + "-" + fr.ToString("D3")); yield return null; }
                 MoveCursor(new Vector2(Screen.width * 0.5f, Screen.height * 0.5f));
                 yield return Wait(4, "settle");
+                L(M + ": " + site + " editor root pos " + (root ? root.transform.position.ToString("F2") + " rot " + root.transform.rotation.eulerAngles.ToString("F1") : "none"));
                 Check(root == null || (root.transform.position - rootPos).magnitude < 0.01f, M + ": the root part stays on the editor floor at " + site + " (" + (root ? root.transform.position.ToString() : "none") + ")");
                 Shot("ai-" + f + "-site-" + site + "-final");
                 yield return Wait(1, "shot");

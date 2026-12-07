@@ -247,7 +247,8 @@ namespace KSPShipyard
             FloatingOrigin.SetOffset(spawn.position);
 
             var eb = EditorBounds.Instance;
-            floor = new Vector3(eb.rootPartSpawnPoint.x, eb.constructionBounds.min.y, eb.rootPartSpawnPoint.z);
+            // Stock launch: craft parts keep their editor coordinates, the editor origin goes on the spawn point (PutShipToGround).
+            floor = new Vector3(0, eb.constructionBounds.min.y, 0);
 
             editorCam = EditorCamera.Instance != null ? EditorCamera.Instance.cam : Camera.main;
             editorClear = editorCam.clearFlags;
@@ -287,14 +288,29 @@ namespace KSPShipyard
                 + $"editor cam '{editorCam.name}' depth {editorCam.depth}, flight cams {flightCams.Length}");
         }
 
-        internal static Transform SpawnTransform(string site)
+        public static Transform SpawnTransform(string site)
         {
             var fac = PSystemSetup.Instance.GetSpaceCenterFacility(site);
             var sp = fac?.GetSpawnPoint(site);
             ImmersiveEditor.Log($"site '{site}': facility {(fac != null ? fac.name + " transform " + (fac.facilityTransform ? fac.facilityTransform.name : "null") : "null")}, spawn point {(sp != null ? sp.name + " url " + sp.spawnTransformURL : "null")}");
             if (sp != null) return sp.GetSpawnPointTransform();
             var ls = PSystemSetup.Instance.GetLaunchSite(site);
-            return ls?.GetSpawnPoint(site)?.GetSpawnPointTransform();
+            var lsp = ls?.GetSpawnPoint(site);
+            if (lsp == null) return null;
+            // As FlightDriver.Start does before a launch: the site's city is oriented on the body, and a Making History mobile pad
+            // (PQSCity2 with PositionMobileLaunchPad) is first set down on the terrain. Without this the spawn transform is where
+            // the prefab left it, beside the pad.
+            if (ls.isPQSCity) { ls.pqsCity.celestialBody.CBUpdate(); ls.pqsCity.Orientate(); }
+            if (ls.isPQSCity2)
+            {
+                ls.pqsCity2.celestialBody.CBUpdate();
+                if (!ls.pqsCity2.PositioningCompleted && ls.positionMobileLaunchPad != null) ls.positionMobileLaunchPad.OnScenerySettingChanged();
+                typeof(PQSCity2).GetMethod("Reset", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null, System.Type.EmptyTypes, null)?.Invoke(ls.pqsCity2, null);
+                ls.pqsCity2.Orientate();
+            }
+            var t = lsp.GetSpawnPointTransform();
+            ImmersiveEditor.Log($"site '{site}': LaunchSite city {(ls.isPQSCity ? "PQSCity" : ls.isPQSCity2 ? "PQSCity2 positioned " + ls.pqsCity2.PositioningCompleted : "none")}, spawn {(t ? t.name : "null")}");
+            return t;
         }
 
         private void LateUpdate()
@@ -329,16 +345,9 @@ namespace KSPShipyard
             if (flightCams.Length > 0) { editorCam.nearClipPlane = flightCams[0].nearClipPlane; editorCam.farClipPlane = flightCams[0].farClipPlane; }
         }
 
-        /// <summary>Editor axes to world: editor up = the body's local up at the site; editor forward = the spawn transform's
-        /// heading in the local horizontal plane.</summary>
-        private Quaternion SiteFrame()
-        {
-            var body = FlightGlobals.currentMainBody;
-            Vector3 up = body != null ? (spawn.position - body.position).normalized : spawn.up;
-            Vector3 fwd = Vector3.ProjectOnPlane(spawn.forward, up);
-            if (fwd.sqrMagnitude < 1e-4f) fwd = Vector3.ProjectOnPlane(spawn.up, up);
-            return Quaternion.LookRotation(fwd.normalized, up);
-        }
+        /// <summary>Editor axes to world exactly as a stock launch: ShipConstruction.PutShipToGround rotates the craft (built in
+        /// editor axes, editor origin on the spawn point) by the spawn transform's rotation.</summary>
+        private Quaternion SiteFrame() => spawn.rotation;
 
         private void OnDestroy()
         {

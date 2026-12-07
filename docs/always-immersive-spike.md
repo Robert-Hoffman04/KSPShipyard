@@ -247,3 +247,16 @@ EVE clouds are not visible near the horizon in the editor views (SC shows a few)
   screen was still up (12 s wait too short for Making History sites); retake with a wait on `FlightGlobals.ready` and
   the loading screen gone.
 - Driver: flag `shipyard-dev-immersive-ref` runs the stock reference launches first; `AiSiteDump` logs the site model.
+
+### Stock placement at every site (run 2026-12-06 18:49, `runs/20261206-184948`, run cut short; editor pass incomplete)
+
+- Stock (`FlightDriver.Start` + `ShipConstruction.PutShipToGround`): craft keeps its editor coordinates, editor origin on the
+  spawn transform, rotated by the spawn transform's rotation; a Making History mobile pad (PQSCity2) is first positioned
+  (`positionMobileLaunchPad.OnScenerySettingChanged`, `pqsCity2.Reset`, `Orientate`). `SpawnTransform` now does the same
+  preparation, `SiteFrame` is `spawn.rotation`, editor floor x/z = 0. Reference logs: root in spawn coords is (0, ~1.7, 0),
+  rot (0,0,0) at LaunchPad, Runway, Island, Desert pad/airfield; Woomerang y 7.3; Crater -11.4, MahiMahi -7.0, Cove -3.1,
+  GlacierLake -5.1 (these may be perturbed by the driver calling SpawnTransform in flight, which re-orients the pad; check).
+- Stock-discovered sites: `LaunchSite.requiresPOIVisit` + `ProgressTracking.NodeComplete(poiName)`; driver `AiUnlockSites`
+  completes the POI node (Crater, MahiMahi, Cove, GlacierLake) and saves.
+- Open: editor shots for every site not yet looked at; vertical offset (editor root y 10 vs stock lowest point on spawn);
+  Island black ground must be re-checked against the new settled reference shot.
