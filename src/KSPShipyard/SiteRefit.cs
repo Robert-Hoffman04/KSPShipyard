@@ -1,0 +1,265 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using HarmonyLib;
+using KSP.UI;
+using KSP.UI.Screens;
+using KSPShipyard.Geometry;
+using PreFlightTests;
+using UnityEngine;
+
+namespace KSPShipyard
+{
+    /// <summary>
+    /// PLAN §17: a Refit button in the stock "launch site not clear" pre-flight dialog. Refit converts the vessel occupying the
+    /// site (its saved ProtoVessel: parts, modules, resources, staging) into a craft, opens it in the editor as the current
+    /// ship and puts its crew back in their seats. The original stays on the site untouched until launch, so leaving the editor
+    /// or loading something else keeps it. Launching the refit at the same site first recovers the original through the
+    /// stock "recover and launch" path (ShipConstruction.RecoverVesselFromFlight: full value back at the site, crew to the
+    /// roster), so the new craft replaces it and the player pays the difference (§14's rule in stock funds).
+    /// </summary>
+    public static class SiteRefit
+    {
+        /// <summary>The refit in the editor: site and the vessel it replaces; null when none.</summary>
+        internal static string Site;
+        internal static uint VesselPid;
+        private static bool loading;
+
+        private static void Log(string s) => Debug.Log($"[{ShipyardVersion.Name}] site refit: {s}");
+
+        internal static readonly FieldInfo SiteTestField = AccessTools.Field(typeof(EditorLogic), "launchSiteClearTest");
+        private static readonly MethodInfo LoadNode = AccessTools.Method(typeof(EditorLogic), "ShipToLoadSelected",
+            new[] { typeof(ConfigNode), typeof(CraftBrowserDialog.LoadType) });
+        private static readonly MethodInfo AbortLaunch = AccessTools.Method(typeof(EditorLogic), "abortLaunch");
+
+        internal static void Refit(EditorLogic ed, LaunchSiteClear test)
+        {
+            var site = ed.launchSiteName;
+            var list = test.GetObstructingVessels();
+            var pv = list.FirstOrDefault(v => v.vesselType != VesselType.Debris) ?? list.FirstOrDefault();
+            AbortLaunch?.Invoke(ed, null);
+            if (pv == null) { Log("no vessel at " + site); return; }
+            ConfigNode craft;
+            Dictionary<uint, List<ProtoCrewMember>> crew;
+            try { craft = ToCraft(pv, ed.ship.shipFacility, out crew); }
+            catch (System.Exception e)
+            {
+                Debug.LogException(e);
+                ShipyardScenario.Notify("<color=orange>" + Loc.T("#KSPShipyard_SiteRefitFailed", pv.vesselName, e.Message) + "</color>");
+                return;
+            }
+            Log($"refit '{pv.vesselName}' ({pv.protoPartSnapshots.Count} parts) at {site}");
+            loading = true;
+            try { LoadNode.Invoke(ed, new object[] { craft, CraftBrowserDialog.LoadType.Normal }); }
+            finally { loading = false; }
+            Site = site;
+            VesselPid = pv.persistentId;
+            SeatCrew(ed, crew);
+        }
+
+        /// <summary>The original's crew in the same seats of the same parts (craft ids are kept from the vessel).</summary>
+        private static void SeatCrew(EditorLogic ed, Dictionary<uint, List<ProtoCrewMember>> crew)
+        {
+            var m = VesselCrewManifest.FromConfigNode(ed.ship.SaveShip());
+            foreach (var pcm in m.PartManifests) for (int s = 0; s < pcm.partCrew.Length; s++) pcm.RemoveCrewFromSeat(s);
+            int kept = 0;
+            foreach (var kv in crew)
+            {
+                var pcm = m.GetPartCrewManifest(kv.Key);
+                if (pcm == null) continue;
+                foreach (var c in kv.Value)
+                {
+                    int seat = c.seatIdx >= 0 && c.seatIdx < pcm.partCrew.Length ? c.seatIdx : System.Array.IndexOf(pcm.partCrew, "");
+                    if (seat < 0) continue;
+                    pcm.AddCrewToSeat(c, seat);
+                    kept++;
+                }
+            }
+            ShipConstruction.ShipManifest = m;
+            var d = CrewAssignmentDialog.Instance;
+            if (d != null) d.RefreshCrewLists(m, setAsDefault: false, updateUI: true);
+            GameEvents.onEditorShipCrewModified.Fire(m);
+            Log($"{kept} crew seated");
+        }
+
+        /// <summary>A ProtoVessel as a craft file node (the fields ShipConstruct.SaveShip writes that the snapshot holds).</summary>
+        internal static ConfigNode ToCraft(ProtoVessel pv, EditorFacility facility, out Dictionary<uint, List<ProtoCrewMember>> crew)
+        {
+            var parts = pv.protoPartSnapshots;
+            var ids = new uint[parts.Count];
+            var used = new HashSet<uint>();
+            for (int i = 0; i < parts.Count; i++)
+            {
+                uint id = parts[i].craftID;
+                if (id == 0 || !used.Add(id)) { id = 0x2E000000u + (uint)i; used.Add(id); }
+                ids[i] = id;
+            }
+            string Ref(int i) => i >= 0 && i < parts.Count ? parts[i].partName + "_" + ids[i] : null;
+
+            var root = new ConfigNode();
+            root.AddValue("ship", pv.vesselName);
+            root.AddValue("version", Versioning.version_major + "." + Versioning.version_minor + "." + Versioning.Revision);
+            root.AddValue("description", "");
+            root.AddValue("type", facility.ToString());
+            root.AddValue("size", "1,1,1");
+            root.AddValue("rot", KSPUtil.WriteQuaternion(Quaternion.identity));
+            root.AddValue("vesselType", pv.vesselType);
+            crew = new Dictionary<uint, List<ProtoCrewMember>>();
+            // The snapshot's positions are relative to the vessel's root part; stand the craft with its lowest part origin
+            // a little above the editor floor (the editor keeps cached-load positions as they are).
+            float minY = parts.Count > 0 ? parts.Min(q => (float)q.position.y) : 0f;
+            Vector3 lift = Vector3.up * (3f - minY);
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var p = parts[i];
+                if (PartLoader.getPartInfoByName(p.partName) == null) throw new System.Exception("missing part " + p.partName);
+                var n = root.AddNode("PART");
+                n.AddValue("part", Ref(i));
+                n.AddValue("partName", "Part");
+                Vector3 pos = (Vector3)p.position;
+                Vector3 attPos0 = pos; Quaternion attRot0 = p.rotation;
+                if (p.parentIdx >= 0 && p.parentIdx < parts.Count && p.parentIdx != i)
+                {
+                    var par = parts[p.parentIdx];
+                    var inv = Quaternion.Inverse(par.rotation);
+                    attPos0 = inv * (pos - (Vector3)par.position);
+                    attRot0 = inv * p.rotation;
+                }
+                n.AddValue("pos", KSPUtil.WriteVector(pos + lift));
+                n.AddValue("attPos", KSPUtil.WriteVector(Vector3.zero));
+                n.AddValue("attPos0", KSPUtil.WriteVector(attPos0));
+                n.AddValue("rot", KSPUtil.WriteQuaternion(p.rotation));
+                n.AddValue("attRot", KSPUtil.WriteQuaternion(Quaternion.identity));
+                n.AddValue("attRot0", KSPUtil.WriteQuaternion(attRot0));
+                n.AddValue("mir", KSPUtil.WriteVector(p.mirror));
+                n.AddValue("symMethod", p.symMethod.ToString());
+                n.AddValue("autostrutMode", p.autostrutMode.ToString());
+                n.AddValue("rigidAttachment", p.rigidAttachment.ToString());
+                n.AddValue("istg", p.inverseStageIndex);
+                n.AddValue("resPri", p.resourcePriorityOffset);
+                n.AddValue("dstg", p.defaultInverseStage);
+                n.AddValue("sidx", p.inStageIndex);
+                n.AddValue("sqor", p.seqOverride);
+                n.AddValue("sepI", p.separationIndex);
+                n.AddValue("attm", p.attachMode);
+                n.AddValue("sameVesselCollision", p.sameVesselCollision);
+                if (!string.IsNullOrEmpty(p.customPartData)) n.AddValue("cData", p.customPartData);
+                for (int j = 0; j < parts.Count; j++)
+                    if (j != i && parts[j].parentIdx == i) n.AddValue("link", Ref(j));
+                if (p.symLinkIdxs != null)
+                    foreach (int s in p.symLinkIdxs) if (Ref(s) != null) n.AddValue("sym", Ref(s));
+                if (p.srfAttachNode != null && Ref(p.srfAttachNode.partIdx) != null)
+                    n.AddValue("srfN", p.srfAttachNode.id + "," + Ref(p.srfAttachNode.partIdx));
+                if (p.attachNodes != null)
+                    foreach (var a in p.attachNodes)
+                        if (Ref(a.partIdx) != null) n.AddValue("attN", a.id + "," + Ref(a.partIdx));
+                n.AddNode(p.partEvents != null ? p.partEvents.CreateCopy() : new ConfigNode()).name = "EVENTS";
+                n.AddNode(p.partActions != null ? p.partActions.CreateCopy() : new ConfigNode()).name = "ACTIONS";
+                n.AddNode(p.partData != null ? p.partData.CreateCopy() : new ConfigNode()).name = "PARTDATA";
+                foreach (var m in p.modules)
+                {
+                    var mn = m.moduleValues.CreateCopy();
+                    mn.name = "MODULE";
+                    n.AddNode(mn);
+                }
+                foreach (var r in p.resources) r.Save(n.AddNode("RESOURCE"));
+                if (p.protoModuleCrew != null && p.protoModuleCrew.Count > 0) crew[ids[i]] = new List<ProtoCrewMember>(p.protoModuleCrew);
+            }
+            return root;
+        }
+
+        /// <summary>Launching the refit at its site: the original is recovered first (stock "recover and launch"), so the
+        /// pre-flight site check passes and the new craft replaces it.</summary>
+        internal static void BeforeLaunch(string siteName)
+        {
+            if (Site == null) return;
+            if (siteName != Site) { Log("launch at another site: the original stays at " + Site); return; }
+            var fs = HighLogic.CurrentGame?.flightState;
+            var pv = fs?.protoVessels.FirstOrDefault(v => v.persistentId == VesselPid);
+            if (pv == null) { Log("original already gone"); return; }
+            // Every vessel on the site goes, as with the stock Recover option.
+            foreach (var v in ShipConstruction.FindVesselsLandedAt(fs, Site))
+            {
+                Log($"replacing '{v.vesselName}' at {Site}");
+                ShipConstruction.RecoverVesselFromFlight(v, fs, quick: true);
+            }
+        }
+
+        internal static void Clear() { Site = null; VesselPid = 0; }
+
+        internal static void OnEditorLoad(ShipConstruct s, CraftBrowserDialog.LoadType t)
+        {
+            if (!loading && t == CraftBrowserDialog.LoadType.Normal && Site != null) { Log("another craft loaded: refit dropped"); Clear(); }
+        }
+    }
+
+    [KSPAddon(KSPAddon.Startup.Instantly, true)]
+    internal class SiteRefitEvents : MonoBehaviour
+    {
+        private void Awake()
+        {
+            DontDestroyOnLoad(this);
+            GameEvents.onEditorLoad.Add(SiteRefit.OnEditorLoad);
+            GameEvents.onGameSceneLoadRequested.Add(_ => SiteRefit.Clear());
+        }
+    }
+
+    /// <summary>Adds the Refit button to the stock pre-flight "launch site not clear" dialog (PreFlightCheck's TestWarning).</summary>
+    [HarmonyPatch(typeof(PopupDialog), nameof(PopupDialog.SpawnPopupDialog),
+        new[] { typeof(Vector2), typeof(Vector2), typeof(MultiOptionDialog), typeof(bool), typeof(UISkinDef), typeof(bool), typeof(string) })]
+    internal static class SiteRefitDialog
+    {
+        private static void Prefix(MultiOptionDialog dialog)
+        {
+            if (!HighLogic.LoadedSceneIsEditor || dialog == null || dialog.name != "TestWarning") return;
+            var ed = EditorLogic.fetch;
+            if (ed == null || !(SiteRefit.SiteTestField?.GetValue(ed) is LaunchSiteClear test)) return;
+            if (dialog.title != test.GetWarningTitle()) return;
+            if (CraftSites.IsSite(ed.launchSiteName)) return;
+            var opts = dialog.Options.ToList();
+            int at = System.Math.Max(0, opts.Count - 1); // before the stock abort option
+            opts.Insert(at, new DialogGUIButton(Loc.T("#KSPShipyard_SiteRefit", test.GetObstructingVesselName()),
+                () => SiteRefit.Refit(ed, test), dismissOnSelect: true));
+            dialog.Options = opts.ToArray();
+        }
+    }
+
+    /// <summary>PLAN §17: switching the editor to an occupied stock site in the launch-site list shows the same stock
+    /// "launch site not clear" check (Refit included). Its proceed option does what it says, recover and launch; cancel stays.</summary>
+    [HarmonyPatch]
+    internal static class SiteRefitOnSwitch
+    {
+        private static MethodBase TargetMethod() =>
+            AccessTools.Method(AccessTools.TypeByName("KSP.UI.Screens.EditorLaunchPadItem"), "MouseInput_SelectDefault");
+
+        private static void Prefix(out string __state) => __state = EditorDriver.SelectedLaunchSiteName;
+
+        private static void Postfix(object __instance, bool value, string __state)
+        {
+            // The list also calls this while it is rebuilt (editor start, craft load) for the site already selected.
+            if (__state == EditorDriver.SelectedLaunchSiteName) return;
+            var ed = EditorLogic.fetch;
+            string site = Traverse.Create(__instance).Field("siteName").GetValue<string>();
+            if (!value || ed == null || string.IsNullOrEmpty(site) || CraftSites.IsSite(site) || EditorDriver.SelectedLaunchSiteName != site) return;
+            var test = new LaunchSiteClear(site, PSystemSetup.Instance.GetLaunchSiteDisplayName(site));
+            if (test.Test()) return;
+            Debug.Log($"[{ShipyardVersion.Name}] site refit: switched to occupied site {site} ('{test.GetObstructingVesselName()}')");
+            SiteRefit.SiteTestField.SetValue(ed, test);
+            var check = new PreFlightCheck(() =>
+            {
+                // Stock "clear the site and proceed": recover what is there (EditorLogic.proceedWithVesselLaunch), then launch.
+                foreach (var v in test.GetObstructingVessels())
+                    ShipConstruction.RecoverVesselFromFlight(v, HighLogic.CurrentGame.flightState);
+                ed.launchVessel(site);
+            }, () => { });
+            check.AddTest(test);
+            check.RunTests();
+        }
+    }
+
+    [HarmonyPatch(typeof(EditorLogic), nameof(EditorLogic.launchVessel), new[] { typeof(string) })]
+    internal static class SiteRefitLaunch
+    {
+        private static void Prefix(string siteName) => SiteRefit.BeforeLaunch(siteName);
+    }
+}
