@@ -138,6 +138,7 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 while (r.MoveNext()) yield return r.Current;
                 yield break;
             }
+            if (Flag("shipyard-dev-sites-fresh")) { SceneManager.sceneLoaded += OnSceneLoaded; yield return SitesFresh(); yield break; }
             if (Flag("shipyard-dev-sites")) { SceneManager.sceneLoaded += OnSceneLoaded; yield return Sites(); yield break; }
             if (Flag("shipyard-dev-immersive-light")) { SceneManager.sceneLoaded += OnSceneLoaded; yield return ImmersiveLight(); yield break; }
             if (Flag("shipyard-dev-make-manualtest")) { SceneManager.sceneLoaded += OnSceneLoaded; yield return MakeManualTest(); yield break; }

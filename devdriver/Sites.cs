@@ -290,5 +290,54 @@ public partial class ShipyardDevDriver
                 yield return Wait(1, "shot");
             }
         }
+
+        // Flag "shipyard-dev-sites-fresh": a fresh copy of saves/ManualTest opened straight into the VAB (no flight visit, empty
+        // editor); the launch-site tab is hovered with the real mouse and both craft must be listed.
+        IEnumerator SitesFresh()
+        {
+            const string M = "SF";
+            yield return new WaitForSeconds(5);
+            string root = KSPUtil.ApplicationRootPath, src = Path.Combine(root, "saves/ManualTest"), dst = Path.Combine(root, "saves/" + StSave);
+            if (Directory.Exists(dst)) Directory.Delete(dst, true);
+            foreach (var f in Directory.GetFiles(src, "*", SearchOption.AllDirectories)) { var d = Path.Combine(dst, f.Substring(src.Length + 1)); Directory.CreateDirectory(Path.GetDirectoryName(d)); File.Copy(f, d); }
+            var g = GamePersistence.LoadGame("persistent", StSave, true, false);
+            HighLogic.SaveFolder = StSave;
+            HighLogic.CurrentGame = g;
+            g.Start();
+            yield return StWaitScene(GameScenes.SPACECENTER, "start");
+            if (aiTimedOut) yield break;
+            ImmersiveEditor.Enabled = true;
+            stockEditorVisit = true;
+            yield return Wait(3, "ksc");
+            Step(M + " VAB empty");
+            yield return StOpen(Object.FindObjectOfType<VehicleAssemblyBuilding>(), M + " VAB");
+            if (aiTimedOut) yield break;
+            Check(EditorLogic.RootPart == null, M + ": editor empty");
+            yield return StShowList(M, "sf-vab-empty-list");
+            var c = Resources.FindObjectsOfTypeAll<UILaunchsiteController>().FirstOrDefault(x => x.gameObject.scene.IsValid());
+            var itemType = typeof(EditorLogic).Assembly.GetType("KSP.UI.Screens.EditorLaunchPadItem");
+            bool dock = false, pad = false;
+            GameObject dockTog = null;
+            if (c != null)
+                foreach (Component x in c.GetComponentsInChildren(itemType, true))
+                {
+                    string t = ((TMPro.TextMeshProUGUI)itemType.GetField("textName").GetValue(x)).text;
+                    L(M + ": list item '" + itemType.GetField("siteName").GetValue(x) + "' text '" + t + "'");
+                    dock |= t.StartsWith("Kerbin Ship Yard"); pad |= t.StartsWith("Minimus Launch Pad");
+                    if (t.StartsWith("Kerbin Ship Yard")) dockTog = ((UnityEngine.UI.Toggle)itemType.GetField("toggleSetDefault").GetValue(x)).gameObject;
+                }
+            Check(dock && pad, M + ": both craft listed (dock " + dock + ", pad " + pad + ")");
+            if (dockTog != null)
+            {
+                // The last entry scrolled into view with the real wheel: the pad entry sits just above it.
+                yield return StScrollTo(c, dockTog, M);
+                yield return Wait(1, "scroll");
+                Shot("sf-vab-both-listed");
+                yield return Wait(1, "shot");
+            }
+            var sites = CraftSites.All();
+            var pd = sites.FirstOrDefault(s => s.Display.StartsWith("Minimus Launch Pad"));
+            if (pd != null) yield return StPick(M, pd.Name, "sf-vab-pad");
+        }
     }
 }

@@ -333,3 +333,35 @@ EVE clouds are not visible near the horizon in the editor views (SC shows a few)
   `onEditorRestart`; our Restart held KSP's loading screen. Restart now runs only when `EditorDriver.editorFacility` changed (the
   VAB <-> SPH switch, which keeps its hold); first open keeps its hold. Real clicks on Load, the Kerbal X entry and the dialog's
   Load button: 0 of ~265 frames show the loading screen (CHECK ok, twice per run).
+
+## §16 notes: craft sites without a flight visit (run 2026-12-07 01:14, `runs/20261207-011424`, flag `shipyard-dev-sites-fresh`)
+
+Bug: in ManualTest neither craft was in the VAB launch-site list. Two causes:
+- `siteValid` was only written while the vessel was loaded in flight. The pad had no `ModuleConstructionSite` node at all
+  (saved before the module existed), so `CraftSites.All` skipped it.
+- After the user flew to the dock it *was* in `EditorDriver.ValidLaunchSites` (log 01:04:07), but the editor was empty:
+  stock `EditorLogic.UpdateUI` hides `launchSiteSelector` while `EditorLogic_rootPartMode` locks EDITOR_LAUNCH, so the
+  list could not be opened until a part was placed.
+
+Fix:
+- `CraftSites.All` now looks at every part with a `ModuleConstructionSite` node, a `ModuleBuildPad` node, or a prefab that
+  has the module. When the node has a `siteState`, the flight check has run, so the stored `siteValid` is used. Otherwise
+  (no node, or the check never ran) `CraftSites.UnloadedValid` evaluates the ProtoVessel:
+  - The build mode comes from the situation, as `BuildAreaCollector.ModeFor` does (landed, splashed or prelaunch:
+    Ground; orbiting, sub-orbital or escaping: Orbital; otherwise none, which is invalid). Any saved Flood marker makes it
+    Flood, which defaults to valid.
+  - A site part with no markers or pads on the vessel counts on its own, like a flag.
+  - Otherwise some build pad on the vessel must be saved with `markerType` equal to the mode. If the pad has a
+    `deployAnimation`, its saved `ModuleAnimateGeneric.animTime` must be at least 0.99.
+  - Defaults, because these checks need the loaded vessel: each pad's own area counts as valid (pads are authored
+    surfaces), placed markers and nearby ground lamps are not counted, and part-switched area transforms are assumed
+    shown. The next flight visit writes the real result, and that result then takes precedence.
+- In the always-immersive editor, `EditorSiteTabWhileEmpty` keeps the launch-site tab shown when `EditorLogic_rootPartMode`
+  is the only lock on EDITOR_LAUNCH, so the site can be chosen before the first part. It is a transpiler that replaces
+  the selector's `SetActive` call. A postfix that re-enabled the tab after stock hid it disabled it on every UpdateUI,
+  which stopped the panel's slide coroutine half-way and left the panel stuck.
+
+Verified on a fresh copy of ManualTest, opened straight into the VAB with no flight visit and an empty editor. The tab was
+hovered with the real mouse, and the list was scrolled with the real wheel: "Minimus Launch Pad - Alpha" and "Kerbin Ship
+Yard - Alpha" are both listed (`sf-vab-both-listed.png`). Picking the pad with a real click moved the world to Minmus
+(`sf-vab-pad.png`).

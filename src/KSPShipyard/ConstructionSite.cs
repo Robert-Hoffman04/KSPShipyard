@@ -111,19 +111,75 @@ namespace KSPShipyard
             {
                 var mine = new List<Site>();
                 foreach (var pp in pv.protoPartSnapshots)
-                    foreach (var m in pp.modules)
-                    {
-                        if (m.moduleName != nameof(ModuleConstructionSite) || m.moduleValues == null) continue;
-                        bool valid = false;
-                        bool.TryParse(m.moduleValues.GetValue("siteValid"), out valid);
-                        if (!valid) continue;
-                        string ed = m.moduleValues.GetValue("siteEditor") ?? "VAB";
-                        mine.Add(new Site { Name = Prefix + pv.persistentId + ":" + pp.persistentId, Display = pv.vesselName, Editor = ed, Vessel = pv, Part = pp });
-                    }
+                {
+                    var m = pp.modules.FirstOrDefault(x => x.moduleName == nameof(ModuleConstructionSite));
+                    var cfg = m?.moduleValues;
+                    bool isPad = pp.modules.Any(x => x.moduleName == nameof(ModuleBuildPad));
+                    bool isSitePart = m != null || isPad || (pp.partInfo?.partPrefab != null && pp.partInfo.partPrefab.FindModuleImplementing<ModuleConstructionSite>() != null);
+                    if (!isSitePart) continue;
+                    bool valid;
+                    // Checked while loaded in flight (siteState written): that result. Never checked (no node: saved before the
+                    // module existed, or a node with no state: never loaded since): evaluated from the ProtoVessel.
+                    if (cfg != null && !string.IsNullOrEmpty(cfg.GetValue("siteState"))) bool.TryParse(cfg.GetValue("siteValid"), out valid);
+                    else valid = UnloadedValid(pv, pp, out _);
+                    if (!valid) continue;
+                    string ed = cfg?.GetValue("siteEditor") ?? "VAB";
+                    mine.Add(new Site { Name = Prefix + pv.persistentId + ":" + pp.persistentId, Display = pv.vesselName, Editor = ed, Vessel = pv, Part = pp });
+                }
                 if (mine.Count > 1) foreach (var s in mine) s.Display += " (" + (s.Part.partInfo != null ? s.Part.partInfo.title : s.Part.partName) + ")";
                 list.AddRange(mine);
             }
             return list;
+        }
+
+        private static readonly HashSet<string> logged = new HashSet<string>();
+
+        /// <summary>The flight check's rules as far as a saved, unloaded vessel allows (PLAN §16, spike doc notes): the build mode
+        /// from its situation (landed/splashed/prelaunch: Ground, orbit/sub-orbital/escaping: Orbital, else none; any Flood marker
+        /// makes it Flood); a site part without pads or markers on the vessel counts on its own (a flag); otherwise some build pad
+        /// on the vessel must be set to the mode's marker type and, if it unfolds, be saved fully unfolded. The pads' own areas
+        /// are taken as valid (each pad is one authored surface); placed markers, ground lamps nearby and part-switched area
+        /// transforms need the loaded vessel and are judged at the next flight visit.</summary>
+        public static bool UnloadedValid(ProtoVessel pv, ProtoPartSnapshot site, out string why)
+        {
+            BuildMode mode;
+            switch (pv.situation)
+            {
+                case Vessel.Situations.LANDED: case Vessel.Situations.SPLASHED: case Vessel.Situations.PRELAUNCH: mode = BuildMode.Ground; break;
+                case Vessel.Situations.ORBITING: case Vessel.Situations.SUB_ORBITAL: case Vessel.Situations.ESCAPING: mode = BuildMode.Orbital; break;
+                default: mode = BuildMode.None; break;
+            }
+            bool anyMarker = false, flood = false, padOk = false;
+            foreach (var pp in pv.protoPartSnapshots)
+                foreach (var m in pp.modules)
+                {
+                    var t = m.moduleValues?.GetValue("markerType");
+                    var prefabModule = pp.partInfo?.partPrefab?.Modules?.GetModule(m.moduleName) as ModuleBuildMarker;
+                    bool pad = m.moduleName == nameof(ModuleBuildPad) || prefabModule is ModuleBuildPad;
+                    if (!pad && prefabModule == null && m.moduleName != nameof(ModuleBuildMarker)) continue;
+                    if (string.IsNullOrEmpty(t) || t == "None") continue;
+                    anyMarker = true;
+                    if (t == "Flood") flood = true;
+                    if (!pad || t != mode.ToString()) continue;
+                    string anim = (prefabModule as ModuleBuildPad)?.deployAnimation ?? "";
+                    if (anim != "")
+                    {
+                        var a = pp.modules.FirstOrDefault(x => x.moduleName == "ModuleAnimateGeneric" && x.moduleValues?.GetValue("animationName") == anim)
+                                ?? pp.modules.FirstOrDefault(x => x.moduleName == "ModuleAnimateGeneric");
+                        float.TryParse(a?.moduleValues?.GetValue("animTime"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float at);
+                        if (a != null && at < 0.99f) continue;
+                    }
+                    padOk = true;
+                }
+            bool siteIsPad = site.modules.Any(x => x.moduleName == nameof(ModuleBuildPad));
+            bool ok;
+            if (mode == BuildMode.None) { ok = false; why = pv.situation.ToString(); }
+            else if (!anyMarker && !siteIsPad) { ok = true; why = "flag only"; }
+            else if (flood) { ok = true; why = "Flood (unloaded: default valid)"; }
+            else { ok = padOk; why = ok ? mode + " pad (unloaded)" : "no " + mode + " pad set and unfolded (unloaded)"; }
+            string key = pv.persistentId + ":" + site.persistentId + ":" + ok;
+            if (logged.Add(key)) Debug.Log($"[{Geometry.ShipyardVersion.Name}] site '{pv.vesselName}' / {site.partName} (unloaded): valid {ok} ({why})");
+            return ok;
         }
 
         public static Site Find(string name) => All().FirstOrDefault(s => s.Name == name);
@@ -235,6 +291,42 @@ namespace KSPShipyard
             foreach (var s in CraftSites.All())
                 if (s.Editor == fac && !v.Contains(s.Name)) v.Add(s.Name);
             ImmersiveEditor.Log("valid launch sites: " + string.Join(", ", v.ToArray()));
+        }
+    }
+
+    /// <summary>Stock hides the launch-site tab while the editor is empty (EditorLogic_rootPartMode locks EDITOR_LAUNCH). In
+    /// the always-immersive editor the site is where the player builds, so it is chosen before the first part: the tab stays
+    /// shown when that is the only lock on EDITOR_LAUNCH (PLAN §16).
+    /// The selector's SetActive call is replaced (a postfix re-showing it would disable it on every UpdateUI first, which stops
+    /// the panel's slide coroutine half-way and leaves the panel stuck).</summary>
+    [HarmonyPatch(typeof(EditorLogic), nameof(EditorLogic.UpdateUI))]
+    internal static class EditorSiteTabWhileEmpty
+    {
+        private static readonly System.Reflection.FieldInfo selector = AccessTools.Field(typeof(EditorLogic), "launchSiteSelector");
+        private static readonly System.Reflection.MethodInfo setActive = AccessTools.Method(typeof(GameObject), nameof(GameObject.SetActive));
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
+        {
+            var list = code.ToList();
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (!list[i].Calls(setActive)) continue;
+                // Only the call whose receiver was loaded from launchSiteSelector.
+                for (int j = i - 1; j >= 0 && j >= i - 6; j--)
+                    if (list[j].LoadsField(selector)) { list[i] = new CodeInstruction(System.Reflection.Emit.OpCodes.Call, AccessTools.Method(typeof(EditorSiteTabWhileEmpty), nameof(SetSelector))); break; }
+            }
+            return list;
+        }
+
+        private static void SetSelector(GameObject go, bool active)
+        {
+            if (!active && ImmersiveEditor.Enabled)
+            {
+                active = true;
+                foreach (var kv in InputLockManager.lockStack)
+                    if (kv.Key != "EditorLogic_rootPartMode" && (kv.Value & (ulong)ControlTypes.EDITOR_LAUNCH) != 0) { active = false; break; }
+            }
+            if (go.activeSelf != active) go.SetActive(active);
         }
     }
 
