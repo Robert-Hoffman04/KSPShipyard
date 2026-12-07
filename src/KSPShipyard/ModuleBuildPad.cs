@@ -25,6 +25,17 @@ namespace KSPShipyard
         [KSPField]
         public string deployAnimation = "";
 
+        /// <summary>The model transform the part's own mod spawns built craft at (its Extraplanetary Launchpads / Sandcastle
+        /// spawn transform, e.g. LaunchPos), set per part in our patches. When present it is the craft-site frame: the craft's
+        /// bottom on its origin, built along its +Y, the editor's +Z along its +Z, as those mods place a craft.</summary>
+        [KSPField]
+        public string spawnTransform = "";
+
+        /// <summary>Which axis of <see cref="spawnTransform"/> the craft is built along (its editor up): up, down, forward or
+        /// back. Per part in our patches, where the transform's +Y does not point into the part's free volume.</summary>
+        [KSPField]
+        public string spawnUp = "up";
+
         private const int CircleSides = 24, EllipseSides = 8;
 
         private struct Area { public string Transform; public List<Vector3> Points; }
@@ -100,6 +111,35 @@ namespace KSPShipyard
         public bool SiteFrame(out Vector3 localPosition, out Quaternion localRotation)
         {
             localPosition = Vector3.zero; localRotation = Quaternion.identity;
+            if (spawnTransform != "")
+            {
+                var st = part.FindModelTransform(spawnTransform);
+                if (st != null)
+                {
+                    Vector3 sUp = st.up, sFwd = st.forward;
+                    switch (spawnUp)
+                    {
+                        case "down": sUp = -st.up; sFwd = -st.forward; break;
+                        case "forward": sUp = st.forward; sFwd = -st.up; break;
+                        case "back": sUp = -st.forward; sFwd = st.up; break;
+                    }
+                    var origin = st.position;
+                    // A ground pad's surface above the spawn origin (Sterling's LaunchPosVAB lies 0.3 m under the deck):
+                    // the floor goes up to the surface, never into it.
+                    if (padType != "Orbital")
+                    {
+                        if (parsed == null) ParseAreas();
+                        var m0 = part.transform.Find("model") ?? part.transform;
+                        float lift = 0;
+                        foreach (var a in parsed) foreach (var q in a.Points) lift = Mathf.Max(lift, Vector3.Dot(m0.TransformPoint(q) - origin, sUp));
+                        origin += sUp * lift;
+                    }
+                    localPosition = part.transform.InverseTransformPoint(origin);
+                    localRotation = Quaternion.Inverse(part.transform.rotation) * Quaternion.LookRotation(sFwd, sUp);
+                    return true;
+                }
+                Debug.LogWarning($"[{ShipyardVersion.Name}] {part.partInfo?.name}: spawn transform '{spawnTransform}' not found; using the build area");
+            }
             if (parsed == null) ParseAreas();
             var src = parsed.FindAll(a => a.Transform == null);
             if (src.Count == 0) src = parsed;
