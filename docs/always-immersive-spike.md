@@ -365,3 +365,14 @@ Verified on a fresh copy of ManualTest, opened straight into the VAB with no fli
 hovered with the real mouse, and the list was scrolled with the real wheel: "Minimus Launch Pad - Alpha" and "Kerbin Ship
 Yard - Alpha" are both listed (`sf-vab-both-listed.png`). Picking the pad with a real click moved the world to Minmus
 (`sf-vab-pad.png`).
+
+## Dock launch: launch clamps were the cause (runs 2026-12-07 04:11 `runs/20261207-041155`, 04:16 `runs/20261207-041631`)
+
+- With the clamps stripped (flag `shipyard-dev-site-noclamps`) Kerbal X spawned intact at the dock (70/70 parts) and stayed
+  put. Stock `LaunchClamp.OnVesselUnpack` adds a world-fixed joint even off the ground, so in orbit the clamps anchor to space
+  as stock unpacks the craft and tear it apart (the ~25 force-0 breaks).
+- Fix: at an orbital site the clamps and everything attached below them are left off the craft and out of the cost, as stock
+  Making History does for a craft that starts in orbit (`EditorLogic.MissionCheckLaunchClamps`); the player gets a screen
+  message. (EL instead swaps in its own extending clamp; we have no such module, so stock's precedent wins.)
+- Dock: 70 parts, max move 0.91 m, rel speed 0.06 m/s over 15 s, Valentina moved over. Pad unchanged: 73 parts with clamps,
+  LANDED, stable. Remaining joint-break log lines are only landingLeg1-2 suspension joints (also on the stable pad).

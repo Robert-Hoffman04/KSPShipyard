@@ -61,7 +61,10 @@ namespace KSPShipyard
         {
             var site = CraftSites.Find(el.launchSiteName);
             if (site == null || el.ship == null || EditorLogic.RootPart == null) { Log("no site or no craft"); return false; }
-            var parts = el.ship.parts;
+            bool landed = CraftSites.Landed(site.Name);
+            // Off the ground the launch clamps are left out (see ClampSubtrees), so they cost nothing.
+            var dropped = landed ? new HashSet<Part>() : ClampSubtrees(el.ship.parts);
+            var parts = el.ship.parts.Where(q => !dropped.Contains(q)).ToList();
             var cost = DesignSession.ComputeCost(parts, new ConstructionContext());
             if (!string.IsNullOrEmpty(cost.MaterialError)) { Msg(Loc.T("#KSPShipyard_SiteLaunchFailed", site.Display, cost.MaterialError)); return false; }
             var have = Have(site.Vessel);
@@ -119,7 +122,7 @@ namespace KSPShipyard
                 Site = site.Name, SiteDisplay = site.Display, ShipName = el.ship.shipName,
                 VesselPid = site.Vessel.persistentId, PartPid = site.Part.persistentId, Craft = craft,
                 FloorY = EditorBounds.Instance != null ? EditorBounds.Instance.constructionBounds.min.y : 0,
-                Landed = CraftSites.Landed(site.Name), Cost = cost.Total, Seats = seats,
+                Landed = landed, Cost = cost.Total, Seats = seats,
             };
             int idx = HighLogic.CurrentGame.flightState.protoVessels.IndexOf(site.Vessel);
             Log($"flight on '{site.Display}' (vessel {idx}), floor y {Current.FloorY:F2}, {(Current.Landed ? "landed" : "orbital")}");
@@ -186,9 +189,25 @@ namespace KSPShipyard
             var ship = new ShipConstruct();
             if (!ship.LoadShip(p.Craft)) { Fail(p, "the craft did not load"); yield break; }
             ship.shipName = p.ShipName;
-            if (DevStripClamps)
-                foreach (var q in ship.parts.Where(q => q.FindModuleImplementing<LaunchClamp>() != null && q.parent != null).ToList())
-                { q.parent.children.Remove(q); q.parent.attachNodes.ForEach(n => { if (n.attachedPart == q) n.attachedPart = null; }); ship.parts.Remove(q); Object.Destroy(q.gameObject); Log("dev: clamp " + q.partInfo.name + " removed"); }
+            if (!p.Landed || DevStripClamps)
+            {
+                // Launch clamps at an orbital site are discarded, as stock does for a craft that starts in orbit (Making History,
+                // EditorLogic.MissionCheckLaunchClamps): a clamp off the ground anchors to space when the craft unpacks and
+                // tears it apart (Kerbal X at the dock: ~25 joints broken at force 0).
+                var drop = ClampSubtrees(ship.parts);
+                foreach (var q in drop.Where(q => q.parent != null && !drop.Contains(q.parent)).ToList())
+                {
+                    q.parent.children.Remove(q);
+                    foreach (var n in q.parent.attachNodes) if (n.attachedPart == q) n.attachedPart = null;
+                    if (q.parent.srfAttachNode != null && q.parent.srfAttachNode.attachedPart == q) q.parent.srfAttachNode.attachedPart = null;
+                }
+                foreach (var q in drop) { ship.parts.Remove(q); Object.Destroy(q.gameObject); }
+                if (drop.Count > 0)
+                {
+                    Log($"{drop.Count} launch clamp part(s) left out (orbital site)");
+                    ScreenMessages.PostScreenMessage(Loc.T("#KSPShipyard_SiteLaunchClamps", p.SiteDisplay, drop.Count), 8f, ScreenMessageStyle.UPPER_CENTER);
+                }
+            }
             ModuleBuildPad.SiteFrameOf(sitePart, out var fp, out var fr);
             float lowest = float.MaxValue;
             foreach (var q in ship.parts)
@@ -344,6 +363,16 @@ namespace KSPShipyard
         }
 
         public static bool DevStripClamps;
+
+        /// <summary>The launch clamps of a craft and every part attached below them (stock removes a clamp with its children).
+        /// The root is never dropped.</summary>
+        public static HashSet<Part> ClampSubtrees(List<Part> parts)
+        {
+            var drop = new HashSet<Part>();
+            void Add(Part q) { if (q == null || q.parent == null || !drop.Add(q)) return; foreach (var c in q.children) Add(c); }
+            foreach (var q in parts) if (q.FindModuleImplementing<LaunchClamp>() != null) Add(q);
+            return drop;
+        }
 
         /// <summary>Craft colliders that overlap (or touch) the site's ignore each other, as ShipyardSpawner.IgnoreOverlaps does
         /// within one vessel: a craft built in the site's frame may sit in its colliders at the spawn.</summary>
