@@ -197,9 +197,12 @@ namespace KSPShipyard
                     if (!c.enabled || c.isTrigger || c.gameObject.layer == 21) continue;
                     lowest = Mathf.Min(lowest, c.bounds.min.y);
                 }
-            // Ground: the lowest collider just above the floor. Orbit: the editor pose.
-            float lift = p.Landed && lowest < float.MaxValue ? p.FloorY + GroundClearance - lowest : 0;
+            // The editor pose in the same site frame the editor view used (SiteFrameOf, deck lift included), so the craft
+            // stands where the player saw it; on the ground plus the stock clearance. (Dropping the craft to the frame point
+            // put a craft built on Sterling's deck 5 m inside the pad.)
+            float lift = p.Landed ? GroundClearance : 0;
             var root = ship.parts[0].localRoot;
+            float editorRootY = root.transform.position.y;
             var rootLocal = new Pose(root.transform.position + Vector3.up * (lift - p.FloorY), root.transform.rotation);
             Vector3 RootPos() => sitePart.transform.TransformPoint(fp) + sitePart.transform.rotation * fr * rootLocal.position;
             Quaternion RootRot() => sitePart.transform.rotation * fr * rootLocal.rotation;
@@ -233,12 +236,17 @@ namespace KSPShipyard
             }
             var od = root.gameObject.GetComponent<OrbitDriver>() ?? root.gameObject.AddComponent<OrbitDriver>();
             od.orbit = new Orbit(site.orbit);
+            {
+                float launchAbove = Vector3.Dot(RootPos() - sitePart.transform.TransformPoint(fp), (sitePart.transform.rotation * fr) * Vector3.up);
+                float launchFloor = launchAbove - (editorRootY - p.FloorY) - lift;   // 0 = the launch floor is the editor floor
+                Log($"floors: editor floor y {p.FloorY:F2}, root {editorRootY - p.FloorY:F2} m above it in the editor, {launchAbove:F2} m above the site frame at launch (clearance {lift:F2}); launch floor - editor floor {launchFloor:F2} m{(Mathf.Abs(launchFloor) < 0.01f ? " (match)" : " (MISMATCH)")}");
+            }
             Log($"'{p.ShipName}': {ship.parts.Count} part(s), lowest {lowest:F2} floor {p.FloorY:F2} lift {lift:F2}; frame at {sitePart.transform.TransformPoint(fp)} up {(sitePart.transform.rotation * fr) * Vector3.up}");
 
             // On the ground the site stays the active vessel until the craft has unpacked: switching at once repacks the site,
             // and as it unpacks again stock's ground-contact search lifts it into the craft (seen at the Minimus pad).
             assemble.Invoke(null, new object[] { ship, "", "", sitePart.flagURL ?? HighLogic.CurrentGame.flagURL, HighLogic.CurrentGame, new VesselCrewManifest(),
-                true, !p.Landed, true, false, null, false, false });
+                true, !p.Landed, p.Landed, false, null, false, false });   // isLanded only on the ground (in orbit it broke joints)
             var nv = root.GetComponent<Vessel>();
             od.vessel = nv;
             Watch(nv, site);
@@ -277,6 +285,9 @@ namespace KSPShipyard
                 {
                     for (float t2 = Time.realtimeSinceStartup; Time.realtimeSinceStartup - t2 < 20; )
                     {
+                        // The cause of the dock's broken joints (force 0): KSP unpacked the craft while this loop still
+                        // teleported every part each frame (HoldVesselUnpack did not hold it). Never re-pose unpacked parts.
+                        if (!nv.packed) { Log($"unpacked by KSP during the re-pose at t+{Time.time - WatchStart:F2}; re-pose stopped"); break; }
                         bool started = nv.parts.All(q => q.started);
                         nv.SetRotation(RootRot(), true);
                         nv.SetPosition(RootPos(), true);
@@ -287,12 +298,31 @@ namespace KSPShipyard
                     }
                 }
                 finally { FlightGlobals.overrideOrbit = false; }
-                SetCraftOrbit(OrbitDriver.UpdateMode.UPDATE);
+                if (nv.packed) SetCraftOrbit(OrbitDriver.UpdateMode.UPDATE);
                 nv.situation = Vessel.Situations.ORBITING;
                 // Off rails once, then the parts take the site's velocity in the physics frame: stock unpacking an assembled
                 // craft gives it the body-fixed (prelaunch) velocity, which in orbit is a few km/s off.
-                for (float t3 = Time.realtimeSinceStartup; nv.packed && Time.realtimeSinceStartup - t3 < 5; ) { nv.GoOffRails(); yield return new WaitForFixedUpdate(); }
-                nv.IgnoreGForces(20);
+                // G-forces ignored from before the parts get rigidbodies, and the site's velocity given in the same step as
+                // off rails: a velocity jump one step later counted as a huge acceleration and broke joints (force 0) and
+                // exploded parts.
+                nv.IgnoreGForces(240);
+                if (!nv.packed)
+                {
+                    var sv0 = site.rootPart.Rigidbody != null ? site.rootPart.Rigidbody.velocity : Vector3.zero;
+                    foreach (var q in nv.parts) if (q.Rigidbody != null) { q.Rigidbody.velocity = sv0; q.Rigidbody.angularVelocity = Vector3.zero; }
+                }
+                for (float t3 = Time.realtimeSinceStartup; nv.packed && Time.realtimeSinceStartup - t3 < 5; )
+                {
+                    nv.GoOffRails();
+                    if (!nv.packed)
+                    {
+                        var sv0 = site.rootPart.Rigidbody != null ? site.rootPart.Rigidbody.velocity : Vector3.zero;
+                        int rb = 0; foreach (var q in nv.parts) if (q.Rigidbody != null) { q.Rigidbody.velocity = sv0; q.Rigidbody.angularVelocity = Vector3.zero; rb++; }
+                        Log($"off rails at t+{Time.time - WatchStart:F2}: site velocity set on {rb}/{nv.parts.Count} rigidbodies in the same step");
+                        break;
+                    }
+                    yield return new WaitForFixedUpdate();
+                }
                 for (int i = 0; i < 5; i++)
                 {
                     var sv = site.rootPart.Rigidbody != null ? site.rootPart.Rigidbody.velocity : Vector3.zero;
@@ -341,9 +371,10 @@ namespace KSPShipyard
         }
 
         /// <summary>Logs the first part deaths, joint breaks and collisions of the new craft (where it comes apart).</summary>
+        private static float WatchStart;
         private static void Watch(Vessel nv, Vessel site)
         {
-            int n = 0; float t0 = Time.time;
+            int n = 0; float t0 = WatchStart = Time.time;
             var craft = new HashSet<Part>(nv.parts);
             EventData<Part>.OnEvent die = null; EventData<PartJoint, float>.OnEvent brk = null; EventData<EventReport>.OnEvent col = null;
             void Done() { GameEvents.onPartDie.Remove(die); GameEvents.onPartJointBreak.Remove(brk); GameEvents.onCollision.Remove(col); GameEvents.onCrash.Remove(col); GameEvents.onOverheat.Remove(col); }
