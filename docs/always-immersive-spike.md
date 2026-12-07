@@ -202,3 +202,24 @@ EVE clouds are not visible near the horizon in the editor views (SC shows a few)
   no black terrain/sky, no camera jump, clouds present. Exit by real click still returns to the Space Center.
 - Still visible: the part-list panel on the very first frame is briefly drawn unfilled (stock UI populating); the water-tower
   flare sprite on the pad (as before).
+
+## Site switching (run 2026-12-06 18:27, `runs/20261206-182736`)
+
+- `ImmersiveEditorWorld.LateUpdate` watches `EditorLogic.fetch.launchSiteName` (the stock picker's toggle calls
+  `EditorDriver.setLaunchSite`, which sets it). On a change `SwitchSite` shows KSP's loading screen and holds it
+  (`ImmersiveEditor.HoldLoadingScreenNow`, same Hide prefix as the scene load), waits two frames, takes the new site's spawn
+  transform (`SpawnTransform`: SpaceCenterFacility spawn point, else `PSystemSetup.GetLaunchSite`), moves the floating origin
+  there; `Pose` then puts the FlightCamera (the PQS target since SetSpaceCentre) at the new site. Release uses the same
+  readiness wait as the scene load (`WaitReadyThenRelease`), with at least 2 s. The editor floor and craft are untouched.
+- Sites offered in shipyard-dev (sandbox, Making History installed): VAB only `LaunchPad` (EditorDriver.ValidLaunchSites;
+  Desert/Woomerang pads not offered); SPH `Runway`, `Island_Airfield`.
+- Driver (`AiSwitchSites` in devdriver/Immersive.cs): real cursor moves onto the picker's `LaunchSitesHoverArea` (the panel
+  slides down), real click on the site's toggle, every 6th frame shot. Hold ~3 s per switch, no black frame under it,
+  root part stays at the same editor position, Exit still works. No CHECK-FAILED.
+- Runway -> Island -> Runway: back on the Runway the view is identical to before (`ai-SPH-site-Runway-final.png`).
+- STILL WRONG at Island_Airfield (`ai-SPH-site-Island_Airfield-final.png`): the camera sees a grassy hillside with the
+  whole lower half of the view black (a large flat black surface under the craft, no runway visible). The spawn transform's
+  forward logged as (0,1,0) (fallback heading used). Not yet diagnosed; candidates: the Island airfield PQSCity2 model not
+  activated/lit (its LOD/`OnSetup` keyed to the Space Center camera), Scatterer ocean or Parallax near quads not re-targeted
+  after a large origin jump (try `FloatingOrigin.ResetOffset`/PQS `ForceStart`/Scatterer body re-init), or a wrong spawn
+  height. Next: log PQSCity2 state + a flight-camera raycast at the island, and compare with launching to the island in stock.

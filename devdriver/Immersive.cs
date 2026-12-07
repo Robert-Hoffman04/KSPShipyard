@@ -218,6 +218,7 @@ public partial class ShipyardDevDriver
                         yield return Wait(1, "pod back");
                     }
                     yield return AiDiag(f.ToString());
+                    yield return AiSwitchSites(M, f.ToString(), root);
                 }
                 var ex = EditorLogic.fetch.exitBtn;
                 yield return OsClick(ScreenCenter(ex.gameObject), false);
@@ -248,6 +249,93 @@ public partial class ShipyardDevDriver
                 if (HighLogic.LoadedScene != GameScenes.SPACECENTER) { Shot("ai-" + f + "-exit-stuck"); yield return Wait(1, "shot"); yield break; }
                 yield return Wait(5, "back at KSC");
                 Shot("ai-" + f + "-3-back");
+                yield return Wait(1, "shot");
+            }
+        }
+
+        /// <summary>PLAN §15 site switching: real clicks on every other site in the stock launch-site picker, then back to the
+        /// first. Each switch must cover itself with the loading screen, move the world to the site's spawn point and keep the
+        /// placed root part where it was on the editor floor.</summary>
+        static readonly System.Type itemType = typeof(KSP.UI.UILaunchsiteController).Assembly.GetType("KSP.UI.Screens.EditorLaunchPadItem");
+        static System.Collections.Generic.IEnumerable<Component> PadItems(Component ctl, bool all) => ctl.GetComponentsInChildren(itemType, all);
+        static string PadSite(Component i) => (string)itemType.GetField("siteName", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic).GetValue(i);
+
+        static Vector2[] Corners(GameObject g)
+        {
+            var canvas = g.GetComponentInParent<Canvas>();
+            var cam = canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay ? canvas.worldCamera : null;
+            var c = new Vector3[4]; ((RectTransform)g.transform).GetWorldCorners(c);
+            return c.Select(x => RectTransformUtility.WorldToScreenPoint(cam, x)).ToArray();
+        }
+        static string Rect(GameObject g) { var c = Corners(g); return c[0] + "-" + c[2]; }
+        static Vector2 VisibleStrip(GameObject g)
+        {
+            var c = Corners(g);
+            float lo = Mathf.Min(c[0].y, c[2].y), hi = Mathf.Max(c[0].y, c[2].y);
+            float y = Mathf.Min((lo + hi) / 2, Mathf.Min(hi, Screen.height) - 4);
+            return new Vector2((c[0].x + c[2].x) / 2, y);
+        }
+
+        IEnumerator AiSwitchSites(string M, string f, Part root)
+        {
+            var ctl = Object.FindObjectOfType<KSP.UI.UILaunchsiteController>();
+            Check(ctl != null, M + ": the stock launch-site picker exists in the " + f);
+            if (ctl == null) yield break;
+            string first = EditorLogic.fetch.launchSiteName;
+            var sites = PadItems(ctl, true).Select(i => PadSite(i)).ToList();
+            L(M + ": " + f + " picker sites [" + string.Join(", ", sites.ToArray()) + "], current " + first + ", valid [" + string.Join(", ", EditorDriver.ValidLaunchSites.ToArray()) + "]");
+            var order = sites.Where(x => x != first).ToList();
+            if (!order.Any()) { L(M + ": only one site in the picker"); yield break; }
+            order.Add(first);
+            Vector3 rootPos = root != null ? root.transform.position : Vector3.zero;
+            foreach (var site in order)
+            {
+                // Hover the picker so it slides open, then click the site's toggle.
+                // The picker opens while the pointer is over the launch button area (its launchSitesSelectable).
+                var sel = (Component)typeof(KSP.UI.UILaunchsiteController).GetField("launchSitesSelectable", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(ctl);
+                // Hidden, the panel sits above the top edge; only its lowest strip shows under the top bar: hover there.
+                var hover = VisibleStrip(sel.gameObject);
+                L(M + ": picker rects: controller " + Rect(ctl.gameObject) + " selectable " + Rect(sel.gameObject));
+                L(M + ": hovering the launch-site picker at " + hover + " ui hit [" + UiHitAt(hover) + "]");
+                for (int k = 0; k <= 10; k++) { MoveCursor(hover + new Vector2(0, (10 - k) * -8f)); yield return null; }
+                Component item = null;
+                float tw = Time.realtimeSinceStartup;
+                while (Time.realtimeSinceStartup - tw < 5)
+                {
+                    yield return null;
+                    item = PadItems(ctl, false).FirstOrDefault(i => PadSite(i) == site);
+                    if (item == null) continue;
+                    var c = ScreenCenter(((Component)itemType.GetField("toggleSetDefault").GetValue(item)).gameObject);
+                    if (c.y > 0 && c.y < Screen.height && UiHitAt(c).Length > 0) break;
+                }
+                yield return Wait(0.5f, "picker open");
+                var bf = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+                L(M + ": picker state: panel " + ctl.panel.anchoredPosition + " normal " + ctl.positionNormal + " hovered " + ctl.positionHovered + " locked " + ctl.locked
+                    + " pointOver " + typeof(KSP.UI.UIHoverSlidePanel).GetField("pointOver", bf).GetValue(ctl) + " ui hit [" + UiHitAt(hover) + "] item rect " + (item != null ? Rect(((Component)itemType.GetField("toggleSetDefault").GetValue(item)).gameObject) : "none")
+                    + " locks [" + string.Join(", ", InputLockManager.lockStack.Keys.ToArray()) + "]");
+                Shot("ai-" + f + "-site-" + site + "-picker");
+                if (item == null) { Check(false, M + ": picker item " + site + " visible"); Shot("ai-" + f + "-site-" + site + "-noitem"); yield return Wait(1, "shot"); continue; }
+                var at = ScreenCenter(((Component)itemType.GetField("toggleSetDefault").GetValue(item)).gameObject);
+                L(M + ": clicking site " + site + " at " + at + " ui hit [" + UiHitAt(at) + "]");
+                yield return OsClick(at, false);
+                float t0 = Time.realtimeSinceStartup;
+                int fr = 0;
+                // Every 6th frame until the cover is gone and 3 s after: none may show black terrain or half-built geometry.
+                bool sawHold = false;
+                while (Time.realtimeSinceStartup - t0 < 30)
+                {
+                    sawHold |= ImmersiveEditor.HoldingLoadingScreen;
+                    if (fr % 6 == 0) Shot("ai-" + f + "-site-" + site + "-" + fr.ToString("D3"));
+                    yield return null; fr++;
+                    if (ImmersiveEditor.SiteName == site && !ImmersiveEditor.HoldingLoadingScreen && Time.realtimeSinceStartup - t0 > 1) break;
+                }
+                Check(ImmersiveEditor.SiteName == site && !ImmersiveEditor.HoldingLoadingScreen, M + ": " + f + " world moved to " + site + " and the loading screen dropped within 30 s (" + (Time.realtimeSinceStartup - t0).ToString("F1") + " s, held " + sawHold + ")");
+                float td = Time.realtimeSinceStartup;
+                for (; Time.realtimeSinceStartup - td < 3; fr++) { if (fr % 6 == 0) Shot("ai-" + f + "-site-" + site + "-" + fr.ToString("D3")); yield return null; }
+                MoveCursor(new Vector2(Screen.width * 0.5f, Screen.height * 0.5f));
+                yield return Wait(4, "settle");
+                Check(root == null || (root.transform.position - rootPos).magnitude < 0.01f, M + ": the root part stays on the editor floor at " + site + " (" + (root ? root.transform.position.ToString() : "none") + ")");
+                Shot("ai-" + f + "-site-" + site + "-final");
                 yield return Wait(1, "shot");
             }
         }

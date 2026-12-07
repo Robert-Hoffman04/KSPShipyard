@@ -70,6 +70,17 @@ namespace KSPShipyard
             return HoldingLoadingScreen;
         }
 
+        /// <summary>Shows KSP's loading screen in the open editor (a launch-site switch) and holds it like the scene load.</summary>
+        internal static void HoldLoadingScreenNow(string why)
+        {
+            var inst = HarmonyLib.AccessTools.Field(typeof(LoadingBufferMask), "Instance")?.GetValue(null) as LoadingBufferMask;
+            if (inst == null) { Log("no LoadingBufferMask; switch not covered (" + why + ")"); return; }
+            HoldingLoadingScreen = true;
+            holdSince = Time.realtimeSinceStartup;
+            HarmonyLib.AccessTools.Method(typeof(LoadingBufferMask), "Show")?.Invoke(inst, null);
+            Log("loading screen shown and held (" + why + ")");
+        }
+
         internal static void ReleaseLoadingScreen(string why)
         {
             if (!HoldingLoadingScreen) return;
@@ -155,12 +166,17 @@ namespace KSPShipyard
             if (scenery == null) { ImmersiveEditor.Log("no " + root + "; world not shown"); ImmersiveEditor.ReleaseLoadingScreen("no scenery"); yield break; }
             Enable(scenery);
             if (!on) { ImmersiveEditor.ReleaseLoadingScreen("world not shown"); yield break; }
-            // The loading screen stays up until Scatterer and Parallax say they are ready and frames have settled (terrain
-            // quads built, no load hitches), so the first frame seen is the finished view.
+            ImmersiveEditor.Log("world shown; waiting for the visual mods under the loading screen");
+            yield return WaitReadyThenRelease(0, "the world was shown");
+        }
+
+        /// <summary>The loading screen stays up until Scatterer and Parallax say they are ready and frames have settled (terrain
+        /// quads built, no load hitches), so the first frame seen is the finished view.</summary>
+        private IEnumerator WaitReadyThenRelease(float minSeconds, string after)
+        {
             float t0 = Time.realtimeSinceStartup;
             int calm = 0, frames = 0;
             string state = "";
-            ImmersiveEditor.Log("world shown; waiting for the visual mods under the loading screen");
             while (ImmersiveEditor.HoldActive())
             {
                 yield return null;
@@ -169,10 +185,34 @@ namespace KSPShipyard
                 // Settled: ready for 15 frames in a row with no load hitch (frame over 0.3 s) among them. The editor here runs
                 // slower than the Space Center under the loading screen, so no absolute frame-rate target.
                 calm = ready && Time.unscaledDeltaTime < 0.3f ? calm + 1 : 0;
-                if (calm >= 15) break;
+                if (calm >= 15 && Time.realtimeSinceStartup - t0 >= minSeconds) break;
                 if (Time.realtimeSinceStartup - t0 > 20f) { state += " (gave up waiting)"; break; }
             }
-            ImmersiveEditor.ReleaseLoadingScreen($"{frames} frame(s) after the world was shown: {state}");
+            ImmersiveEditor.ReleaseLoadingScreen($"{frames} frame(s) after {after}: {state}");
+        }
+
+        private bool switching;
+
+        /// <summary>PLAN §15 site switching: the stock launch-site picker (EditorDriver.setLaunchSite) changed
+        /// EditorLogic.launchSiteName. Under the loading screen, the floating origin moves to the new site's spawn point (the
+        /// PQS, KSC/launch-site PQSCities, Scatterer and Parallax follow the FlightCamera, which Pose puts there); the editor
+        /// floor and the craft stay where they are, so the craft now stands on the new site.</summary>
+        private IEnumerator SwitchSite(string site)
+        {
+            switching = true;
+            string from = ImmersiveEditor.SiteName;
+            var sp = SpawnTransform(site);
+            if (sp == null) { ImmersiveEditor.Log("no spawn point for '" + site + "'; world stays at '" + from + "'"); ImmersiveEditor.SiteName = site; switching = false; yield break; }
+            ImmersiveEditor.HoldLoadingScreenNow("launch site " + from + " -> " + site);
+            yield return null;   // the loading screen is drawn before anything moves
+            yield return null;
+            spawn = sp;
+            FloatingOrigin.SetOffset(spawn.position);
+            ImmersiveEditor.SiteName = site;
+            Pose();
+            ImmersiveEditor.Log($"site switched '{from}' -> '{site}': spawn {spawn.position} fwd {spawn.forward}");
+            yield return WaitReadyThenRelease(2f, "the site switch");
+            switching = false;
         }
 
         private void Enable(GameObject scenery)
@@ -262,6 +302,9 @@ namespace KSPShipyard
             if (!on) return;
             if (Time.realtimeSinceStartup < hideUntil) { int n = HideScenery(); if (n > 0) ImmersiveEditor.Log(n + " more scenery renderer(s) hidden"); }
             Pose();
+            var el = EditorLogic.fetch;
+            if (!switching && el != null && !string.IsNullOrEmpty(el.launchSiteName) && el.launchSiteName != ImmersiveEditor.SiteName)
+                StartCoroutine(SwitchSite(el.launchSiteName));
         }
         private void OnCameraPreCull(Camera c)
         {
