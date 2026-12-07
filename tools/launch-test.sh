@@ -54,7 +54,7 @@ fi
 mkdir -p "$RUN"
 rm -f "$L"
 rm -rf "$SHOTS"
-host sh -c "setsid '$REPO/tools/watchdog.sh' '$RUN/watchdog.log' 7000 2500 1800 >/dev/null 2>&1 &"
+host sh -c "setsid '$REPO/tools/watchdog.sh' '$RUN/watchdog.log' 7000 2500 $( [ $KEEP = 1 ] && echo 86400 || echo 1800 ) >/dev/null 2>&1 &"
 host sh -c "cd '$R' && setsid ./kspvfs/target/debug/kspvfs '$I/instance.toml' >'$RUN/launch.out' 2>&1 &"
 echo "launched; run folder $RUN"
 

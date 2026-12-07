@@ -378,6 +378,7 @@ namespace KSPShipyard
 
         public static Transform SpawnTransform(string site)
         {
+            if (CraftSites.IsSite(site)) return CraftSites.SpawnTransform(site);
             var fac = PSystemSetup.Instance.GetSpaceCenterFacility(site);
             var sp = fac?.GetSpawnPoint(site);
             ImmersiveEditor.Log($"site '{site}': facility {(fac != null ? fac.name + " transform " + (fac.facilityTransform ? fac.facilityTransform.name : "null") : "null")}, spawn point {(sp != null ? sp.name + " url " + sp.spawnTransformURL : "null")}");

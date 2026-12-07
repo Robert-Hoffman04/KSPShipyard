@@ -1,0 +1,222 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using HarmonyLib;
+using KSP.UI;
+using UnityEngine;
+
+namespace KSPShipyard
+{
+    /// <summary>
+    /// PLAN §16: a craft launch site. On the Construction Flag part, and added by ModuleManager to every part with built-in
+    /// build areas (ModuleBuildPad). Its transform is the editor floor origin and orientation (part up = editor up, part +Z =
+    /// the SPH's forward, editor +Z). Whenever its vessel is loaded it records whether the vessel's build area is valid; that
+    /// result is saved with the part, and the stock editor launch-site list offers the site while it is valid.
+    /// </summary>
+    public class ModuleConstructionSite : PartModule
+    {
+        [KSPField(isPersistant = true, guiActive = true, guiActiveEditor = true, guiActiveUnfocused = true, unfocusedRange = 200f, guiName = "#KSPShipyard_SiteEditor")]
+        [UI_ChooseOption(scene = UI_Scene.All, requireFullControl = false, options = new[] { "VAB", "SPH" })]
+        public string siteEditor = "VAB";
+
+        /// <summary>The vessel's build area was valid the last time it was loaded (PLAN §16).</summary>
+        [KSPField(isPersistant = true)]
+        public bool siteValid;
+
+        [KSPField(isPersistant = true, guiActive = true, guiName = "#KSPShipyard_SiteState")]
+        public string siteState = "";
+
+        private GameObject arrow;
+        private float nextCheck;
+
+        public bool IsSph => siteEditor == "SPH";
+
+        public override void OnStart(StartState state)
+        {
+            UpdateArrow();
+        }
+
+        private void UpdateArrow()
+        {
+            bool want = IsSph && (HighLogic.LoadedSceneIsFlight || HighLogic.LoadedSceneIsEditor);
+            if (want && arrow == null)
+            {
+                // The SPH's forward: the part's +Z, along the floor 0.6 m up (BuildAreaVisual's sideways arrow).
+                arrow = BuildAreaVisual.CreateUpArrow(true);
+                arrow.name = "KSPShipyard site forward arrow";
+                arrow.transform.SetParent(part.transform, false);
+            }
+            else if (!want && arrow != null) { BuildAreaVisual.Destroy(arrow); arrow = null; }
+        }
+
+        private void Update()
+        {
+            UpdateArrow();
+            if (!HighLogic.LoadedSceneIsFlight || vessel == null || !vessel.loaded || Time.time < nextCheck) return;
+            nextCheck = Time.time + 3f;
+            Check();
+        }
+
+        /// <summary>The vessel's build area for its situation, in this part's frame (PLAN §7). A construction flag on a craft
+        /// without any markers or pads counts on its own (landed, splashed or in orbit).</summary>
+        public void Check()
+        {
+            bool was = siteValid;
+            try
+            {
+                var s = ShipyardConfig.Settings;
+                var r = BuildAreaCollector.Collect(vessel, part.transform.position, part.transform.rotation, null, s);
+                bool anyMarker = vessel.parts.Any(p => p.FindModulesImplementing<ModuleBuildMarker>().Any(m => m.Type != MarkerType.None));
+                if (r.Mode == BuildMode.None) { siteValid = false; siteState = Vessel.GetSituationString(vessel); }
+                else if (!anyMarker && part.FindModuleImplementing<ModuleBuildPad>() == null) { siteValid = true; siteState = "flag only"; }
+                else
+                {
+                    siteValid = r.Result != null && r.Result.Ok;
+                    siteState = siteValid ? r.Mode + " area valid" : (r.Problems.LastOrDefault() ?? "not valid");
+                }
+            }
+            catch (Exception e) { siteValid = false; siteState = "error"; Debug.LogException(e); }
+            if (was != siteValid || !logged) { logged = true; Debug.Log($"[{Geometry.ShipyardVersion.Name}] site '{vessel.vesselName}' / {part.partInfo.name}: valid {siteValid} ({siteState}), editor {siteEditor}"); }
+        }
+        private bool logged;
+
+        public override void OnSave(ConfigNode node)
+        {
+            if (HighLogic.LoadedSceneIsFlight && vessel != null && vessel.loaded) { Check(); node.SetValue("siteValid", siteValid); node.SetValue("siteState", siteState); }
+        }
+
+        private void OnDestroy() { if (arrow != null) BuildAreaVisual.Destroy(arrow); }
+    }
+
+    /// <summary>PLAN §16: the craft launch sites in the current save, from the saved vessels.</summary>
+    public static class CraftSites
+    {
+        public const string Prefix = "KSPShipyardSite:";
+
+        public class Site
+        {
+            public string Name, Display, Editor;
+            public ProtoVessel Vessel;
+            public ProtoPartSnapshot Part;
+        }
+
+        public static bool IsSite(string name) => name != null && name.StartsWith(Prefix, StringComparison.Ordinal);
+
+        public static List<Site> All()
+        {
+            var list = new List<Site>();
+            var fs = HighLogic.CurrentGame?.flightState;
+            if (fs == null) return list;
+            foreach (var pv in fs.protoVessels)
+            {
+                var mine = new List<Site>();
+                foreach (var pp in pv.protoPartSnapshots)
+                    foreach (var m in pp.modules)
+                    {
+                        if (m.moduleName != nameof(ModuleConstructionSite) || m.moduleValues == null) continue;
+                        bool valid = false;
+                        bool.TryParse(m.moduleValues.GetValue("siteValid"), out valid);
+                        if (!valid) continue;
+                        string ed = m.moduleValues.GetValue("siteEditor") ?? "VAB";
+                        mine.Add(new Site { Name = Prefix + pv.persistentId + ":" + pp.persistentId, Display = pv.vesselName, Editor = ed, Vessel = pv, Part = pp });
+                    }
+                if (mine.Count > 1) foreach (var s in mine) s.Display += " (" + (s.Part.partInfo != null ? s.Part.partInfo.title : s.Part.partName) + ")";
+                list.AddRange(mine);
+            }
+            return list;
+        }
+
+        public static Site Find(string name) => All().FirstOrDefault(s => s.Name == name);
+
+        private static GameObject anchor;
+
+        /// <summary>A transform at the site part's saved pose, parented to its body (so it follows the floating origin): the
+        /// vessel as ProtoVessel.Load places it (landed: surface position; else its orbit now), the part as
+        /// ProtoPartSnapshot.Load (localPosition under the vessel, rotation vessel * part).</summary>
+        public static Transform SpawnTransform(string name)
+        {
+            var s = Find(name);
+            if (s == null) { ImmersiveEditor.Log("craft site '" + name + "' not found or not valid"); return null; }
+            var pv = s.Vessel;
+            var body = pv.orbitSnapShot != null ? FlightGlobals.Bodies[pv.orbitSnapShot.ReferenceBodyIndex] : null;
+            if (body == null) return null;
+            Vector3d vpos;
+            bool landed = pv.situation == Vessel.Situations.LANDED || pv.situation == Vessel.Situations.SPLASHED || pv.situation == Vessel.Situations.PRELAUNCH;
+            if (landed) vpos = body.GetWorldSurfacePosition(pv.latitude, pv.longitude, pv.altitude);
+            else
+            {
+                var o = pv.orbitSnapShot.Load();
+                vpos = o.getPositionAtUT(Planetarium.GetUniversalTime());
+            }
+            var vrot = body.bodyTransform.rotation * pv.rotation;
+            if (anchor == null)
+            {
+                anchor = new GameObject("KSPShipyard craft site anchor");
+                // The site's floor point and forward (editor +Z), drawn in the world (layer 15, which the flight cameras draw):
+                // the site's own vessel is not loaded in the editor.
+                var a = BuildAreaVisual.CreateUpArrow(true);
+                a.transform.SetParent(anchor.transform, false);
+                a.transform.localScale = Vector3.one * 2f;
+                foreach (var tr in a.GetComponentsInChildren<Transform>(true)) tr.gameObject.layer = 15;
+            }
+            var t = anchor.transform;
+            t.SetParent(body.bodyTransform, true);
+            t.position = (Vector3)vpos + vrot * s.Part.position;
+            t.rotation = vrot * s.Part.rotation;
+            ImmersiveEditor.Log($"craft site '{s.Display}' ({pv.situation} at {body.bodyName}): part {s.Part.partName} at {t.position}, up {t.up}, fwd {t.forward}");
+            return t;
+        }
+
+        public static string DisplayName(string name) => Find(name)?.Display ?? name;
+    }
+
+    /// <summary>PLAN §16: valid craft sites matching the open editor join the stock valid launch sites.</summary>
+    [HarmonyPatch(typeof(EditorDriver), "setupValidLaunchSites")]
+    internal static class EditorDriverCraftSites
+    {
+        private static void Postfix()
+        {
+            if (!ImmersiveEditor.Enabled) return;
+            string fac = EditorDriver.editorFacility == EditorFacility.SPH ? "SPH" : "VAB";
+            var v = EditorDriver.ValidLaunchSites;
+            foreach (var s in CraftSites.All())
+                if (s.Editor == fac && !v.Contains(s.Name)) v.Add(s.Name);
+            ImmersiveEditor.Log("valid launch sites: " + string.Join(", ", v.ToArray()));
+        }
+    }
+
+    /// <summary>The stock launch-site list adds an item only for stock facilities and launch sites: add ours.</summary>
+    [HarmonyPatch(typeof(UILaunchsiteController), "setupItems")]
+    internal static class LaunchsiteControllerCraftSites
+    {
+        private static readonly System.Reflection.MethodInfo add = AccessTools.Method(typeof(UILaunchsiteController), "addlaunchPadItem");
+        private static void Postfix(UILaunchsiteController __instance)
+        {
+            foreach (var n in EditorDriver.ValidLaunchSites)
+                if (CraftSites.IsSite(n)) add.Invoke(__instance, new object[] { n, CraftSites.DisplayName(n) });
+        }
+    }
+
+    /// <summary>Launching from a craft site is a later milestone (PLAN §16): stock would launch at an unknown site.</summary>
+    [HarmonyPatch(typeof(EditorLogic), nameof(EditorLogic.launchVessel), new Type[0])]
+    internal static class LaunchVesselCraftSite
+    {
+        private static bool Prefix(EditorLogic __instance)
+        {
+            if (!CraftSites.IsSite(__instance.launchSiteName)) return true;
+            ScreenMessages.PostScreenMessage("Launching from a craft site is not available yet.", 5f);
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(EditorLogic), nameof(EditorLogic.launchVessel), new[] { typeof(string) })]
+    internal static class LaunchVesselSiteCraftSite
+    {
+        private static bool Prefix(string siteName)
+        {
+            if (!CraftSites.IsSite(siteName)) return true;
+            ScreenMessages.PostScreenMessage("Launching from a craft site is not available yet.", 5f);
+            return false;
+        }
+    }
+}

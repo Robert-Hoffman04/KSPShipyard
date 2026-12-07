@@ -1,0 +1,240 @@
+using System.Collections;
+using System.IO;
+using System.Linq;
+using KSP.UI;
+using KSP.UI.Screens;
+using KSPShipyard;
+using UnityEngine;
+
+// Flag "shipyard-dev-sites" (PLAN §16): a copy of saves/ManualTest (never the original). Each of the user's two craft (the
+// space dock and the Minimus launch pad) is loaded in flight so its site records validity; a Construction Flag is placed as a
+// craft's root in the VAB with real clicks and launched with a real click on Launch, then set to SPH. In the VAB and SPH the
+// stock launch-site list is opened with the real mouse and each craft site chosen with a real click; screenshots.
+public partial class ShipyardDevDriver
+{
+    partial class Runner
+    {
+        const string StSave = "shipyard-dev-sites";
+
+        IEnumerator StWaitScene(GameScenes s, string tag)
+        {
+            float t = Time.realtimeSinceStartup;
+            while (HighLogic.LoadedScene != s && Time.realtimeSinceStartup - t < 90) yield return new WaitForSeconds(0.5f);
+            aiTimedOut = HighLogic.LoadedScene != s;
+            Check(!aiTimedOut, "ST: scene " + s + " (" + tag + ")");
+        }
+
+        IEnumerator StVisit(string vesselName, string tag)
+        {
+            var fs = HighLogic.CurrentGame.flightState;
+            int idx = fs.protoVessels.FindIndex(p => p.vesselName == vesselName);
+            Check(idx >= 0, "ST: vessel '" + vesselName + "' in the save");
+            if (idx < 0) yield break;
+            GamePersistence.SaveGame("persistent", StSave, SaveMode.OVERWRITE);
+            FlightDriver.StartAndFocusVessel("persistent", idx);
+            yield return StWaitScene(GameScenes.FLIGHT, tag);
+            if (aiTimedOut) yield break;
+            ModuleConstructionSite site = null;
+            for (float t = Time.realtimeSinceStartup; Time.realtimeSinceStartup - t < 20; )
+            {
+                yield return new WaitForSeconds(1);
+                var v = FlightGlobals.ActiveVessel;
+                site = v != null ? v.FindPartModulesImplementing<ModuleConstructionSite>().FirstOrDefault() : null;
+                if (site != null && site.siteValid) break;
+            }
+            Check(site != null && site.siteValid, "ST: " + vesselName + " site valid in flight (" + (site != null ? site.siteState : "no site module") + ")");
+            Shot("st-flight-" + tag);
+            yield return Wait(1, "shot");
+        }
+
+        IEnumerator StToKsc()
+        {
+            GamePersistence.SaveGame("persistent", StSave, SaveMode.OVERWRITE);
+            HighLogic.LoadScene(GameScenes.SPACECENTER);
+            yield return StWaitScene(GameScenes.SPACECENTER, "ksc");
+            yield return Wait(5, "ksc settles");
+        }
+
+        IEnumerator StOpen(SpaceCenterBuilding b, string M)
+        {
+            yield return AiCloseDialogs(M);
+            bool ok = b != null && BuildingPoint(b, out var at, out var how);
+            Check(ok, M + ": a screen point on the building");
+            if (!ok) { aiTimedOut = true; yield break; }
+            BuildingPoint(b, out at, out how);
+            yield return OsClick(at, false);
+            yield return Wait(1, "hover");
+            if (HighLogic.LoadedScene == GameScenes.SPACECENTER) yield return OsClick(at, false);
+            ImmersiveEditor.Enabled = true;
+            yield return StWaitScene(GameScenes.EDITOR, M);
+            if (aiTimedOut) yield break;
+            float t0 = Time.realtimeSinceStartup;
+            while ((ImmersiveEditor.HoldingLoadingScreen || !ImmersiveEditor.Active) && Time.realtimeSinceStartup - t0 < 30) yield return null;
+            yield return Wait(4, "terrain");
+            yield return AiCloseDialogs(M);
+        }
+
+        /// <summary>Hovers the launch-site panel with the real mouse so it slides out; returns its items.</summary>
+        IEnumerator StShowList(string M, string shot)
+        {
+            var c = Resources.FindObjectsOfTypeAll<UILaunchsiteController>().FirstOrDefault(x => x.gameObject.scene.IsValid());
+            Check(c != null, M + ": launch-site panel exists");
+            if (c == null) yield break;
+            var sel = (Component)typeof(UILaunchsiteController).GetField("launchSitesSelectable", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(c);
+            // The panel slides out while the mouse is over the Launch button (stock hover).
+            MoveCursor(ScreenCenter(EditorLogic.fetch.launchBtn.gameObject));
+            yield return Wait(1, "hover launch");
+            MoveCursor(ScreenCenter(sel.gameObject));
+            yield return Wait(2, "panel slides out");
+            L(M + ": launch-site panel state " + c.gameObject.activeInHierarchy + " selectable at " + ScreenCenter(sel.gameObject));
+            yield return null;
+            Shot(shot);
+            yield return Wait(1, "shot");
+        }
+
+        IEnumerator StPick(string M, string siteName, string shot)
+        {
+            var c = Resources.FindObjectsOfTypeAll<UILaunchsiteController>().FirstOrDefault(x => x.gameObject.scene.IsValid());
+            var sel = (Component)typeof(UILaunchsiteController).GetField("launchSitesSelectable", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(c);
+            // The panel slides out while the mouse is over the Launch button (stock hover).
+            MoveCursor(ScreenCenter(EditorLogic.fetch.launchBtn.gameObject));
+            yield return Wait(1, "hover launch");
+            MoveCursor(ScreenCenter(sel.gameObject));
+            yield return Wait(2, "panel slides out");
+            L(M + ": launch-site panel state " + c.gameObject.activeInHierarchy + " selectable at " + ScreenCenter(sel.gameObject));
+            var itemType = typeof(EditorLogic).Assembly.GetType("KSP.UI.Screens.EditorLaunchPadItem");
+            Component item = null;
+            foreach (Component x in c.GetComponentsInChildren(itemType, true))
+            {
+                string n = (string)itemType.GetField("siteName").GetValue(x);
+                L(M + ": list item '" + n + "' text '" + ((TMPro.TextMeshProUGUI)itemType.GetField("textName").GetValue(x)).text + "'");
+                if (n == siteName) item = x;
+            }
+            Check(item != null, M + ": '" + siteName + "' in the launch-site list");
+            if (item == null) { Shot(shot + "-missing"); yield break; }
+            var tog = (UnityEngine.UI.Toggle)itemType.GetField("toggleSetDefault").GetValue(item);
+            yield return OsClick(ScreenCenter(tog.gameObject), false);
+            float t0 = Time.realtimeSinceStartup;
+            while (ImmersiveEditor.SiteName != siteName && Time.realtimeSinceStartup - t0 < 10) yield return null;
+            while (ImmersiveEditor.HoldingLoadingScreen && Time.realtimeSinceStartup - t0 < 30) yield return null;
+            Check(ImmersiveEditor.SiteName == siteName, M + ": the world moved to '" + siteName + "' (now '" + ImmersiveEditor.SiteName + "')");
+            MoveCursor(new Vector2(Screen.width * 0.6f, Screen.height * 0.5f));
+            yield return Wait(5, "terrain builds");
+            Shot(shot);
+            yield return Wait(1, "shot");
+        }
+
+        IEnumerator StPlaceRoot(string M, string partName)
+        {
+            var info = PartLoader.getPartInfoByName(partName);
+            Check(info != null, M + ": part " + partName + " exists");
+            if (info == null) yield break;
+            EditorPartIcon icon = null;
+            for (float ti = Time.realtimeSinceStartup; icon == null && Time.realtimeSinceStartup - ti < 10;)
+            {
+                icon = EditorPartList.Instance != null ? EditorPartList.Instance.GetComponentsInChildren<EditorPartIcon>().FirstOrDefault(i => i.partInfo == info && i.gameObject.activeInHierarchy) : null;
+                yield return null;
+            }
+            if (icon == null) { L(M + ": no visible icon for " + partName + "; held with SpawnPart, dropped with a real click"); EditorLogic.fetch.SpawnPart(info); }
+            else yield return OsClick(ScreenCenter(icon.gameObject), false);
+            MoveCursor(new Vector2(Screen.width * 0.55f, Screen.height * 0.5f));
+            yield return Wait(1, "held");
+            if (EditorLogic.SelectedPart != null) yield return OsClick(new Vector2(Screen.width * 0.55f, Screen.height * 0.5f), false);
+            yield return Wait(1, "placed");
+            Check(EditorLogic.RootPart != null && EditorLogic.RootPart.partInfo == info, M + ": " + partName + " placed as root");
+        }
+
+        IEnumerator Sites()
+        {
+            const string M = "ST";
+            yield return new WaitForSeconds(5);
+            string root = KSPUtil.ApplicationRootPath, src = Path.Combine(root, "saves/ManualTest"), dst = Path.Combine(root, "saves/" + StSave);
+            if (Directory.Exists(dst)) Directory.Delete(dst, true);
+            foreach (var f in Directory.GetFiles(src, "*", SearchOption.AllDirectories)) { var d = Path.Combine(dst, f.Substring(src.Length + 1)); Directory.CreateDirectory(Path.GetDirectoryName(d)); File.Copy(f, d); }
+            var g = GamePersistence.LoadGame("persistent", StSave, true, false);
+            HighLogic.SaveFolder = StSave;
+            HighLogic.CurrentGame = g;
+            g.Start();
+            yield return StWaitScene(GameScenes.SPACECENTER, "start");
+            if (aiTimedOut) yield break;
+            ImmersiveEditor.Enabled = true;
+            stockEditorVisit = true;
+            yield return Wait(3, "ksc");
+
+            Step(M + " visit craft");
+            yield return StVisit("Kerbin Ship Yard - Alpha", "dock");
+            if (aiTimedOut) yield break;
+            yield return StToKsc();
+            yield return StVisit("Minimus Launch Pad - Alpha", "pad");
+            if (aiTimedOut) yield break;
+            yield return StToKsc();
+
+            Step(M + " place flag");
+            yield return StOpen(Object.FindObjectOfType<VehicleAssemblyBuilding>(), M + " VAB (flag)");
+            if (aiTimedOut) yield break;
+            yield return StPlaceRoot(M, "KSPShipyard.ConstructionFlag");
+            Shot("st-vab-flag-placed");
+            yield return Wait(1, "shot");
+            yield return OsClick(ScreenCenter(EditorLogic.fetch.launchBtn.gameObject), false);
+            for (float t = Time.realtimeSinceStartup; HighLogic.LoadedScene == GameScenes.EDITOR && Time.realtimeSinceStartup - t < 10;)
+            {
+                yield return Wait(1, "launch");
+                yield return AiCloseDialogs(M + " launch");
+            }
+            yield return StWaitScene(GameScenes.FLIGHT, "flag launch");
+            if (aiTimedOut) yield break;
+            yield return Wait(8, "flag settles");
+            var flag = FlightGlobals.ActiveVessel?.FindPartModulesImplementing<ModuleConstructionSite>().FirstOrDefault();
+            Check(flag != null, M + ": flag vessel in flight");
+            if (flag != null)
+            {
+                // The Editor setting through its part-menu field (as the PAW's chooser sets it).
+                flag.siteEditor = "SPH";
+                FlightGlobals.ActiveVessel.vesselName = "Flag Site";
+                flag.Check();
+                yield return Wait(2, "arrow");
+                Check(flag.siteValid, M + ": flag site valid (" + flag.siteState + ")");
+                var arrow = flag.part.transform.Find("KSPShipyard site forward arrow");
+                Check(arrow != null, M + ": SPH forward arrow on the flag");
+                FlightCamera.fetch.SetDistance(12);
+                yield return Wait(2, "camera");
+                Shot("st-flight-flag-sph");
+                yield return Wait(1, "shot");
+            }
+            yield return StToKsc();
+
+            var sites = CraftSites.All();
+            foreach (var s in sites) L(M + ": saved site '" + s.Name + "' '" + s.Display + "' " + s.Editor);
+            var dock = sites.FirstOrDefault(s => s.Display.StartsWith("Kerbin Ship Yard"));
+            var pad = sites.FirstOrDefault(s => s.Display.StartsWith("Minimus Launch Pad"));
+            var fl = sites.FirstOrDefault(s => s.Display.StartsWith("Flag Site"));
+            Check(dock != null && pad != null && fl != null, M + ": three valid sites saved (dock " + (dock != null) + ", pad " + (pad != null) + ", flag " + (fl != null) + ")");
+
+            Step(M + " VAB list");
+            yield return StOpen(Object.FindObjectOfType<VehicleAssemblyBuilding>(), M + " VAB");
+            if (aiTimedOut) yield break;
+            yield return StShowList(M, "st-vab-list");
+            if (dock != null) yield return StPick(M, dock.Name, "st-vab-dock");
+            if (pad != null) yield return StPick(M, pad.Name, "st-vab-pad");
+            yield return OsClick(ScreenCenter(EditorLogic.fetch.exitBtn.gameObject), false);
+            yield return Wait(2, "exit");
+            yield return AiCloseDialogs(M + " exit");
+            yield return StWaitScene(GameScenes.SPACECENTER, "exit vab");
+            if (aiTimedOut) yield break;
+            yield return Wait(4, "ksc");
+
+            Step(M + " SPH list");
+            yield return StOpen(Object.FindObjectOfType<SpacePlaneHangarBuilding>(), M + " SPH");
+            if (aiTimedOut) yield break;
+            yield return StShowList(M, "st-sph-list");
+            if (fl != null)
+            {
+                yield return StPick(M, fl.Name, "st-sph-flag");
+                yield return StPlaceRoot(M, "Mark1Cockpit");
+                yield return Wait(3, "cockpit");
+                Shot("st-sph-flag-cockpit");
+                yield return Wait(1, "shot");
+            }
+        }
+    }
+}

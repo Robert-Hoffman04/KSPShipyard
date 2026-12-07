@@ -175,6 +175,9 @@ KSPShipyard/
 
 ## 7. Build areas
 
+*§16 (2026-12-06): build areas now qualify a craft launch site (a construction flag or build-area part) instead of a build
+port; the marker, pad and flood rules below still define what a valid area is.*
+
 ### 7.1 Markers
 
 - **Orbital markers:** mounted on the construction craft only. At least 4 non-coplanar markers.
@@ -417,6 +420,9 @@ KSPSHIPYARD_COST
 
 ## 10. Spawning: attached to the build port
 
+*Superseded by §16 (2026-12-06): new craft are no longer built off docking ports; they are designed in the always-immersive
+editor at a construction flag or build-area part and launched from there. This section stays as the record of the port route.*
+
 The assembled craft becomes part of the construction vessel, attached to the build port, with
 the port in the stock `PreAttached` state. Release is the stock **Undock** entry, which on a PreAttached port runs the stock node decouple.
 
@@ -537,6 +543,42 @@ design view, changed, and rebuilt as a refit job.
   provider charges stock funds and launches exactly like stock. Later pads can plug in their own
   provider (for example shipyard-style resources and work) without changing the editor code.
   Crew sourcing follows the same per-site provider split.
-- **Unchanged:** port builds (§1–§14) and refit keep working as they do now.
+- **Unchanged:** refit keeps working as it does now. *Superseded by §16:* building off a docking port (§1–§10 port
+  builds) is replaced by construction flags and craft launch sites; the port-build code stays until §16 launching is in
+  place, then goes.
 - **First milestone:** a spike that shows the planet, KSC and launch site rendering in the editor
   scene in the right place around the editor, with the building hidden.
+
+## 16. Construction flags and craft launch sites (approved by the user, 2026-12-06)
+
+The user's words:
+
+> "Rather than having docking nodes be build off of, instead add a new part called a construction flag, do not worry too
+> much as this is a placeholder. It should let users pick between VAB/SPH. In either case, the flag is considered the floor
+> level for when editor loads. In case of sph, it will need to advertise which direction is forward clearly. If your craft
+> has a marker, and the marker had valid build area at the last time it was loaded, then it should appear as a launchable
+> location in the main editor drop down. Any part that currently has built-in build areas, (like the space dock and launch
+> pad in the save) should get the same functionality as the marker."
+
+Design:
+
+- **Construction flag:** a placeholder part (`KSPShipyard_ConstructionFlag`, a clone of a stock mesh; the mod still ships
+  no models). Its part menu has *Editor: VAB / SPH*. In SPH mode it shows a clear forward arrow along the direction the
+  SPH's forward (the runway's take-off direction) will take.
+- **Build-area parts:** every part with built-in build areas (`ModuleBuildPad`: e.g. the Spacedocks Redeployed docks, the
+  Sterling and Keridian pads) gets the same site behaviour as the flag: the VAB/SPH choice, the SPH arrow and a site entry.
+- **Floor and orientation:** the editor opens with its floor origin at the site part's transform: the part's up is the
+  editor's up, and in SPH mode its forward arrow is the SPH's forward (VAB: the VAB's facing).
+- **Validity:** whenever the site's vessel is loaded, the site records whether its build area is valid (the vessel's markers,
+  pads or flood spaces form a valid area for its situation per §7; a flag on a craft with no markers counts the flag's own
+  vessel situation only, landed/splashed or orbiting). The result is stored in the part's module in the save, so it survives
+  while the vessel is unloaded.
+- **Editor dropdown:** the stock editor launch-site list shows, next to the stock sites, every site whose area was valid the
+  last time its vessel was loaded and whose VAB/SPH choice matches the open editor, named after the vessel (and the part
+  when a vessel has several). Choosing one moves the always-immersive editor (§15) to that spot with the same live-world
+  rendering as the stock sites; the site's pose is computed from the saved vessel (body, position, orbit, rotation).
+- **Launch:** goes through the §15 launch-cost provider: the craft's cost is pulled as resources from the site's vessel
+  like a shipyard job (not stock funds), and crew come from the crew at the site, as §15 says for non-stock sites. The
+  launched craft appears at the site with the editor floor on the site part's transform.
+- **First milestone:** the flag part, the site behaviour on build-area parts, persisted validity, the dropdown entries and the
+  editor opening at the site. Launching from these sites can follow in a later milestone.

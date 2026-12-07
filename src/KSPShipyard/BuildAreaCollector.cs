@@ -142,9 +142,15 @@ namespace KSPShipyard
 
         public static BuildAreaReport Collect(ModuleShipyardPort port, ShipyardSettings s)
         {
+            port.GetFrame(out var pos, out var rot);
+            return Collect(port.vessel, pos, rot, port, s);
+        }
+
+        /// <summary>The build area of a vessel in the given frame; <paramref name="port"/> may be null (a construction site, PLAN §16).</summary>
+        public static BuildAreaReport Collect(Vessel vessel, Vector3 framePosition, Quaternion frameRotation, ModuleShipyardPort port, ShipyardSettings s)
+        {
             var r = new BuildAreaReport();
-            var vessel = port.vessel;
-            port.GetFrame(out r.FramePosition, out r.FrameRotation);
+            r.FramePosition = framePosition; r.FrameRotation = frameRotation;
             var toLocal = Matrix4x4.TRS(r.FramePosition, r.FrameRotation, Vector3.one).inverse;
             r.Mode = ModeFor(vessel);
 
@@ -156,7 +162,7 @@ namespace KSPShipyard
             // Flood markers on the craft make the area wherever there is one (landed or in space); other markers are ignored.
             if (r.Mode != BuildMode.None && floodOnCraft > 0) r.Mode = BuildMode.Flood;
 
-            if (!port.IsPortFree(out var why))
+            if (port != null && !port.IsPortFree(out var why))
                 r.Problems.Add(Loc.T("#KSPShipyard_PortNotFree", why));
 
             void Add(ModuleBuildMarker m)
