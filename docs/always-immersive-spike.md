@@ -295,6 +295,12 @@ EVE clouds are not visible near the horizon in the editor views (SC shows a few)
      `OnCameraPreCull` re-applies it when something reset a flight camera's projection before its render (seen in the log).
   Its pad-local position was identical in the Space Center, the editor and flight (-51.2, 30.8, -50.9).
   Night shot `runs/20261206-203050/shots/ai-VAB-2-part.png`: flare on the dome front, as in `ai-ref-LaunchPad-flight.png`.
-- STILL OPEN: after VAB -> SPH -> VAB by day the ocean at the horizon shows white patches and the sky is hazier than on the
-  first open (`runs/20261206-203514/shots/ai-switch-VAB-late.png` vs `ai-VAB-2-part.png`), still there 10 s later. Likely
-  Scatterer's ocean/sky state after the second addon set; not fixed.
+- **Hazy sky / white ocean patches after a switch: fixed (run 2026-12-06 20:54, `runs/20261206-205440`).** Cause: each additive
+  building load runs `AddonLoader.StartAddons(EDITOR)`, which started Scatterer and EVE again; with the transpiler their Awake reads
+  SPACECENTER, so the second Scatterer ran its full set-up despite its "Destroying duplicate instance" path (it only
+  `Destroy(this)`s, then still inits the body manager and later runs its OnDestroy cleanup with `isActive`), and a second
+  `GlobalEVEManager` set up the cloud managers again; `Restart` then also stopped and re-created the whole set. Fix: a prefix on
+  `AddonLoader.StartAddon` skips every type of the visual-mod assemblies while `ImmersiveVisualMods.Presenting`
+  (`AddonLoaderSkipVisualModsWhilePresenting`), and `Restart` no longer stops/starts the visual mods (they live in the editor scene
+  and survive the building swap). Driver now does two round trips (`ai-switch-*`, `ai-switch2-*`): VAB after one and two round
+  trips (`ai-switch-VAB-late.png`, `ai-switch2-VAB-late.png`) match the first open (`ai-VAB-2-part.png`): blue ocean, clear sky.

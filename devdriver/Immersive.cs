@@ -167,7 +167,7 @@ public partial class ShipyardDevDriver
         }
 
         /// <summary>Real click on the stock switch-editor button; the world must show the new editor's default site.</summary>
-        IEnumerator AiSwitchEditor(string M, EditorFacility to)
+        IEnumerator AiSwitchEditor(string M, EditorFacility to, string round)
         {
             var btn = EditorLogic.fetch.switchEditorBtn;
             L(M + ": switch editor to " + to + ": button interactable " + btn.interactable + " ui hit [" + UiHitAt(ScreenCenter(btn.gameObject)) + "]");
@@ -176,7 +176,7 @@ public partial class ShipyardDevDriver
             int fr = 0;
             while (Time.realtimeSinceStartup - t0 < 30)
             {
-                if (fr % 10 == 0) Shot("ai-switch-" + to + "-" + fr.ToString("D3"));
+                if (fr % 10 == 0) Shot("ai-switch" + round + "-" + to + "-" + fr.ToString("D3"));
                 yield return null; fr++;
                 if (EditorDriver.editorFacility == to && !ImmersiveEditor.HoldingLoadingScreen && Time.realtimeSinceStartup - t0 > 2 && EditorLogic.fetch.launchSiteName == ImmersiveEditor.SiteName) break;
             }
@@ -188,10 +188,10 @@ public partial class ShipyardDevDriver
             yield return AiDiag("switch-" + to);
             AiFlares("switch-" + to);
             AiRenderLog("switch-" + to);
-            Shot("ai-switch-" + to + "-final");
+            Shot("ai-switch" + round + "-" + to + "-final");
             yield return Wait(1, "shot");
             yield return Wait(10, "later");
-            Shot("ai-switch-" + to + "-late");
+            Shot("ai-switch" + round + "-" + to + "-late");
             yield return Wait(1, "shot");
         }
 
@@ -504,8 +504,11 @@ public partial class ShipyardDevDriver
                     if (Flag("shipyard-dev-immersive-switch") && f == EditorFacility.VAB)
                     {
                         // Stock "switch editor" button, real clicks, VAB -> SPH -> VAB, then exit; the SPH pass is skipped.
-                        yield return AiSwitchEditor(M, EditorFacility.SPH);
-                        yield return AiSwitchEditor(M, EditorFacility.VAB);
+                        // Twice, so a second round trip must look like the first open too.
+                        yield return AiSwitchEditor(M, EditorFacility.SPH, "");
+                        yield return AiSwitchEditor(M, EditorFacility.VAB, "");
+                        yield return AiSwitchEditor(M, EditorFacility.SPH, "2");
+                        yield return AiSwitchEditor(M, EditorFacility.VAB, "2");
                     }
                     else yield return AiSwitchSites(M, f.ToString(), root);
                 }

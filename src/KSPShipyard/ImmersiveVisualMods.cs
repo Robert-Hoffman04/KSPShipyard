@@ -35,6 +35,12 @@ namespace KSPShipyard
         public static bool Presenting { get; private set; }
 
         private static bool patched;
+        private static readonly HashSet<Assembly> running = new HashSet<Assembly>();
+        /// <summary>While presenting, AddonLoader must not start the visual mods again: a VAB <-> SPH switch loads the building
+        /// scenes additively and each load runs StartAddons(EDITOR). Their Awake reads SPACECENTER (transpiler), so a second
+        /// Scatterer (its "duplicate instance" path still runs the full set-up and its OnDestroy cleanup) and a second EVE manager
+        /// would set up the sky, ocean and clouds again on top of the running ones.</summary>
+        internal static bool Blocks(Type t) => Presenting && t != null && running.Contains(t.Assembly);
         private static readonly List<GameObject> started = new List<GameObject>();
         private static readonly FieldInfo loadedScene = AccessTools.Field(typeof(HighLogic), nameof(HighLogic.LoadedScene));
         private static readonly MethodInfo cameraMain = AccessTools.PropertyGetter(typeof(Camera), nameof(Camera.main));
@@ -147,6 +153,8 @@ namespace KSPShipyard
             var asms = Assemblies();
             if (asms.Count == 0) { ImmersiveEditor.Log("visual mods: none installed"); return; }
             Patch(asms);
+            running.Clear();
+            foreach (var a in asms) running.Add(a);
             Presenting = true;
             started.Clear();
             var replaced = new List<string>();
@@ -245,6 +253,17 @@ namespace KSPShipyard
             foreach (var go in started) if (go != null) UnityEngine.Object.DestroyImmediate(go);
             started.Clear();
             Presenting = false;
+        }
+    }
+
+    [HarmonyLib.HarmonyPatch(typeof(AddonLoader), "StartAddon")]
+    internal static class AddonLoaderSkipVisualModsWhilePresenting
+    {
+        private static bool Prefix(Type type)
+        {
+            if (!ImmersiveVisualMods.Blocks(type)) return true;
+            ImmersiveEditor.Log($"visual mods: AddonLoader start of {type.FullName} skipped (already running for the Space Center)");
+            return false;
         }
     }
 }

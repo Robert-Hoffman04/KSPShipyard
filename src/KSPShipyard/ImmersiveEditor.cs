@@ -278,10 +278,8 @@ namespace KSPShipyard
             if (eb != null) floor = new Vector3(0, eb.constructionBounds.min.y, 0);
             editorCam.clearFlags = CameraClearFlags.Nothing;
             editorCam.cullingMask &= ~WorldLayers;
-            // AddonLoader started a second set of every-scene addons for the building scenes (Scatterer, EVE ...): the visual
-            // mods are set up for the Space Center again, as on open.
-            ImmersiveVisualMods.Stop();
-            ImmersiveVisualMods.Start(gameObject.scene);
+            // The visual mods keep running in the editor scene across the switch (AddonLoader's second start for the building
+            // scenes is skipped, AddonLoaderSkipVisualModsWhilePresenting): restarting them set the sky, ocean and clouds up twice.
             yield return null;
             string site = EditorLogic.fetch.launchSiteName;
             if (string.IsNullOrEmpty(site)) site = EditorDriver.SelectedLaunchSiteName;
