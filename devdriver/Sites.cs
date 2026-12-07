@@ -80,28 +80,77 @@ public partial class ShipyardDevDriver
             var c = Resources.FindObjectsOfTypeAll<UILaunchsiteController>().FirstOrDefault(x => x.gameObject.scene.IsValid());
             Check(c != null, M + ": launch-site panel exists");
             if (c == null) yield break;
-            var sel = (Component)typeof(UILaunchsiteController).GetField("launchSitesSelectable", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(c);
-            // The panel slides out while the mouse is over the Launch button (stock hover).
-            MoveCursor(ScreenCenter(EditorLogic.fetch.launchBtn.gameObject));
-            yield return Wait(1, "hover launch");
-            MoveCursor(ScreenCenter(sel.gameObject));
-            yield return Wait(2, "panel slides out");
-            L(M + ": launch-site panel state " + c.gameObject.activeInHierarchy + " selectable at " + ScreenCenter(sel.gameObject));
+            yield return StSlideOut(c, M);
             yield return null;
             Shot(shot);
             yield return Wait(1, "shot");
         }
 
+        /// <summary>The stock launch-site tab (UILaunchsiteController.launchSitesSelectable) mostly sits above the screen's top
+        /// edge; its visible sliver is found by UI raycasts (the topmost hit must be the tab) and hovered with the real mouse,
+        /// as a player does. Waits until the panel has slid to its hovered position.</summary>
+        IEnumerator StSlideOut(UILaunchsiteController c, string M)
+        {
+            var sel = (Component)typeof(UILaunchsiteController).GetField("launchSitesSelectable", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(c);
+            var rt = (RectTransform)sel.transform;
+            var canvas = sel.GetComponentInParent<Canvas>();
+            var cam = canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay ? canvas.worldCamera : null;
+            var w = new Vector3[4]; rt.GetWorldCorners(w);
+            Vector2 a = RectTransformUtility.WorldToScreenPoint(cam, w[0]), b = RectTransformUtility.WorldToScreenPoint(cam, w[2]);
+            L(M + ": launch-site tab screen rect " + a + " - " + b + " (screen " + Screen.width + "x" + Screen.height + "), panel at " + c.panel.anchoredPosition + " normal " + c.positionNormal + " hovered " + c.positionHovered);
+            Vector2 at = Vector2.zero; bool found = false;
+            var es = UnityEngine.EventSystems.EventSystem.current;
+            var hits = new System.Collections.Generic.List<UnityEngine.EventSystems.RaycastResult>();
+            for (float t0 = Time.realtimeSinceStartup; !found && Time.realtimeSinceStartup - t0 < 15;)
+            {
+                for (float y = Mathf.Min(b.y, Screen.height - 2); !found && y >= Mathf.Max(a.y, 0); y -= 3)
+                    for (float x = a.x + 2; !found && x <= b.x - 2; x += 4)
+                    {
+                        hits.Clear();
+                        es.RaycastAll(new UnityEngine.EventSystems.PointerEventData(es) { position = new Vector2(x, y) }, hits);
+                        if (hits.Count > 0 && hits[0].gameObject.transform.IsChildOf(sel.transform)) { at = new Vector2(x, y); found = true; }
+                    }
+                if (found) break;
+                hits.Clear();
+                es.RaycastAll(new UnityEngine.EventSystems.PointerEventData(es) { position = new Vector2((a.x + b.x) / 2, Screen.height - 5) }, hits);
+                L(M + ": no tab hit yet; topmost there: " + (hits.Count > 0 ? hits[0].gameObject.name + " (" + hits[0].gameObject.transform.parent?.name + ")" : "nothing") + "; locks: " + InputLockManager.PrintLockStack().Replace("\n", " | "));
+                yield return new WaitForSeconds(1);
+            }
+            Check(found, M + ": a visible point on the launch-site tab (" + at + ")");
+            if (!found) yield break;
+            MoveCursor(at);
+            for (float t = Time.realtimeSinceStartup; (c.panel.anchoredPosition - c.positionHovered).sqrMagnitude > 1 && Time.realtimeSinceStartup - t < 5;) yield return null;
+            Check((c.panel.anchoredPosition - c.positionHovered).sqrMagnitude <= 1, M + ": launch-site panel slid out under the real mouse (at " + c.panel.anchoredPosition + ")");
+            yield return Wait(1, "panel open");
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "mouse_event")] static extern void MouseWheel(uint flags, int dx, int dy, int data, System.UIntPtr extra);
+
+        /// <summary>Scrolls the launch-site list with the real mouse wheel over it until the toggle is the topmost UI hit at its
+        /// centre (in view, not clipped by the list's viewport).</summary>
+        IEnumerator StScrollTo(UILaunchsiteController c, GameObject tog, string M)
+        {
+            var es = UnityEngine.EventSystems.EventSystem.current;
+            var hits = new System.Collections.Generic.List<UnityEngine.EventSystems.RaycastResult>();
+            var over = ScreenCenter(c.launchsiteGrid.parent.gameObject);
+            for (int i = 0; i < 30; i++)
+            {
+                var p = ScreenCenter(tog);
+                hits.Clear();
+                es.RaycastAll(new UnityEngine.EventSystems.PointerEventData(es) { position = p }, hits);
+                if (p.y < Screen.height && hits.Count > 0 && hits[0].gameObject.transform.IsChildOf(tog.transform.parent)) { L(M + ": list entry in view at " + p + " after " + i + " wheel step(s)"); yield break; }
+                MoveCursor(new Vector2(over.x, Mathf.Min(over.y, Screen.height - 60)));
+                yield return null;
+                MouseWheel(0x0800, 0, 0, -120, System.UIntPtr.Zero);   // one wheel notch down
+                yield return new WaitForSeconds(0.2f);
+            }
+            Check(false, M + ": list entry scrolled into view");
+        }
+
         IEnumerator StPick(string M, string siteName, string shot)
         {
             var c = Resources.FindObjectsOfTypeAll<UILaunchsiteController>().FirstOrDefault(x => x.gameObject.scene.IsValid());
-            var sel = (Component)typeof(UILaunchsiteController).GetField("launchSitesSelectable", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(c);
-            // The panel slides out while the mouse is over the Launch button (stock hover).
-            MoveCursor(ScreenCenter(EditorLogic.fetch.launchBtn.gameObject));
-            yield return Wait(1, "hover launch");
-            MoveCursor(ScreenCenter(sel.gameObject));
-            yield return Wait(2, "panel slides out");
-            L(M + ": launch-site panel state " + c.gameObject.activeInHierarchy + " selectable at " + ScreenCenter(sel.gameObject));
+            yield return StSlideOut(c, M);
             var itemType = typeof(EditorLogic).Assembly.GetType("KSP.UI.Screens.EditorLaunchPadItem");
             Component item = null;
             foreach (Component x in c.GetComponentsInChildren(itemType, true))
@@ -113,6 +162,9 @@ public partial class ShipyardDevDriver
             Check(item != null, M + ": '" + siteName + "' in the launch-site list");
             if (item == null) { Shot(shot + "-missing"); yield break; }
             var tog = (UnityEngine.UI.Toggle)itemType.GetField("toggleSetDefault").GetValue(item);
+            yield return StScrollTo(c, tog.gameObject, M);
+            Shot(shot + "-list");
+            yield return null;
             yield return OsClick(ScreenCenter(tog.gameObject), false);
             float t0 = Time.realtimeSinceStartup;
             while (ImmersiveEditor.SiteName != siteName && Time.realtimeSinceStartup - t0 < 10) yield return null;
@@ -226,12 +278,14 @@ public partial class ShipyardDevDriver
             Step(M + " SPH list");
             yield return StOpen(Object.FindObjectOfType<SpacePlaneHangarBuilding>(), M + " SPH");
             if (aiTimedOut) yield break;
+            // Stock hides the launch-site tab while the editor is empty (rootPartMode: Launch disabled, top bar dimmed), as
+            // the VAB pass had a craft loaded; a part is placed first, as a player must.
+            yield return StPlaceRoot(M, "Mark1Cockpit");
+            yield return Wait(2, "cockpit");
             yield return StShowList(M, "st-sph-list");
             if (fl != null)
             {
                 yield return StPick(M, fl.Name, "st-sph-flag");
-                yield return StPlaceRoot(M, "Mark1Cockpit");
-                yield return Wait(3, "cockpit");
                 Shot("st-sph-flag-cockpit");
                 yield return Wait(1, "shot");
             }

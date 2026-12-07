@@ -250,6 +250,7 @@ namespace KSPShipyard
             yield return null;   // the loading screen is drawn before anything moves
             yield return null;
             spawn = sp;
+            UseBody(site);
             FloatingOrigin.SetOffset(spawn.position);
             ImmersiveEditor.SiteName = site;
             Pose();
@@ -291,7 +292,7 @@ namespace KSPShipyard
             string site = EditorLogic.fetch.launchSiteName;
             if (string.IsNullOrEmpty(site)) site = EditorDriver.SelectedLaunchSiteName;
             var sp = SpawnTransform(site);
-            if (sp != null) { spawn = sp; FloatingOrigin.SetOffset(spawn.position); ImmersiveEditor.SiteName = site; }
+            if (sp != null) { spawn = sp; UseBody(site); FloatingOrigin.SetOffset(spawn.position); ImmersiveEditor.SiteName = site; }
             else ImmersiveEditor.Log("no spawn point for '" + site + "' after the editor switch; world stays at '" + ImmersiveEditor.SiteName + "'");
             Pose();
             ImmersiveEditor.Log($"editor switched to {EditorDriver.editorFacility}: site '{ImmersiveEditor.SiteName}', editor floor {floor}");
@@ -319,6 +320,7 @@ namespace KSPShipyard
             spawn = SpawnTransform(site);
             if (spawn == null) { ImmersiveEditor.Log("no spawn point for '" + site + "'; world not shown"); return; }
 
+            UseBody(site);
             int hidden = HideScenery();
             // The world is lit by the Sun as at the Space Center (SetSpaceCentre switched it on; make sure nothing turned it off).
             var sun = Sun.Instance;
@@ -406,6 +408,12 @@ namespace KSPShipyard
         {
             if (!on) return;
             if (Time.realtimeSinceStartup < hideUntil) { int n = HideScenery(); if (n > 0) ImmersiveEditor.Log(n + " more scenery renderer(s) hidden"); }
+            // A craft site moves with its body and, in orbit, along its orbit: follow it; keep the floating origin near it.
+            if (!switching && CraftSites.IsSite(ImmersiveEditor.SiteName))
+            {
+                var sp = CraftSites.SpawnTransform(ImmersiveEditor.SiteName, true);
+                if (sp != null) { spawn = sp; if (spawn.position.sqrMagnitude > 2000f * 2000f) FloatingOrigin.SetOffset(spawn.position); }
+            }
             Pose();
             var el = EditorLogic.fetch;
             FixClampGirders(el);
@@ -516,8 +524,48 @@ namespace KSPShipyard
             }
         }
 
+        private CelestialBody pqsBody;
+        /// <summary>The planet the site is on gets its terrain as in flight: a craft site on another body (e.g. Minimus) makes
+        /// that body the main body with its PQS forced on and targeted at the flight camera; the Space Center's forced Kerbin
+        /// PQS is released. A craft site in orbit forces no PQS (the planet below shows as in flight from that altitude: its
+        /// PQS by distance, else its scaled body). A stock site gets the Space Center set-up back.</summary>
+        private void UseBody(string site)
+        {
+            bool craft = CraftSites.IsSite(site);
+            var body = craft ? CraftSites.Body(site) : FlightGlobals.GetHomeBody();
+            bool landed = !craft || CraftSites.Landed(site);
+            if (!craft)
+            {
+                if (pqsBody != null) { WorldOn("back to stock site '" + site + "'"); pqsBody = null; }
+                if (CraftSites.IsSite(prevSite)) CraftSites.ClearVesselModel();
+                prevSite = site;
+                return;
+            }
+            prevSite = site;
+            if (body == null) return;
+            foreach (var cb in FlightGlobals.Bodies)
+            {
+                if (cb.pqsController == null) continue;
+                bool force = landed && cb == body;
+                foreach (var m in cb.pqsController.GetComponentsInChildren<PQSMod_CelestialBodyTransform>(true)) m.forceActivate = force;
+                cb.inverseRotation = cb == body && landed;
+                if (cb.orbitDriver != null) cb.orbitDriver.reverse = cb.inverseRotation;
+            }
+            FlightGlobals.currentMainBody = body;
+            if (body.pqsController != null)
+            {
+                body.pqsController.SetTarget(FlightCamera.fetch.transform);
+                PSystemSetup.Instance.SetPQSActive(body.pqsController);
+            }
+            ScaledSpace.Instance.gameObject.SetActive(true);
+            pqsBody = body;
+            ImmersiveEditor.Log($"site body {body.bodyName}: PQS {(landed ? "forced on" : "by distance (orbit)")}, main body set, other PQS reset");
+        }
+        private string prevSite;
+
         private void OnDestroy()
         {
+            CraftSites.ClearVesselModel();
             ImmersiveEditor.Log($"world addon {GetInstanceID()} destroyed (on {on})");
             if (Instance == this) Instance = null;
             if (sceneryCam != null) sceneryCam.enabled = true;

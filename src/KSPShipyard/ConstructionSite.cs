@@ -128,21 +128,35 @@ namespace KSPShipyard
 
         public static Site Find(string name) => All().FirstOrDefault(s => s.Name == name);
 
-        private static GameObject anchor;
+        private static GameObject anchor, vesselModel;
+        private static string modelFor;
+
+        /// <summary>The body the site's vessel was saved at.</summary>
+        public static CelestialBody Body(string name)
+        {
+            var pv = Find(name)?.Vessel;
+            return pv?.orbitSnapShot != null ? FlightGlobals.Bodies[pv.orbitSnapShot.ReferenceBodyIndex] : null;
+        }
+
+        public static bool Landed(string name)
+        {
+            var pv = Find(name)?.Vessel;
+            return pv != null && (pv.situation == Vessel.Situations.LANDED || pv.situation == Vessel.Situations.SPLASHED || pv.situation == Vessel.Situations.PRELAUNCH);
+        }
 
         /// <summary>A transform at the site part's saved pose, parented to its body (so it follows the floating origin): the
         /// vessel as ProtoVessel.Load places it (landed: surface position; else its orbit now), the part as
-        /// ProtoPartSnapshot.Load (localPosition under the vessel, rotation vessel * part).</summary>
-        public static Transform SpawnTransform(string name)
+        /// ProtoPartSnapshot.Load (localPosition under the vessel, rotation vessel * part). The site's own vessel is drawn
+        /// there as part of the world (its parts' models, scenery layer 15): the player builds at it.</summary>
+        public static Transform SpawnTransform(string name, bool quiet = false)
         {
             var s = Find(name);
             if (s == null) { ImmersiveEditor.Log("craft site '" + name + "' not found or not valid"); return null; }
             var pv = s.Vessel;
-            var body = pv.orbitSnapShot != null ? FlightGlobals.Bodies[pv.orbitSnapShot.ReferenceBodyIndex] : null;
+            var body = Body(name);
             if (body == null) return null;
             Vector3d vpos;
-            bool landed = pv.situation == Vessel.Situations.LANDED || pv.situation == Vessel.Situations.SPLASHED || pv.situation == Vessel.Situations.PRELAUNCH;
-            if (landed) vpos = body.GetWorldSurfacePosition(pv.latitude, pv.longitude, pv.altitude);
+            if (Landed(name)) vpos = body.GetWorldSurfacePosition(pv.latitude, pv.longitude, pv.altitude);
             else
             {
                 var o = pv.orbitSnapShot.Load();
@@ -152,8 +166,7 @@ namespace KSPShipyard
             if (anchor == null)
             {
                 anchor = new GameObject("KSPShipyard craft site anchor");
-                // The site's floor point and forward (editor +Z), drawn in the world (layer 15, which the flight cameras draw):
-                // the site's own vessel is not loaded in the editor.
+                // The site's floor point and forward (editor +Z), drawn in the world (layer 15, which the flight cameras draw).
                 var a = BuildAreaVisual.CreateUpArrow(true);
                 a.transform.SetParent(anchor.transform, false);
                 a.transform.localScale = Vector3.one * 2f;
@@ -163,9 +176,49 @@ namespace KSPShipyard
             t.SetParent(body.bodyTransform, true);
             t.position = (Vector3)vpos + vrot * s.Part.position;
             t.rotation = vrot * s.Part.rotation;
-            ImmersiveEditor.Log($"craft site '{s.Display}' ({pv.situation} at {body.bodyName}): part {s.Part.partName} at {t.position}, up {t.up}, fwd {t.forward}");
+            if (modelFor != name || vesselModel == null) BuildVesselModel(s);
+            vesselModel.transform.SetParent(body.bodyTransform, true);
+            vesselModel.transform.position = vpos;
+            vesselModel.transform.rotation = vrot;
+            if (!quiet) ImmersiveEditor.Log($"craft site '{s.Display}' ({pv.situation} at {body.bodyName}): part {s.Part.partName} at {t.position}, up {t.up}, fwd {t.forward}");
             return t;
         }
+
+        /// <summary>The saved vessel's part models (prefab "model" children, renderers only, no colliders or modules) at their
+        /// saved positions in the vessel frame.</summary>
+        private static void BuildVesselModel(Site s)
+        {
+            if (vesselModel != null) UnityEngine.Object.Destroy(vesselModel);
+            vesselModel = new GameObject("KSPShipyard craft site vessel");
+            modelFor = s.Name;
+            var hold = new GameObject("hold");
+            hold.SetActive(false);
+            int n = 0;
+            foreach (var pp in s.Vessel.protoPartSnapshots)
+            {
+                var model = pp.partInfo?.partPrefab != null ? pp.partInfo.partPrefab.transform.Find("model") : null;
+                if (model == null) continue;
+                var c = UnityEngine.Object.Instantiate(model.gameObject, hold.transform, false);
+                foreach (var comp in c.GetComponentsInChildren<Component>(true))
+                    if (!(comp is Transform || comp is MeshFilter || comp is Renderer)) UnityEngine.Object.DestroyImmediate(comp);
+                foreach (var tr in c.GetComponentsInChildren<Transform>(true)) tr.gameObject.layer = 15;
+                c.transform.SetParent(vesselModel.transform, false);
+                // ProtoPartSnapshot.Load: part localPosition/rotation under the vessel; the model keeps its prefab local pose.
+                var holder = new GameObject(pp.partName);
+                holder.transform.SetParent(vesselModel.transform, false);
+                holder.transform.localPosition = pp.position;
+                holder.transform.localRotation = pp.rotation;
+                c.transform.SetParent(holder.transform, false);
+                c.transform.localPosition = model.localPosition;
+                c.transform.localRotation = model.localRotation;
+                c.transform.localScale = model.localScale;
+                n++;
+            }
+            UnityEngine.Object.Destroy(hold);
+            ImmersiveEditor.Log($"craft site '{s.Display}': {n} part model(s) drawn in the world");
+        }
+
+        public static void ClearVesselModel() { if (vesselModel != null) UnityEngine.Object.Destroy(vesselModel); vesselModel = null; modelFor = null; if (anchor != null) UnityEngine.Object.Destroy(anchor); anchor = null; }
 
         public static string DisplayName(string name) => Find(name)?.Display ?? name;
     }

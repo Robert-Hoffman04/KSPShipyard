@@ -37,9 +37,18 @@ if ksp_running; then
   exit 1
 fi
 
+# Dev-only: keep `alwaysImmersive = true` across deploys if the deployed cfg had it (or ALWAYS_IMMERSIVE=1).
+# The repo's GameData ships it off.
+AI="${ALWAYS_IMMERSIVE:-0}"
+grep -qE '^\s*alwaysImmersive\s*=\s*true' "$DEST/KSPShipyard.cfg" 2>/dev/null && AI=1
 mkdir -p "$DEST"
 rm -rf "${DEST:?}"/*
 cp -r "$REPO/GameData/KSPShipyard/." "$DEST/"
+if [ "$AI" = 1 ]; then
+  awk 'done!=1 && /^KSPSHIPYARD_SETTINGS/ {s=1} {print} s==1 && /^\{/ {print "\talwaysImmersive = true"; s=0; done=1}' \
+    "$DEST/KSPShipyard.cfg" > "$DEST/KSPShipyard.cfg.tmp" && mv "$DEST/KSPShipyard.cfg.tmp" "$DEST/KSPShipyard.cfg"
+  echo "alwaysImmersive = true kept in the deployed cfg"
+fi
 echo "Deployed to $DEST"
 rm -rf "${DEVDEST:?}"
 mkdir -p "$DEVDEST"   # the instance maps this folder, so keep it even when empty
