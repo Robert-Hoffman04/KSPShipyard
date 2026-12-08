@@ -608,3 +608,16 @@ Design:
 - **Orbital shipyards count too** (user, 2026-12-07: "make sure an orbit shipyard can count for a refit too"). A vessel in
   orbit within range of an orbital craft site, such as a space dock, is offered the refit there. Launching it there uses
   the orbital craft-site launch.
+
+## 19. Nearby craft tab in the editor (approved by the user, 2026-12-08)
+
+> "In the editor, create a new tab under the sub assemblies icon, in the same group, this is going to let you bring in other
+> craft near the launch pad"
+
+- **Tab:** a new part-list category tab in the editor, under the Subassemblies icon and in the same group.
+- **Listed craft:** vessels within `nearestPadRange` (§18) of the editor's current launch site, whether a stock pad or a
+  §16 craft site. The site's own vessel and debris are left out.
+- **Bringing one in:** it is picked up like a subassembly. It can be attached to the ship or placed free-standing.
+- **On launch:** the original vessel is consumed into the new craft. Its crew stay aboard in their seats and its resources
+  stay. Its already-built parts count toward cost only as a difference, like a refit (§14/§17), so they are free.
+- **Before launch:** leaving the editor without launching leaves the original vessel unchanged (as in §18).
