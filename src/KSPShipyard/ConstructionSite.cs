@@ -270,10 +270,8 @@ namespace KSPShipyard
 
         private static GameObject anchor, vesselModel;
         private static string modelFor;
-        private static float builtAt;
-        /// <summary>Each drawn part's saved pose under the vessel model. A loaded Part detaches itself from its parent
-        /// transform when it starts in the editor (seen: parts left at the mirrored floating-origin offset), so the pose is
-        /// put back while the model is shown.</summary>
+        /// <summary>Each drawn part's saved pose under the vessel model, put back once after the parts have started (see
+        /// VesselModelSettle).</summary>
         private static readonly List<KeyValuePair<Transform, Pose>> modelPoses = new List<KeyValuePair<Transform, Pose>>();
 
         /// <summary>The body the site's vessel was saved at.</summary>
@@ -327,14 +325,6 @@ namespace KSPShipyard
             vesselModel.transform.SetParent(body.bodyTransform, true);
             vesselModel.transform.position = vpos;
             vesselModel.transform.rotation = vrot;
-            foreach (var kv in modelPoses)
-            {
-                if (kv.Key == null) continue;
-                if (kv.Key.parent != vesselModel.transform) kv.Key.SetParent(vesselModel.transform, false);
-                kv.Key.localPosition = kv.Value.position;
-                kv.Key.localRotation = kv.Value.rotation;
-            }
-            SettleVesselModel();
             if (!quiet) ImmersiveEditor.Log($"craft site '{s.Display}' ({pv.situation} at {body.bodyName}): part {s.Part.partName} at {t.position}, up {t.up}, fwd {t.forward}");
             return t;
         }
@@ -352,7 +342,6 @@ namespace KSPShipyard
             vesselModel = new GameObject("KSPShipyard craft site vessel");
             modelFor = s.Name;
             modelPoses.Clear();
-            builtAt = Time.realtimeSinceStartup;
             var parts = s.Vessel.protoPartSnapshots;
             ShipConstruct ship = null;
             try
@@ -386,11 +375,12 @@ namespace KSPShipyard
                 foreach (var m in q.Modules) if (m != null) m.enabled = false;
                 MakeScenery(q);
             }
+            vesselModel.AddComponent<VesselModelSettle>();
             ImmersiveEditor.Log($"craft site '{s.Display}': {parts.Count} part(s) drawn in the world (loaded with their module state)");
         }
 
         /// <summary>No picking, collisions or physics: colliders off, scenery layer (re-applied once the modules have started,
-        /// as variants and switchers may enable GameObjects then).</summary>
+        /// as variants and switchers may enable GameObjects then: VesselModelSettle).</summary>
         private static void MakeScenery(Part q)
         {
             foreach (var c in q.GetComponentsInChildren<Collider>(true)) c.enabled = false;
@@ -398,11 +388,34 @@ namespace KSPShipyard
             foreach (var tr in q.GetComponentsInChildren<Transform>(true)) tr.gameObject.layer = 15;
         }
 
-        /// <summary>Re-applies MakeScenery for the model's first seconds (modules start and switch meshes late).</summary>
-        private static void SettleVesselModel()
+        /// <summary>Runs once, after every drawn part has run Part.Start (which calls the modules' OnStart in the editor). In the
+        /// editor some OnStarts move parts: ModulePartVariants and TweakScale re-apply their attach-node offsets and shift the
+        /// attached parts (seen: trusses 0.6 m off on the Dry-Dock), and robotic servos reparent their attached part under the
+        /// servo's moving transform. The vessel is drawn as flight has it, so the saved poses (ProtoPartSnapshot) are put back
+        /// and the scenery set-up re-applied, since variants and switchers enable their GameObjects in OnStart too. Nothing moves
+        /// parts afterwards: the modules are disabled, so there is no Update/FixedUpdate.</summary>
+        private class VesselModelSettle : MonoBehaviour
         {
-            if (vesselModel == null || Time.realtimeSinceStartup - builtAt > 5f) return;
-            foreach (var q in vesselModel.GetComponentsInChildren<Part>(true)) MakeScenery(q);
+            private System.Collections.IEnumerator Start()
+            {
+                // Part.Start runs once in the first frame after the load (Unity starts every new active behaviour before the
+                // next Update) and, in the editor, calls ModulesOnStart without yielding first; Part.started is set only in
+                // flight. So by the end of the next frame every part's OnStarts have run.
+                yield return null;
+                yield return new WaitForEndOfFrame();
+                int moved = 0;
+                foreach (var kv in modelPoses)
+                {
+                    if (kv.Key == null) continue;
+                    if (kv.Key.parent != transform || (kv.Key.localPosition - kv.Value.position).sqrMagnitude > 1e-6f) moved++;
+                    kv.Key.SetParent(transform, false);
+                    kv.Key.localPosition = kv.Value.position;
+                    kv.Key.localRotation = kv.Value.rotation;
+                    var q = kv.Key.GetComponent<Part>();
+                    if (q != null) MakeScenery(q);
+                }
+                ImmersiveEditor.Log($"craft site vessel: parts started; {moved} part pose(s) moved by their modules' OnStart put back");
+            }
         }
 
         public static void ClearVesselModel() { if (vesselModel != null) UnityEngine.Object.Destroy(vesselModel); vesselModel = null; modelFor = null; if (anchor != null) UnityEngine.Object.Destroy(anchor); anchor = null; }
