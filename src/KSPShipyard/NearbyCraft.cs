@@ -230,6 +230,27 @@ namespace KSPShipyard
         {
             if (m == null) return 0;
             int n = 0;
+            // Stock auto-fills a default kerbal into a command pod that becomes the root of an empty ship. On a
+            // brought-in vessel's first seating, its own crew outrank that: clear seats in its crewed parts held by
+            // anyone not brought in.
+            var broughtIn = new HashSet<string>(Consumed(ed).SelectMany(o => o.Crew.Values.SelectMany(l => l)).Where(c => c != null).Select(c => c.name));
+            foreach (var o in Consumed(ed))
+            {
+                if (o.Seated) continue;
+                foreach (var kv in o.Crew)
+                {
+                    var part = kv.Key < o.Parts.Count ? o.Parts[kv.Key] : null;
+                    if (!Alive(part) || !ed.ship.parts.Contains(part)) continue;
+                    var pcm = m.GetPartCrewManifest(part.craftID);
+                    if (pcm == null) continue;
+                    for (int i = 0; i < pcm.partCrew.Length; i++)
+                        if (!string.IsNullOrEmpty(pcm.partCrew[i]) && !broughtIn.Contains(pcm.partCrew[i]))
+                        {
+                            Log($"{pcm.partCrew[i]}: default crew cleared from {part.partInfo.title} seat {i} for the brought-in crew");
+                            pcm.RemoveCrewFromSeat(i);
+                        }
+                }
+            }
             var aboard = new HashSet<string>(m.GetAllCrew(false).Where(c => c != null).Select(c => c.name));
             foreach (var o in Consumed(ed))
                 foreach (var kv in o.Crew)
