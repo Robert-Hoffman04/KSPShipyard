@@ -273,6 +273,8 @@ namespace KSPShipyard
         /// <summary>Each drawn part's saved pose under the vessel model, put back once after the parts have started (see
         /// VesselModelSettle).</summary>
         private static readonly List<KeyValuePair<Transform, Pose>> modelPoses = new List<KeyValuePair<Transform, Pose>>();
+        /// <summary>The drawn vessel's parts, whose disabled modules get their Unity Start() from VesselModelModuleStart.</summary>
+        internal static readonly HashSet<Part> modelParts = new HashSet<Part>();
 
         /// <summary>The body the site's vessel was saved at.</summary>
         public static CelestialBody Body(string name)
@@ -335,14 +337,15 @@ namespace KSPShipyard
         /// variant, B9PartSwitch subtypes, texture switches...) is applied the way the refit and flight show it. Cloning the
         /// prefab's "model" skipped all of that (every variant's GameObjects shown at once, stock size). Colliders are disabled
         /// and the parts stay out of the editor ship, so they are scenery (layer 15) the player builds at. Module Update/FixedUpdate
-        /// are disabled only once the stock start (Part.Start, the modules' OnStart and their own Unity Start) has run, so nothing
-        /// treats them as a live craft afterwards.</summary>
+        /// are disabled (OnLoad, OnStart, their Unity Start and OnStartFinished still run, as stock), so nothing treats them as
+        /// a live craft.</summary>
         private static void BuildVesselModel(Site s)
         {
             if (vesselModel != null) UnityEngine.Object.Destroy(vesselModel);
             vesselModel = new GameObject("KSPShipyard craft site vessel");
             modelFor = s.Name;
             modelPoses.Clear();
+            modelParts.Clear();
             var parts = s.Vessel.protoPartSnapshots;
             ShipConstruct ship = null;
             try
@@ -371,9 +374,12 @@ namespace KSPShipyard
                 q.transform.localPosition = parts[i].position;
                 q.transform.localRotation = parts[i].rotation;
                 modelPoses.Add(new KeyValuePair<Transform, Pose>(q.transform, new Pose(parts[i].position, parts[i].rotation)));
-                // The modules stay enabled until the stock start has fully run (VesselModelSettle): some apply their saved
-                // state in their own Unity Start(), which Unity never calls on a disabled behaviour (B9PartSwitch shows only
-                // the current subtype's transforms there; disabled, every subtype's meshes stayed shown, the trusses solid).
+                // The modules' per-frame logic is off: they assume a vessel or the editor ship (Kerbalism's Emitter threw
+                // every FixedUpdate). Part.Start still calls each module's OnStart, and VesselModelModuleStart gives them the
+                // Unity Start() that Unity skips on a disabled behaviour (B9PartSwitch applies its subtype there: without it
+                // every subtype's meshes stayed shown and the NFC trusses drew solid).
+                foreach (var m in q.Modules) if (m != null) m.enabled = false;
+                modelParts.Add(q);
                 MakeScenery(q);
             }
             vesselModel.AddComponent<VesselModelSettle>();
@@ -393,8 +399,8 @@ namespace KSPShipyard
         /// editor some OnStarts move parts: ModulePartVariants and TweakScale re-apply their attach-node offsets and shift the
         /// attached parts (seen: trusses 0.6 m off on the Dry-Dock), and robotic servos reparent their attached part under the
         /// servo's moving transform. The vessel is drawn as flight has it, so the saved poses (ProtoPartSnapshot) are put back
-        /// and the scenery set-up re-applied, since variants and switchers enable their GameObjects in their start too. Then the
-        /// modules are disabled, so nothing moves the parts afterwards (no Update/FixedUpdate).</summary>
+        /// and the scenery set-up re-applied, since variants and switchers enable their GameObjects in their start too. Nothing
+        /// moves parts afterwards: the modules are disabled, so there is no Update/FixedUpdate.</summary>
         private class VesselModelSettle : MonoBehaviour
         {
             private System.Collections.IEnumerator Start()
@@ -413,7 +419,7 @@ namespace KSPShipyard
                     yield return null;
                 }
                 yield return new WaitForEndOfFrame();
-                int moved = 0, frozen = 0;
+                int moved = 0;
                 foreach (var kv in modelPoses)
                 {
                     if (kv.Key == null) continue;
@@ -422,19 +428,58 @@ namespace KSPShipyard
                     kv.Key.localPosition = kv.Value.position;
                     kv.Key.localRotation = kv.Value.rotation;
                     var q = kv.Key.GetComponent<Part>();
-                    if (q == null) continue;
-                    // Now freeze it: the modules' per-frame logic assumes a vessel or the editor ship (Kerbalism's Emitter
-                    // threw every FixedUpdate), so it is turned off once their start, stock and Unity, has applied their state.
-                    foreach (var m in q.Modules) if (m != null) { m.enabled = false; frozen++; }
-                    MakeScenery(q);
+                    if (q != null) MakeScenery(q);
                 }
-                ImmersiveEditor.Log($"craft site vessel: parts started; {frozen} module(s) frozen; {moved} part pose(s) moved by their modules' start put back");
+                ImmersiveEditor.Log($"craft site vessel: parts started; {VesselModelModuleStart.Started} module Start() call(s); {moved} part pose(s) moved by their modules' start put back");
             }
         }
 
         public static void ClearVesselModel() { if (vesselModel != null) UnityEngine.Object.Destroy(vesselModel); vesselModel = null; modelFor = null; if (anchor != null) UnityEngine.Object.Destroy(anchor); anchor = null; }
 
         public static string DisplayName(string name) => Find(name)?.Display ?? name;
+    }
+
+    /// <summary>The drawn craft-site vessel's modules are disabled (no Update/FixedUpdate), and Unity calls a behaviour's
+    /// Start() only once it is enabled. Some modules apply their loaded state there (B9PartSwitch activates the current
+    /// subtype's transforms in Start, between OnStart and OnStartFinished), so right after the stock ModulesOnStart the
+    /// modules' own Start() is called once, in the order and frame Unity would have, for any module type.</summary>
+    [HarmonyPatch(typeof(Part), nameof(Part.ModulesOnStart))]
+    internal static class VesselModelModuleStart
+    {
+        internal static int Started;
+        private static readonly Dictionary<Type, System.Reflection.MethodInfo[]> starts = new Dictionary<Type, System.Reflection.MethodInfo[]>();
+
+        private static System.Reflection.MethodInfo[] StartsOf(Type t)
+        {
+            if (starts.TryGetValue(t, out var r)) return r;
+            // Unity looks the message up from the most derived class down and calls the first Start() it finds.
+            var list = new List<System.Reflection.MethodInfo>();
+            for (var c = t; c != null && c != typeof(PartModule); c = c.BaseType)
+            {
+                var m = c.GetMethod("Start", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly, null, Type.EmptyTypes, null);
+                if (m != null) { list.Add(m); break; }
+            }
+            return starts[t] = list.ToArray();
+        }
+
+        private static void Postfix(Part __instance)
+        {
+            if (!CraftSites.modelParts.Contains(__instance)) return;
+            foreach (var pm in __instance.Modules.Cast<PartModule>().ToArray())
+            {
+                if (pm == null || pm.enabled) continue;
+                foreach (var m in StartsOf(pm.GetType()))
+                {
+                    try
+                    {
+                        var ret = m.Invoke(pm, null);
+                        if (ret is System.Collections.IEnumerator co) __instance.StartCoroutine(co);
+                        Started++;
+                    }
+                    catch (Exception e) { Debug.LogException(e.InnerException ?? e); }
+                }
+            }
+        }
     }
 
     /// <summary>PLAN §16: valid craft sites matching the open editor join the stock valid launch sites.</summary>
