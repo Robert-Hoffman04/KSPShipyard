@@ -57,6 +57,10 @@ namespace KSPShipyard
         public Dictionary<string, int> RefundedParts = new Dictionary<string, int>();
         /// <summary>The cancelled refit's original ship, waiting to be put back on the port (a Ready job placing <see cref="Design"/>).</summary>
         public bool Restoring;
+        /// <summary>PLAN §20.1: a craft-site launch waiting for its construction time (Design is the craft, no proxy root;
+        /// PortPartPersistentId is the site part). <see cref="SiteData"/> holds the launch's site, floor and seats.</summary>
+        public bool SiteJob;
+        public ConfigNode SiteData;
 
         public double Fraction => JobRules.Fraction(WorkDone, WorkRequired);
 
@@ -100,6 +104,7 @@ namespace KSPShipyard
                 Dict("REFUND", Refund); Dict("REFUNDED", Refunded); Ints("REFUND_PARTS", RefundParts); Ints("REFUNDED_PARTS", RefundedParts);
                 if (Original != null) Original.CopyTo(r.AddNode("ORIGINAL"));
             }
+            if (SiteJob && SiteData != null) SiteData.CopyTo(n.AddNode("SITE_LAUNCH"));
             if (Design != null)
             {
                 var d = n.AddNode("DESIGN");
@@ -130,6 +135,8 @@ namespace KSPShipyard
             if (cp != null) foreach (ConfigNode.Value v in cp.values) if (int.TryParse(v.value, out int count) && count > 0) j.CostParts[v.name] = count;
             foreach (var t in n.GetNodes("LEDGER_PART").Select(TakenPart.Load)) if (t.Quantity > 0) j.LedgerParts.Add(t);
             j.Design = n.GetNode("DESIGN");
+            j.SiteData = n.GetNode("SITE_LAUNCH");
+            j.SiteJob = j.SiteData != null;
             var rf = n.GetNode("REFIT");
             if (rf != null)
             {
@@ -472,7 +479,13 @@ namespace KSPShipyard
             if (!HighLogic.LoadedSceneIsFlight || part == null || v == null || !v.loaded) { job.Held = false; job.UnpackedSince = -1; return; }
             if (v.packed || TimeWarp.CurrentRateIndex > 0) { job.UnpackedSince = -1; return; }
             if (job.UnpackedSince < 0) { job.UnpackedSince = Time.unscaledTime; return; }
-            if (job.Held || ShipyardSpawner.Busy || Time.unscaledTime - job.UnpackedSince < 2f) return;
+            if (job.Held || ShipyardSpawner.Busy || CraftSiteLaunch.Busy || Time.unscaledTime - job.UnpackedSince < 2f) return;
+            if (job.SiteJob)
+            {
+                Debug.Log($"[{ShipyardVersion.Name}] job {job.Id}: site job Ready; spawning the craft at the site");
+                StartCoroutine(CraftSiteLaunch.SpawnJob(job));
+                return;
+            }
             if (ShipyardSpawner.CanSpawn(job, out _, out string why))
             {
                 Debug.Log($"[{ShipyardVersion.Name}] job {job.Id}: Ready on load; placing the craft on the build port");

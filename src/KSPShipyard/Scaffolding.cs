@@ -66,7 +66,7 @@ namespace KSPShipyard
             var live = new HashSet<string>();
             foreach (var job in sc.Jobs)
             {
-                if (job.State == JobState.Pending || job.Restoring || job.Design == null) continue;
+                if (!job.SiteJob || job.State == JobState.Pending || job.Design == null) continue;   // PLAN §20.1: craft-site jobs
                 if (!ShipyardScenario.Locate(job, out var v, out var part, out _) || v == null || !v.loaded || part == null) continue;
                 live.Add(job.Id);
                 if (shells.TryGetValue(job.Id, out var have) && have.Go != null && have.PortPid == part.persistentId) continue;
@@ -146,13 +146,12 @@ namespace KSPShipyard
         }
 
         /// <summary>The design's colliders in the port frame (the proxy root, the design's first part, sits on the port).</summary>
-        private static List<Box> DesignBoxes(ConfigNode design)
+        private static List<Box> DesignBoxes(ConfigNode design, Matrix4x4 frame)
         {
             var parts = design.GetNodes("PART");
             var res = new List<Box>();
-            if (parts.Length < 2) return res;
-            var proxy = Matrix4x4.TRS(V3(parts[0].GetValue("pos")), Q(parts[0].GetValue("rot")), Vector3.one).inverse;
-            foreach (var pn in parts.Skip(1))
+            var proxy = frame;
+            foreach (var pn in parts)
             {
                 string id = pn.GetValue("part") ?? "";
                 int u = id.LastIndexOf('_');
@@ -292,7 +291,13 @@ namespace KSPShipyard
         private static Shell Build(ShipyardJob job, Part port)
         {
             var t0 = Time.realtimeSinceStartup;
-            var boxes = DesignBoxes(job.Design);
+            // The craft's editor pose on the site frame, as CraftSiteLaunch.Spawn places it: the editor floor (floorY) on the
+            // frame, raised by the ground clearance on the ground.
+            var sd = job.SiteData;
+            float.TryParse(sd?.GetValue("floorY"), NumberStyles.Float, CultureInfo.InvariantCulture, out float floorY);
+            bool.TryParse(sd?.GetValue("landed"), out bool landed);
+            float lift = landed ? CraftSiteLaunch.GroundClearance : 0;
+            var boxes = DesignBoxes(job.Design, Matrix4x4.Translate(Vector3.up * (lift - floorY)));
             if (boxes.Count == 0) { Log($"job {job.Id}: no colliders in the design; no scaffold"); return null; }
             float cell = CellSize(boxes);
             var occ = Voxelize(boxes, cell);
@@ -301,6 +306,9 @@ namespace KSPShipyard
             var go = new GameObject("KSPShipyard scaffold " + job.ShipName);
             go.layer = 0;
             go.transform.SetParent(port.transform, false);
+            ModuleBuildPad.SiteFrameOf(port, out var fp, out var fr);
+            go.transform.localPosition = fp;
+            go.transform.localRotation = fr;
             var mesh = new Mesh { name = "scaffold" };
             Fill(mesh, segs, null);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
@@ -326,7 +334,7 @@ namespace KSPShipyard
             {
                 float cut = top - i * (top - bottom) / layers + 0.001f;
                 Fill(s.Mesh, s.Segs, g => H(g) < cut);
-                yield return new WaitForSeconds(TeardownSeconds / layers);
+                yield return new WaitForSecondsRealtime(TeardownSeconds / layers);   // real time: unaffected by time warp
             }
             Log("teardown done");
             Kill(s);
