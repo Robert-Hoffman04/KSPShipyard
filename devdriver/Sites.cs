@@ -149,7 +149,7 @@ public partial class ShipyardDevDriver
             var es = UnityEngine.EventSystems.EventSystem.current;
             var hits = new System.Collections.Generic.List<UnityEngine.EventSystems.RaycastResult>();
             var over = ScreenCenter(c.launchsiteGrid.parent.gameObject);
-            for (int i = 0; i < 30; i++)
+            for (int i = 0; i < 60; i++)
             {
                 var p = ScreenCenter(tog);
                 hits.Clear();
