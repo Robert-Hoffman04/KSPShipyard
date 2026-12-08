@@ -226,17 +226,17 @@ namespace KSPShipyard
         }
 
         /// <summary>Seats each consumed vessel's crew in their own seats where those seats are free and they aren't seated already.</summary>
-        internal static int SeatInto(VesselCrewManifest m, EditorLogic ed)
+        internal static int SeatInto(VesselCrewManifest m, EditorLogic ed, bool launch = false)
         {
             if (m == null) return 0;
             int n = 0;
             // Stock auto-fills a default kerbal into a command pod that becomes the root of an empty ship. On a
             // brought-in vessel's first seating, its own crew outrank that: clear seats in its crewed parts held by
-            // anyone not brought in.
+            // anyone not brought in. At launch again: the editor may have refilled a default kerbal since.
             var broughtIn = new HashSet<string>(Consumed(ed).SelectMany(o => o.Crew.Values.SelectMany(l => l)).Where(c => c != null).Select(c => c.name));
             foreach (var o in Consumed(ed))
             {
-                if (o.Seated) continue;
+                if (o.Seated && !launch) continue;
                 foreach (var kv in o.Crew)
                 {
                     var part = kv.Key < o.Parts.Count ? o.Parts[kv.Key] : null;
@@ -338,6 +338,10 @@ namespace KSPShipyard
                     Log($"consuming '{pv.vesselName}' (recovered into the launch)");
                     ShipConstruction.RecoverVesselFromFlight(pv, fs, quick: true);
                 }
+                // Stock launchVessel rebuilt the manifest from the crew dialog while the crew were still assigned to the held
+                // vessels; now they are back in the roster, seat them in the manifest goForLaunch hands to the flight.
+                int seated = SeatInto(ShipConstruction.ShipManifest, ed, launch: true);
+                Log($"{seated} brought-in crew seated for the flight: {string.Join(", ", ShipConstruction.ShipManifest?.GetAllCrew(false).Where(c => c != null).Select(c => c.name).ToArray() ?? new string[0])}");
                 Origins.Clear();
             });
         }
