@@ -200,6 +200,16 @@ namespace KSPShipyard
                 Debug.Log($"[{ShipyardVersion.Name}] charge: '{k}' is not a construction material (hidden or ignored resource); not taken");
                 job.Cost.Remove(k);
             }
+            if (ShipyardCheats.NoBuildingRequirements)
+            {
+                // Cheat: the job starts without taking (or ledgering) anything; a cancel then refunds nothing.
+                Debug.Log($"[{ShipyardVersion.Name}] charge: cheat 'No building requirements', nothing taken for {job.Describe()}");
+                job.LedgerParts.Clear(); job.Ledger.Clear();
+                job.State = JobState.Running;
+                job.LastUT = Planetarium.GetUniversalTime();
+                if (job.Refit) PayRefund(job, v);
+                return true;
+            }
             var shortBy = job.Cost.Where(kv => kv.Value > (have.TryGetValue(kv.Key, out double h) ? h : 0) + JobRules.AmountEpsilon).Select(kv => kv.Key).ToList();
             var haveParts = job.CostParts.Count > 0 ? CargoStore.Count(v) : new Dictionary<string, int>();
             var shortParts = job.CostParts.Where(kv => kv.Value > (haveParts.TryGetValue(kv.Key, out int n) ? n : 0)).Select(kv => kv.Key).ToList();
@@ -426,6 +436,8 @@ namespace KSPShipyard
                 var levels = EngineerLevels(v, pv);
                 job.Engineers = levels.Count;
                 job.Rate = JobRules.Rate(ShipyardConfig.Settings, levels);
+                // Cheat: no engineers needed; an unstaffed job works at one level-0 engineer's rate.
+                if (job.Rate <= 0 && ShipyardCheats.NoBuildingRequirements) job.Rate = JobRules.Rate(ShipyardConfig.Settings, new[] { 0 });
                 bool complete = JobRules.Step(ref job.WorkDone, job.WorkRequired, job.Rate, job.LastUT, ut);
                 if (ut > job.LastUT) job.LastUT = ut;
                 if (complete) Complete(job, v);

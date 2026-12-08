@@ -90,6 +90,7 @@ namespace KSPShipyard
                 Log($"refit from flight: dry {cost.DryMass:F4} t; full cost {Amounts(cost.Total)}; charged the difference {Amounts(net)}; refund {Amounts(refund)}");
                 cost.Total = net;
             }
+            if (ShipyardCheats.NoBuildingRequirements) { Log($"cheat 'No building requirements': nothing charged (cost would be {Amounts(cost.Total)})"); cost.Total = new Dictionary<string, double>(); }
             var have = Have(site.Vessel);
             var shortBy = cost.Total.Where(kv => kv.Value > (have.TryGetValue(kv.Key, out double h) ? h : 0) + JobRules.AmountEpsilon).ToList();
             Log($"'{el.ship.shipName}' at '{site.Display}': cost {Amounts(cost.Total)}; site has {Amounts(have)}");

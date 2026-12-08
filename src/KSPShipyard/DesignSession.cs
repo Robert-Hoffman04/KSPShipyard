@@ -419,15 +419,16 @@ namespace KSPShipyard
             if (Volume == null) BlockReasons.Add(Loc.T("#KSPShipyard_AreaInvalid"));
             if (parts.Count == 0) BlockReasons.Add(Loc.T("#KSPShipyard_AttachAPart"));
             if (OutsideParts.Count > 0) BlockReasons.Add(Loc.T("#KSPShipyard_PartsOutside", OutsideParts.Count));
-            if (Context.Engineers == 0) BlockReasons.Add(Loc.T("#KSPShipyard_NoEngineer"));
+            bool cheat = ShipyardCheats.NoBuildingRequirements;
+            if (Context.Engineers == 0 && !cheat) BlockReasons.Add(Loc.T("#KSPShipyard_NoEngineer"));
             if (Cost.MaterialError != null) BlockReasons.Add(Loc.T("#KSPShipyard_MaterialError", Cost.MaterialError));
-            foreach (var kv in Cost.Total)
+            if (!cheat) foreach (var kv in Cost.Total)
             {
                 Context.Available.TryGetValue(kv.Key, out double have);
                 if (kv.Value > have + JobRules.AmountEpsilon)
                     BlockReasons.Add(Loc.T("#KSPShipyard_NotEnough", ShipyardApp.ResName(kv.Key), kv.Value.ToString("F1"), have.ToString("F1")));
             }
-            foreach (var kv in Cost.Parts)
+            if (!cheat) foreach (var kv in Cost.Parts)
             {
                 Context.AvailableParts.TryGetValue(kv.Key, out int have);
                 if (kv.Value > have)
