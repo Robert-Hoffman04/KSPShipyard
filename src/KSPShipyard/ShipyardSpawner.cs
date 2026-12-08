@@ -287,6 +287,7 @@ namespace KSPShipyard
                 // pass ran: make sure every overlapping pair between a new part and the vessel is ignored before physics starts.
                 res.UnignoredPairs += IgnoreOverlaps(vessel, res.Parts, "after coupling");
                 ShipyardScenario.Instance.Jobs.Remove(job);
+                Scaffolding.OnSpawned(job);
                 ShipyardScenario.Instance.Attached[root.persistentId] = new KeyValuePair<string, uint>(job.ShipName, portPart.persistentId);
                 res.Vessel = vessel;
                 res.Root = root;
