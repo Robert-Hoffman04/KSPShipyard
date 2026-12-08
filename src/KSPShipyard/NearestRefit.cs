@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using HarmonyLib;
@@ -144,37 +145,93 @@ namespace KSPShipyard
 
         /// <summary>
         /// The stock tab backing (Background, FlightTopBarExtended_*) is one Simple sprite with room for two button rows.
-        /// It becomes 9-sliced: the rounded top end and everything from the top row down are borders; one pixel row of the
-        /// plate beside the top button stretches when a third row is shown.
+        /// For three rows a taller copy is built by inserting one row-high band of real plate pixels (the vent section)
+        /// below the rounded top end; nothing is stretched, and the panel grows by exactly that band at stock pixel scale.
         /// </summary>
         private void SetupBacking()
         {
             var bgT = asb.slidingTab.transform.Find("Background");
             var img = bgT != null ? bgT.GetComponent<Image>() : null;
             if (img == null || img.sprite == null) { NearestRefit.Log("altimeter backing not found"); return; }
-            var sp = img.sprite;
-            var tex = Readable(sp.texture);
-            tex.wrapMode = TextureWrapMode.Clamp;
-            tex.name = sp.texture.name + "_KSPShipyard";
-            float h = sp.rect.height, top = BackingTopBorder;
-            var sliced = Sprite.Create(tex, sp.rect, new Vector2(0.5f, 0.5f), sp.pixelsPerUnit, 0, SpriteMeshType.FullRect,
-                new Vector4(0, h - top - 1, 0, top));
-            sliced.name = sp.name + "_sliced";
-            img.sprite = sliced;
-            img.type = Image.Type.Sliced;
-            img.fillCenter = true;
+            backingImg = img;
+            stockSprite = img.sprite;
             backing = (RectTransform)bgT;
             backingOffsetMax = backing.offsetMax;
         }
 
-        /// <summary>Rows of the backing sprite above the stretched row (its rounded top end and the plate above the top button).</summary>
-        private const int BackingTopBorder = 12;
+        private Image backingImg;
+        private Sprite stockSprite, tallSprite;
+        private float tallExtra;
+        private bool tallFailed;
+
+        /// <summary>
+        /// Builds the three-row sprite. The vent slots' body (sprite rows VentTop..VentBottom from the top) has identical
+        /// rows in every slot column, and the plate between the slots has a soft vertical gradient. One or two runs of
+        /// those rows are repeated in place, picked so each seam joins two rows that match the natural neighbour step;
+        /// the vents just get longer, at the stock pixel scale, and the top end and the altimeter stay pixel-identical.
+        /// </summary>
+        private void BuildTall(float panelExtra)
+        {
+            var sp = stockSprite;
+            float scale = backing.rect.height / sp.rect.height;
+            int band = Mathf.RoundToInt(panelExtra / scale);
+            var src = Readable(sp.texture);
+            int x0 = (int)sp.rect.x, y0 = (int)sp.rect.y, w = (int)sp.rect.width, h = (int)sp.rect.height;
+            var px = src.GetPixels32(); int tw = src.width;
+            Destroy(src);
+            // Top-down row t of the sprite is texture row y0 + h - 1 - t.
+            System.Func<int, int, int> diff = (ta, tb) =>
+            {
+                int ra = (y0 + h - 1 - ta) * tw + x0, rb = (y0 + h - 1 - tb) * tw + x0, m = 0;
+                for (int x = 0; x < w; x++)
+                {
+                    Color32 p = px[ra + x], q = px[rb + x];
+                    m = Mathf.Max(m, Mathf.Max(Mathf.Max(Mathf.Abs(p.r - q.r), Mathf.Abs(p.g - q.g)), Mathf.Max(Mathf.Abs(p.b - q.b), Mathf.Abs(p.a - q.a))));
+                }
+                return m;
+            };
+            // Repeating rows s..e-1 puts row s right after row e-1: that seam's cost is diff(e-1, s). Two runs may overlap;
+            // each copy is inserted after original row e-1, the later one first, so their seams stay independent.
+            var runs = new List<int[]>();
+            for (int st = VentTop; st < VentBottom; st++)
+                for (int e = st + 2; e <= VentBottom && e - st <= band; e++) runs.Add(new[] { st, e, diff(e - 1, st) });
+            int[] bestA = null, bestB = null; int bestCost = int.MaxValue;
+            foreach (var r in runs) if (r[1] - r[0] == band && r[2] < bestCost) { bestCost = r[2]; bestA = r; bestB = null; }
+            foreach (var r in runs)
+                foreach (var q in runs)
+                {
+                    if (q[1] <= r[1] || (r[1] - r[0]) + (q[1] - q[0]) != band) continue;
+                    int c = Mathf.Max(r[2], q[2]);
+                    if (c < bestCost) { bestCost = c; bestA = r; bestB = q; }
+                }
+            if (bestA == null) { NearestRefit.Log("backing: no band of " + band + " rows; keeping stock"); return; }
+            var order = Enumerable.Range(0, h).ToList();
+            if (bestB != null) order.InsertRange(bestB[1], Enumerable.Range(bestB[0], bestB[1] - bestB[0]));
+            order.InsertRange(bestA[1], Enumerable.Range(bestA[0], bestA[1] - bestA[0]));
+            int nh = order.Count;
+            var o = new Color32[w * nh];
+            for (int t = 0; t < nh; t++) System.Array.Copy(px, (y0 + h - 1 - order[t]) * tw + x0, o, (nh - 1 - t) * w, w);
+            var tex = new Texture2D(w, nh, TextureFormat.ARGB32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = sp.texture.filterMode };
+            tex.SetPixels32(o);
+            tex.Apply(false, true);
+            tex.name = sp.texture.name + "_KSPShipyard3";
+            tallSprite = Sprite.Create(tex, new Rect(0, 0, w, nh), new Vector2(0.5f, 0.5f), sp.pixelsPerUnit, 0, SpriteMeshType.FullRect);
+            tallSprite.name = sp.name + "_3rows";
+            tallExtra = band * scale;
+            NearestRefit.Log($"backing: sprite {w}x{h}, panel {backing.rect.size}, scale {scale}; repeated rows {bestA[0]}-{bestA[1] - 1}" +
+                (bestB != null ? $" and {bestB[0]}-{bestB[1] - 1}" : "") + $" (seam step {bestCost}) -> +{tallExtra}");
+        }
+
+        /// <summary>Top-down sprite rows of the vent slots' straight body (below their top caps, above their bottom caps).</summary>
+        private const int VentTop = 18, VentBottom = 59;
 
         private void SetBackingTall(bool tall, float extra)
         {
             if (backing == null || tall == backingTall) return;
+            if (tall && tallSprite == null) { if (tallFailed) return; BuildTall(extra); if (tallSprite == null) { tallFailed = true; return; } }
             backingTall = tall;
-            backing.offsetMax = backingOffsetMax + (tall ? new Vector2(0, extra) : Vector2.zero);
+            backingImg.sprite = tall ? tallSprite : stockSprite;
+            backing.offsetMax = backingOffsetMax + (tall ? new Vector2(0, tallExtra) : Vector2.zero);
         }
 
         private static readonly Color32 IconColor = new Color32(60, 60, 60, 255);
