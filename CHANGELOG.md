@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.2
+
+- Fairings now fade under the pointer and can be shaped in the immersive VAB/SPH.
+- New debug cheat "No building requirements" (Alt+F12 -> Cheats): craft-site launches and shipyard jobs take no
+  resources and skip the engineer, material and cargo checks. Build-area validity and stock launch pad funds still
+  apply.
+- The craft-site launch message now says when nothing was taken.
+
 ## 0.2.1
 
 - REFIT VESSEL in the flight altimeter menu: the active vessel can be refitted at the nearest stock launch site or craft
