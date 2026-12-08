@@ -365,6 +365,14 @@ namespace KSPShipyard
 
         internal static void Clear() { Origins.Clear(); Listed.Clear(); }
 
+        /// <summary>Drops the brought-in vessels with no part left in the editor (all deleted), so the tab lists them again.</summary>
+        internal static bool DropGone()
+        {
+            int n = Origins.RemoveAll(o => !InEditor(o));
+            if (n > 0) Log($"{n} brought-in vessel(s) deleted from the editor: listed again");
+            return n > 0;
+        }
+
         // ---------------------------------------------------------------- the tab
 
         private static Icon icon;
@@ -456,17 +464,45 @@ namespace KSPShipyard
             Instance = this;
             NearbyCraft.Clear();
             GameEvents.onEditorShipModified.Add(OnShipModified);
+            GameEvents.onEditorPartEvent.Add(OnPartEvent);
             GameEvents.onEditorLoad.Add(OnEditorLoad);
         }
 
         private void OnDestroy()
         {
             GameEvents.onEditorShipModified.Remove(OnShipModified);
+            GameEvents.onEditorPartEvent.Remove(OnPartEvent);
             GameEvents.onEditorLoad.Remove(OnEditorLoad);
             NearbyCraft.Clear();
         }
 
-        private void OnShipModified(ShipConstruct s) => NearbyCraft.OnShipModified(EditorLogic.fetch);
+        private void OnShipModified(ShipConstruct s)
+        {
+            NearbyCraft.OnShipModified(EditorLogic.fetch);
+            DropGoneLater();
+        }
+
+        private void OnPartEvent(ConstructionEventType t, Part p)
+        {
+            if (t == ConstructionEventType.PartDeleted) DropGoneLater();
+        }
+
+        private bool dropPending;
+
+        /// <summary>Deleted parts are destroyed at the end of the frame: look for emptied groups on the next one.</summary>
+        private void DropGoneLater()
+        {
+            if (dropPending || NearbyCraft.Origins.Count == 0) return;
+            dropPending = true;
+            StartCoroutine(DropGone());
+        }
+
+        private IEnumerator DropGone()
+        {
+            yield return null;
+            dropPending = false;
+            if (NearbyCraft.DropGone() && NearbyCraft.Active(EditorPartList.Instance)) EditorPartList.Instance.RefreshSubassemblies();
+        }
 
         private void OnEditorLoad(ShipConstruct s, CraftBrowserDialog.LoadType t)
         {
