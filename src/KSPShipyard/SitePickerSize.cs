@@ -13,7 +13,8 @@ namespace KSPShipyard
     /// moved down by the added height so the list's top lands where it was.</summary>
     internal static class SitePickerSize
     {
-        internal const float Scale = 1.5f;
+        internal const float ScaleX = 1.5f, ScaleY = 3f;   // list box 224x121 -> 336x364
+        internal const float ItemHeight = 46, NameSize = 13.5f;
         internal static float AddWidth;
 
         internal static void Apply(UILaunchsiteController c)
@@ -27,7 +28,7 @@ namespace KSPShipyard
             var bg = sites.Find("bg") as RectTransform;
             var bg0 = new Vector3[4];
             if (bg != null) bg.GetWorldCorners(bg0);
-            Vector2 d = box.sizeDelta * (Scale - 1);
+            Vector2 d = Vector2.Scale(box.sizeDelta, new Vector2(ScaleX - 1, ScaleY - 1));
             AddWidth = d.x;
             Vector2 w = Vector2.Scale(d, box.lossyScale);
             Vector3 sl = sites.lossyScale, pl = sites.parent.lossyScale;
@@ -54,8 +55,23 @@ namespace KSPShipyard
             }
             if (sr.verticalScrollbar != null) ((RectTransform)sr.verticalScrollbar.transform).sizeDelta += new Vector2(0, d.y);
             c.positionHovered.y -= w.y / Mathf.Max(1e-6f, c.panel.parent.lossyScale.y);
+            ClipToBacking(sr);
             foreach (Transform t in c.launchsiteGrid) Widen(t);
-            Debug.Log($"[KSPShipyard] launch-site selector enlarged {Scale}x: list {box.sizeDelta}, open position {c.positionHovered} (world growth {w})");
+            Debug.Log($"[KSPShipyard] launch-site selector enlarged: list {box.sizeDelta}, open position {c.positionHovered} (world growth {w})");
+        }
+
+        /// <summary>The list's mask (its viewport) covers the list box up to its edges, and the backing's frame is drawn over the
+        /// box's bottom and top 8 px, so partly scrolled entries were drawn over the frame. The ScrollRect drives its viewport's
+        /// size (scroll bar auto-hide), so the Scroll Rect itself is inset top and bottom (list box units, as measured in the
+        /// stock layout: the viewport ended 4 px above the box's bottom, the frame 9 px above it).</summary>
+        internal const float ClipInset = 7;
+
+        internal static void ClipToBacking(ScrollRect sr)
+        {
+            var sx = (RectTransform)sr.transform;
+            sx.offsetMin += new Vector2(0, ClipInset);
+            sx.offsetMax -= new Vector2(0, ClipInset);
+            if (sr.verticalScrollbar != null) ((RectTransform)sr.verticalScrollbar.transform).sizeDelta -= new Vector2(0, 2 * ClipInset);
         }
 
         internal static void Widen(Transform item)
@@ -65,6 +81,71 @@ namespace KSPShipyard
             item.gameObject.AddComponent<SitePickerWidened>();
             le.minWidth += AddWidth;
             le.preferredWidth += AddWidth;
+            le.minHeight = le.preferredHeight = ItemHeight;
+            var pad = item.GetComponent("EditorLaunchPadItem");
+            var tx = pad != null ? Traverse.Create(pad).Field("textName").GetValue<TMPro.TextMeshProUGUI>() : null;
+            if (tx != null) { tx.alignment = TMPro.TextAlignmentOptions.MidlineLeft; tx.fontSize = NameSize; }
+            foreach (var im in item.GetComponentsInChildren<Image>(true)) im.preserveAspect = true;   // the pad button stretches to the row height
+        }
+    }
+
+    /// <summary>The second line of a launch-site entry: where the site is.</summary>
+    internal static class SiteSubtitle
+    {
+        private static string BodyName(CelestialBody b) => b.displayName.LocalizeRemoveGender();
+
+        private static readonly string[] kscMini = { "KSC", "LaunchPad", "Runway", "VAB", "SPH", "Administration", "AstronautComplex", "Crawlerway",
+            "FlagPole", "MissionControl", "R&D", "TrackingStation", "KSC Ground" };
+
+        private static string Ksc(CelestialBody b) => "Kerbal Space Center, " + BodyName(b);
+
+        private static string Ground(CelestialBody b, double lat, double lon, string site)
+        {
+            string biome = null;
+            try { biome = ScienceUtil.GetExperimentBiome(b, lat, lon); } catch { }
+            if (string.IsNullOrEmpty(biome)) return BodyName(b);
+            foreach (var m in kscMini) if (biome.StartsWith(m, System.StringComparison.OrdinalIgnoreCase)) return Ksc(b);
+            string shown = ScienceUtil.GetBiomedisplayName(b, biome);
+            // A biome that repeats the site's name says nothing more: the body alone.
+            if (site != null && (site.IndexOf(shown, System.StringComparison.OrdinalIgnoreCase) >= 0 || shown.IndexOf(site, System.StringComparison.OrdinalIgnoreCase) >= 0)) return BodyName(b);
+            return shown + ", " + BodyName(b);
+        }
+
+        internal static string For(string name)
+        {
+            try
+            {
+                if (CraftSites.IsSite(name))
+                {
+                    var pv = CraftSites.Find(name)?.Vessel;
+                    if (pv == null || pv.orbitSnapShot == null) return null;
+                    var b = FlightGlobals.Bodies[pv.orbitSnapShot.ReferenceBodyIndex];
+                    switch (pv.situation)
+                    {
+                        case Vessel.Situations.LANDED: case Vessel.Situations.SPLASHED: case Vessel.Situations.PRELAUNCH:
+                            return Ground(b, pv.latitude, pv.longitude, pv.vesselName);
+                        default:
+                            double alt = pv.altitude;
+                            if (pv.situation == Vessel.Situations.ORBITING || pv.situation == Vessel.Situations.ESCAPING || pv.situation == Vessel.Situations.SUB_ORBITAL)
+                                alt = pv.orbitSnapShot.Load().getRelativePositionAtUT(Planetarium.GetUniversalTime()).magnitude - b.Radius;
+                            return (alt < b.scienceValues.spaceAltitudeThreshold ? "Low " : "High ") + BodyName(b) + " Orbit";
+                    }
+                }
+                var fac = PSystemSetup.Instance.GetSpaceCenterFacility(name);
+                if (fac != null) return fac.hostBody != null ? Ksc(fac.hostBody) : null;   // the KSC's LaunchPad and Runway
+                var ls = PSystemSetup.Instance.GetLaunchSite(name);
+                if (ls != null) return SpawnLs(ls.Body, ls.spawnPoints?.Length > 0 ? ls.spawnPoints[0] : null, KSP.Localization.Localizer.Format(ls.launchSiteName));
+            }
+            catch (System.Exception e) { Debug.LogWarning("[KSPShipyard] launch-site subtitle for " + name + ": " + e.Message); }
+            return null;
+        }
+
+        private static string SpawnLs(CelestialBody b, LaunchSite.SpawnPoint sp, string site)
+        {
+            if (b == null) return null;
+            if (sp == null) return BodyName(b);
+            if (!sp.latlonaltSet) { var t = sp.GetSpawnPointTransform(); if (t == null) return BodyName(b); return Ground(b, b.GetLatitude(t.position), b.GetLongitude(t.position), site); }
+            return Ground(b, sp.latitude, sp.longitude, site);
         }
     }
 
@@ -83,7 +164,21 @@ namespace KSPShipyard
         private static void Postfix(UILaunchsiteController __instance)
         {
             var g = __instance.launchsiteGrid;
-            if (g != null && g.childCount > 0) SitePickerSize.Widen(g.GetChild(g.childCount - 1));
+            if (g == null || g.childCount == 0) return;
+            var item = g.GetChild(g.childCount - 1);
+            SitePickerSize.Widen(item);
+            var pad = item.GetComponent("EditorLaunchPadItem");
+            if (pad == null) return;
+            var tx = Traverse.Create(pad).Field("textName").GetValue<TMPro.TextMeshProUGUI>();
+            string sub = SiteSubtitle.For(Traverse.Create(pad).Field("siteName").GetValue<string>());
+            if (tx != null && !string.IsNullOrEmpty(sub)) tx.text = KSP.Localization.Localizer.Format(tx.text) + "\n<size=78%>" + sub + "</size>";
+            // Long names wrap: the row grows to fit its lines (name column: row width less the dot, pad button and padding).
+            var le = item.GetComponent<LayoutElement>();
+            if (tx != null && le != null)
+            {
+                float h = tx.GetPreferredValues(tx.text, le.preferredWidth - 30 - 25 - 7, 0).y + 10;
+                le.minHeight = le.preferredHeight = Mathf.Max(SitePickerSize.ItemHeight, h);
+            }
         }
     }
 }

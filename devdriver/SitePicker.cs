@@ -119,6 +119,10 @@ public partial class ShipyardDevDriver
             Check(lr.xMin >= 0 && lr.yMin >= 0 && bgr.yMax <= Screen.height + 1 && bgr.xMax <= Screen.width, M + ": open list and backing fully on screen");
             L(M + ": open panel screen rect " + pr + " (unity coords, y up)");
             Check(pr.xMin >= 0 && pr.xMax <= Screen.width && pr.yMin >= 0 && pr.yMax <= Screen.height + 1, M + ": open panel fully on screen");
+            foreach (Transform it in c.launchsiteGrid) { var tm = it.GetComponentInChildren<TMPro.TextMeshProUGUI>(); if (tm != null) L(M + ": entry text '" + tm.text.Replace("\n", " / ") + "' height " + ((RectTransform)it).rect.height); }
+            var vpr = SpScreenRect(c.launchsiteGrid.GetComponentInParent<ScrollRect>().viewport);
+            L(M + ": viewport screen rect " + vpr);
+            Check(vpr.yMin >= bgr.yMin + 7 && vpr.yMax <= bgr.yMax, M + ": viewport inside the backing's border");
             Shot("sp-open");
             yield return Wait(1, "shot");
 
@@ -128,12 +132,14 @@ public partial class ShipyardDevDriver
             var over = SpScreenRect((RectTransform)c.launchsiteGrid.parent);
             MoveCursor(new Vector2(over.center.x, Mathf.Clamp(over.center.y, pr.yMin + 20, Screen.height - 40)));
             yield return Wait(0.5f, "hover list");
-            for (int i = 0; i < 10; i++) { MouseWheel(0x0800, 0, 0, -120, System.UIntPtr.Zero); yield return new WaitForSeconds(0.15f); }
+            for (int i = 0; i < 80 && sr != null && sr.verticalNormalizedPosition > 0.5f; i++) { MouseWheel(0x0800, 0, 0, -120, System.UIntPtr.Zero); yield return new WaitForSeconds(0.15f); }
             yield return Wait(1, "scroll settles");
             float after = sr != null ? sr.verticalNormalizedPosition : -1;
             L(M + ": scroll position " + before + " -> " + after + "; content " + c.launchsiteGrid.rect.size + " viewport " + (sr != null && sr.viewport ? sr.viewport.rect.size.ToString() : "-"));
-            Check(sr != null && after < before - 0.05f, M + ": real wheel scrolls the list");
+            Check(sr != null && after <= 0.5f && after > 0.3f, M + ": real wheel scrolls the list");
             Check((c.panel.anchoredPosition - c.positionHovered).sqrMagnitude <= 1, M + ": panel stays open while scrolling");
+            MoveCursor(new Vector2(over.xMax - 30, Mathf.Clamp(over.center.y, pr.yMin + 20, Screen.height - 40)));
+            yield return Wait(0.5f, "cursor off text");
             Shot("sp-scrolled");
             yield return Wait(1, "shot");
 
@@ -152,6 +158,15 @@ public partial class ShipyardDevDriver
             L(M + ": closed list screen rect " + cr + ", panel " + SpScreenRect(c.panel));
             Check(cr.yMin >= Screen.height - 24, M + ": the closed list is hidden under the top bar (stock: bottom at 1577 of 1600)");
             Shot("sp-closed");
+            yield return Wait(1, "shot");
+
+            Step(M + " SPH");
+            yield return WdSwitchEditor(M, EditorFacility.SPH);
+            yield return Wait(3, "sph");
+            var c2 = Resources.FindObjectsOfTypeAll<UILaunchsiteController>().FirstOrDefault(x => x.gameObject.scene.IsValid() && x.gameObject.activeInHierarchy) ?? Resources.FindObjectsOfTypeAll<UILaunchsiteController>().FirstOrDefault(x => x.gameObject.scene.IsValid());
+            yield return StSlideOut(c2, M + " SPH");
+            foreach (Transform it in c2.launchsiteGrid) { var tm = it.GetComponentInChildren<TMPro.TextMeshProUGUI>(); if (tm != null) L(M + ": SPH entry text '" + tm.text.Replace("\n", " / ") + "'"); }
+            Shot("sp-sph-open");
             yield return Wait(1, "shot");
         }
     }
