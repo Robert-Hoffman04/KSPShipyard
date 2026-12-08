@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.3
+
+- Launch site markers (Construction Flags and pads or docks with their own build area) get an *Edit Here* button in
+  their part menu that opens their editor directly at that site.
+- New *Launch site: Enabled/Disabled* toggle in the same menu. Disabled sites leave the editor's launch-site list and
+  are not offered by REFIT VESSEL.
+
 ## 0.2.2
 
 - Fairings now fade under the pointer and can be shaped in the immersive VAB/SPH.

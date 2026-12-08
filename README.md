@@ -76,7 +76,8 @@ Install `GameData/KSPShipyard` from the release zip into your GameData.
    part menu (in SPH mode an arrow shows forward). Launching there takes the craft's resources from the site vessel and
    crews it from the kerbals at the site. If a stock launch site is occupied, its "not clear" dialog offers *Refit* to
    bring the vessel there into the editor. In flight, *REFIT VESSEL* in the altimeter menu refits the active vessel at
-   the nearest launch site or craft site within `nearestPadRange` (2000 m by default).
+   the nearest launch site or craft site within `nearestPadRange` (2000 m by default). *Edit Here* in a site's part menu opens its editor
+   directly, and *Launch site: Disabled* takes a site out of the list and REFIT VESSEL.
 
 Other construction materials: see `GameData/KSPShipyard/Patches/Examples` (CRP MaterialKits, EL
 RocketParts; inactive until renamed to `.cfg`). Single parts can be given their own cost with a Module Manager patch:
