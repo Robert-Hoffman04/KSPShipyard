@@ -639,3 +639,16 @@ Design:
   revealing the craft.
 - **Visual only:** it has no colliders, mass or physics effect, and is not saved as parts. It is rebuilt from the job's
   design whenever the site loads, and removed when the job is cancelled.
+
+### 20.1 Construction time at craft sites (approved by the user, 2026-12-08)
+
+> "Craft-sites SHOULD have been using the built time to start with. Also this version should disable port building in
+> general. Stock Kerbin sites should not use the build-time though"
+
+- **Craft-site launches take construction time:** launching at a §16 craft site charges the cost as now, then runs a §9.3
+  job (work-hours, engineers at the site's vessel). The scaffold stands while it runs; the craft spawns at the site when
+  the work is done, then the scaffold comes down.
+- **Refits at craft sites:** take construction time only for the added work (parts added or changed). The scaffold covers
+  the new shape, and the original vessel stays as it is until the work is done.
+- **Stock Kerbin sites stay instant:** the stock launch pad, runway and other stock launch sites launch straight away.
+- **Port building is removed:** the §10 docking-port route (Design craft here / Begin on a build port) is no longer offered.
