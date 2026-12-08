@@ -123,7 +123,6 @@ namespace KSPShipyard
             NearestRefit.Log($"altimeter entry added; states {string.Join(" ", orig.Select(p => p.ToString()).ToArray())}; sc {sc.transform.localPosition} rec {asb.vesselRecoveryButton.transform.localPosition} size {rt.rect.size}");
         }
 
-        private const float TopMargin = 3f;
         private RectTransform backing;
         private Vector2 backingOffsetMax;
         private bool backingTall;
@@ -231,7 +230,13 @@ namespace KSPShipyard
             if (tall && tallSprite == null) { if (tallFailed) return; BuildTall(extra); if (tallSprite == null) { tallFailed = true; return; } }
             backingTall = tall;
             backingImg.sprite = tall ? tallSprite : stockSprite;
+            // The altitude unit (TumblerMagnitude), the ASL/terrain toggle (TumblerMode) and the mode button are children
+            // of the backing with centre anchors: growing it would lift them by half the band. Keep each where it was
+            // relative to the sliding panel so the whole widget moves as one.
+            var keep = new List<KeyValuePair<Transform, Vector3>>();
+            foreach (Transform ch in backing) keep.Add(new KeyValuePair<Transform, Vector3>(ch, backing.parent.InverseTransformPoint(ch.position)));
             backing.offsetMax = backingOffsetMax + (tall ? new Vector2(0, tallExtra) : Vector2.zero);
+            foreach (var kv in keep) kv.Key.position = backing.parent.TransformPoint(kv.Value);
         }
 
         private static readonly Color32 IconColor = new Color32(60, 60, 60, 255);
@@ -321,14 +326,20 @@ namespace KSPShipyard
             // are not one row apart.
             Vector2 scPos = asb.spaceCenterButton.transform.localPosition;
             Vector2 recPos = asb.vesselRecoveryButton.transform.localPosition;
-            // One row further down the tab than the last stock button shown (state 1: Space Center only, state 2: both).
             Vector2 row = recPos - scPos, step = orig.Length > 2 ? orig[2] - orig[1] : Vector2.zero;
-            // With three rows the tab slides a little further so the backing's rounded top end clears the screen edge.
+            // Three rows: the panel grows by one band and slides that much further, so the backing's top and the
+            // REFIT VESSEL button's top land where stock puts the backing and RECOVER (its top row) with two rows.
+            float hRec = ((RectTransform)asb.vesselRecoveryButton.transform).rect.height, hRef = ((RectTransform)button.transform).rect.height;
+            float topRow = row.y + (hRef - hRec) * -0.5f;   // stock row step, measured top edge to top edge
+            bool three = show && state >= 2;
+            SetBackingTall(three, topRow);
+            float extra = three && backingTall ? tallExtra : (three ? topRow : 0f);
+            // One row further down the tab than the last stock button shown (state 1: Space Center only, state 2: both).
             for (int i = 1; i < states.Length && i < orig.Length; i++)
-                states[i].position = orig[i] + (show ? step : Vector2.zero) + (show && i >= 2 ? new Vector2(0, -TopMargin) : Vector2.zero);
+                states[i].position = orig[i] + (show ? (i >= 2 ? new Vector2(0, -extra) : step) : Vector2.zero);
             if (show)
             {
-                button.transform.localPosition = state >= 2 ? recPos + row : recPos;
+                button.transform.localPosition = state >= 2 ? recPos + new Vector2(0, (hRec - hRef) * 0.5f + extra) : recPos;
                 var tip = button.GetComponent<TooltipController_Text>();
                 if (tip != null) tip.textString = Loc.T("#KSPShipyard_NearestRefitTip", target.Display, target.Distance.ToString("F0"));
             }
@@ -342,7 +353,6 @@ namespace KSPShipyard
                 if (asb.slidingTab.StateIndex > 0) asb.slidingTab.Transition(asb.slidingTab.StateIndex);
             }
             if (show) button.interactable = true;
-            SetBackingTall(show && state >= 2, -step.y + TopMargin);
         }
 
         private void OnDestroy()
