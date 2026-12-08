@@ -29,6 +29,10 @@ namespace KSPShipyard
         /// <summary>PLAN §14 "pay the difference" for a §18 refit at a craft site: what the vessel as it came in would cost
         /// there. The launch charges only what the refitted craft costs beyond this.</summary>
         internal static Dictionary<string, double> Baseline;
+        /// <summary>The refit vessel's own crew (§18 at a craft site: they stay with the refitted craft).</summary>
+        internal static HashSet<string> OwnCrew = new HashSet<string>();
+        /// <summary>Each part's mass when the baseline was taken (craft id to t), to log what changed at launch.</summary>
+        internal static Dictionary<uint, float> BaselineMass = new Dictionary<uint, float>();
         private static bool loading;
 
         private static void Log(string s) => Debug.Log($"[{ShipyardVersion.Name}] site refit: {s}");
@@ -68,13 +72,18 @@ namespace KSPShipyard
             VesselPid = pv.persistentId;
             Nearest = nearest;
             Baseline = null;
+            OwnCrew = new HashSet<string>(crew.Values.SelectMany(l => l).Select(c => c.name));
+            // Crew first: seated kerbals add their mass to their parts (Part.UpdateMass), and the launch's cost is computed with
+            // them aboard, so a baseline without them made an unchanged refit cost Ore.
+            SeatCrew(ed, crew);
             if (nearest && CraftSites.IsSite(site))
             {
                 var parts = ed.ship.parts;
                 if (!CraftSites.Landed(site)) { var drop = CraftSiteLaunch.ClampSubtrees(parts); parts = parts.Where(q => !drop.Contains(q)).ToList(); }
                 Baseline = DesignSession.ComputeCost(parts, new ConstructionContext()).Total;
+                BaselineMass = parts.ToDictionary(q => q.craftID, q => q.mass);
+                Log($"baseline {string.Join(", ", Baseline.Select(kv => kv.Key + " " + kv.Value.ToString("F2")).ToArray())}");
             }
-            SeatCrew(ed, crew);
             return true;
         }
 
@@ -214,6 +223,14 @@ namespace KSPShipyard
             var fs = HighLogic.CurrentGame?.flightState;
             var pv = fs?.protoVessels.FirstOrDefault(v => v.persistentId == VesselPid);
             if (pv == null) { Log("original already gone"); return; }
+            // The vessel's own crew stay with the refitted craft: taken out before the recovery so they are not sent to KSC;
+            // CraftSiteLaunch.Spawn seats them in the new craft.
+            foreach (var pp in pv.protoPartSnapshots)
+                foreach (var c in pp.protoModuleCrew.ToList())
+                {
+                    pp.RemoveCrew(c);
+                    Log($"{c.name} stays with the refit");
+                }
             RecoverOriginal(pv, fs);
         }
 
@@ -224,7 +241,7 @@ namespace KSPShipyard
             Clear();
         }
 
-        internal static void Clear() { Site = null; VesselPid = 0; Nearest = false; Baseline = null; }
+        internal static void Clear() { Site = null; VesselPid = 0; Nearest = false; Baseline = null; OwnCrew = new HashSet<string>(); }
 
         internal static void OnEditorLoad(ShipConstruct s, CraftBrowserDialog.LoadType t)
         {

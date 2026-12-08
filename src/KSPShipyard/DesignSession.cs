@@ -571,6 +571,17 @@ namespace KSPShipyard
             }
         }
 
+        private static readonly System.Reflection.FieldInfo[] crewMassFields = new[] { "kerbalMass", "kerbalInventoryMass", "kerbalResourceMass" }
+            .Select(n => HarmonyLib.AccessTools.Field(typeof(Part), n)).Where(f => f != null).ToArray();
+
+        /// <summary>What a part's mass holds for its crew (kerbals, their inventories and EVA resources), in t.</summary>
+        public static float CrewMass(Part p)
+        {
+            float m = 0f;
+            foreach (var f in crewMassFields) m += (float)f.GetValue(p);
+            return System.Math.Max(0f, System.Math.Min(m, p.mass));
+        }
+
         public static DesignCost ComputeCost(List<Part> parts, ConstructionContext ctx)
         {
             var s = ShipyardConfig.Settings;
@@ -581,8 +592,12 @@ namespace KSPShipyard
                 // As the editor does it (ShipConstruct.GetShipMass): Part.UpdateMass, then the part's mass (prefab plus what the
                 // modules add: variants, B9, TweakScale).
                 p.UpdateMass();
-                c.DryMass += p.mass;
-                if (PartCosts.Add(p, c, partErrors)) c.ReplacedMass += p.mass;
+                // Crew are not built: Part.UpdateMass adds the seated kerbals, their inventories and EVA resources to the
+                // part's mass (internal kerbal*Mass fields), and when that happens differs (the editor applies it late), so an
+                // unchanged refit looked heavier. Only the hardware counts.
+                float m = p.mass - CrewMass(p);
+                c.DryMass += m;
+                if (PartCosts.Add(p, c, partErrors)) c.ReplacedMass += m;
                 foreach (var r in p.Resources)
                 {
                     // Not materials: hidden pseudo-resources (Kerbalism processes) and IGNORE_RESOURCE (PLAN §9.1).

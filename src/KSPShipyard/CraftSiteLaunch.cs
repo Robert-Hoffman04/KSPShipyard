@@ -26,6 +26,10 @@ namespace KSPShipyard
             public float FloorY;
             public bool Landed;
             public Dictionary<string, double> Cost = new Dictionary<string, double>();
+            /// <summary>PLAN §14: what a refit's removed parts give back to the site.</summary>
+            public Dictionary<string, double> Refund = new Dictionary<string, double>();
+            /// <summary>PLAN §18: the refit vessel's own crew, seated in the new craft (not taken from the site).</summary>
+            internal List<DesignCrew.Seat> OwnSeats = new List<DesignCrew.Seat>();
             internal List<DesignCrew.Seat> Seats = new List<DesignCrew.Seat>();
         }
 
@@ -67,16 +71,23 @@ namespace KSPShipyard
             var parts = el.ship.parts.Where(q => !dropped.Contains(q)).ToList();
             var cost = DesignSession.ComputeCost(parts, new ConstructionContext());
             if (!string.IsNullOrEmpty(cost.MaterialError)) { Msg(Loc.T("#KSPShipyard_SiteLaunchFailed", site.Display, cost.MaterialError)); return false; }
-            if (SiteRefit.Nearest && SiteRefit.Site == site.Name && SiteRefit.Baseline != null)
+            bool refit = SiteRefit.Nearest && SiteRefit.Site == site.Name;
+            var refund = new Dictionary<string, double>();
+            if (refit && SiteRefit.Baseline != null)
             {
-                // PLAN §14/§18: a vessel refitted from flight pays only the difference to what it already is.
+                // PLAN §14/§18: a vessel refitted from flight pays only the difference to what it already is; what its
+                // removed parts were worth goes back to the site.
                 var net = new Dictionary<string, double>();
-                foreach (var kv in cost.Total)
+                foreach (var k in cost.Total.Keys.Union(SiteRefit.Baseline.Keys).ToList())
                 {
-                    double d = kv.Value - (SiteRefit.Baseline.TryGetValue(kv.Key, out double b) ? b : 0);
-                    if (d > JobRules.AmountEpsilon) net[kv.Key] = d;
+                    double d = (cost.Total.TryGetValue(k, out double a) ? a : 0) - (SiteRefit.Baseline.TryGetValue(k, out double b) ? b : 0);
+                    if (d > JobRules.AmountEpsilon) net[k] = d;
+                    else if (d < -JobRules.AmountEpsilon && !ShipyardConfig.Ignored(k)) refund[k] = -d;
                 }
-                Log($"refit from flight: full cost {Amounts(cost.Total)}; charged the difference {Amounts(net)}");
+                foreach (var q in parts)
+                    if (!SiteRefit.BaselineMass.TryGetValue(q.craftID, out float m0)) Log($"mass: new part {q.partInfo.name} {q.mass:F4} t");
+                    else if (System.Math.Abs(q.mass - m0) > 1e-5f) Log($"mass: {q.partInfo.name} {m0:F4} -> {q.mass:F4} t");
+                Log($"refit from flight: full cost {Amounts(cost.Total)}; charged the difference {Amounts(net)}; refund {Amounts(refund)}");
                 cost.Total = net;
             }
             var have = Have(site.Vessel);
@@ -95,6 +106,8 @@ namespace KSPShipyard
             var crew = site.Vessel.GetVesselCrew().Where(c => c != null).ToList();
             var m = DesignCrew.Current();
             var seats = new List<DesignCrew.Seat>();
+            var ownSeats = new List<DesignCrew.Seat>();
+            var own = refit ? SiteRefit.OwnCrew : new HashSet<string>();
             if (m != null)
             {
                 var used = new HashSet<string>();
@@ -104,6 +117,7 @@ namespace KSPShipyard
                     {
                         var n = pcm.partCrew[i];
                         if (string.IsNullOrEmpty(n)) continue;
+                        if (own.Contains(n)) { ownSeats.Add(new DesignCrew.Seat { CraftId = pcm.PartID, Index = i, Name = n }); continue; }
                         if (crew.Any(c => c.name == n) && used.Add(n)) seats.Add(new DesignCrew.Seat { CraftId = pcm.PartID, Index = i, Name = n });
                         else others.Add(new KeyValuePair<uint, int>(pcm.PartID, i));
                     }
@@ -115,7 +129,7 @@ namespace KSPShipyard
                     seats.Add(new DesignCrew.Seat { CraftId = o.Key, Index = o.Value, Name = c.name });
                 }
             }
-            if (seats.Count == 0 && crew.Count > 0)
+            if (seats.Count == 0 && ownSeats.Count == 0 && crew.Count > 0)
             {
                 // Nobody seated in the editor: the site's kerbals take the first seats, as stock auto-crews at the pads.
                 var free = new Queue<ProtoCrewMember>(crew);
@@ -123,7 +137,7 @@ namespace KSPShipyard
                     for (int i = 0; i < part.CrewCapacity && free.Count > 0; i++)
                         seats.Add(new DesignCrew.Seat { CraftId = part.craftID, Index = i, Name = free.Dequeue().name });
             }
-            Log($"site crew {string.Join(", ", crew.Select(c => c.name).ToArray())}; seats {string.Join(", ", seats.Select(s => s.Name + "@" + s.CraftId + "/" + s.Index).ToArray())}");
+            Log($"site crew {string.Join(", ", crew.Select(c => c.name).ToArray())}; seats {string.Join(", ", seats.Select(s => s.Name + "@" + s.CraftId + "/" + s.Index).ToArray())}; own crew {string.Join(", ", ownSeats.Select(s => s.Name + "@" + s.CraftId + "/" + s.Index).ToArray())}");
 
             var craft = el.ship.SaveShip();
             craft.RemoveNodes(DesignCrew.NodeName);
@@ -134,7 +148,7 @@ namespace KSPShipyard
                 Site = site.Name, SiteDisplay = site.Display, ShipName = el.ship.shipName,
                 VesselPid = site.Vessel.persistentId, PartPid = site.Part.persistentId, Craft = craft,
                 FloorY = EditorStockFloor.Y,
-                Landed = landed, Cost = cost.Total, Seats = seats,
+                Landed = landed, Cost = cost.Total, Seats = seats, OwnSeats = ownSeats, Refund = refund,
             };
             SiteRefit.BeforeCraftSiteLaunch(site.Name);
             int idx = HighLogic.CurrentGame.flightState.protoVessels.IndexOf(site.Vessel);
@@ -193,6 +207,18 @@ namespace KSPShipyard
                 taken[kv.Key] = kv.Value - System.Math.Max(0, left);
             }
             Log($"charged '{site.vesselName}': {Amounts(taken)} (had {Amounts(have)})");
+            var refunded = new Dictionary<string, double>();
+            var lost = new Dictionary<string, double>();
+            foreach (var kv in p.Refund)
+            {
+                var holders = site.parts.Select(q => q.Resources.Get(kv.Key)).Where(r => r != null).ToList();
+                var add = JobRules.Fill(holders.Select(r => System.Math.Max(0, r.maxAmount - r.amount)).ToList(), kv.Value, out double left);
+                for (int i = 0; i < holders.Count; i++) holders[i].amount = System.Math.Min(holders[i].maxAmount, holders[i].amount + add[i]);
+                if (kv.Value - left > JobRules.AmountEpsilon) refunded[kv.Key] = kv.Value - left;
+                if (left > JobRules.AmountEpsilon) lost[kv.Key] = left;
+            }
+            if (p.Refund.Count > 0) Log($"refunded to '{site.vesselName}': {Amounts(refunded)}; no room for {Amounts(lost)}");
+            if (lost.Count > 0) Msg(Loc.T("#KSPShipyard_LostNoStorage", Amounts(lost)));
 
             // The craft, posed with its editor floor on the site frame. This follows Extraplanetary Launchpads' build-and-launch
             // (ELBuildControl.BuildAndLaunchCraft / CaptureCraft): the root is posed and given an orbit driver with the site's
@@ -380,6 +406,18 @@ namespace KSPShipyard
             Log($"spawned '{nv.vesselName}' ({nv.parts.Count} parts) {(nv.packed ? "packed" : "unpacked")} {nv.situation}, {(nv.transform.position - site.transform.position).magnitude:F1} m from the site, relative {(nv.obt_velocity - site.obt_velocity).magnitude:F3} m/s; site '{site.vesselName}' {site.situation}");
 
             yield return new WaitForSeconds(1);
+            int own = 0;
+            foreach (var s in p.OwnSeats)
+            {
+                var c = HighLogic.CurrentGame.CrewRoster[s.Name];
+                var target = nv.parts.FirstOrDefault(q => q != null && q.craftID == s.CraftId);
+                if (c == null || target == null) { Log($"{s.Name}: own crew not seated (kerbal or part {s.CraftId} missing)"); continue; }
+                if (FlightGlobals.Vessels.Any(v => v != null && v.GetVesselCrew().Contains(c))) { Log($"{s.Name}: already aboard another vessel"); continue; }
+                bool ok = s.Index >= 0 && s.Index < target.CrewCapacity && target.protoModuleCrew.All(x => x.seatIdx != s.Index) ? target.AddCrewmemberAt(c, s.Index) : target.AddCrewmember(c);
+                if (ok) { c.rosterStatus = ProtoCrewMember.RosterStatus.Assigned; own++; Log($"{s.Name} (refit vessel's own crew) seated in {target.partInfo.title} seat {c.seatIdx}"); }
+                else Log($"{s.Name}: no free seat in {target.partInfo.title}");
+            }
+            if (own > 0) { Vessel.CrewWasModified(nv); nv.DespawnCrew(); yield return null; nv.SpawnCrew(); }
             int moved = DesignCrew.MoveIn(p.Seats, site, nv.parts, p.ShipName);
             if (moved > 0) { Vessel.CrewWasModified(nv); nv.DespawnCrew(); yield return null; nv.SpawnCrew(); }
             Log($"crew moved from '{site.vesselName}': {moved} ({string.Join(", ", nv.GetVesselCrew().Select(c => c.name).ToArray())}); site keeps {string.Join(", ", site.GetVesselCrew().Select(c => c.name).ToArray())}");
