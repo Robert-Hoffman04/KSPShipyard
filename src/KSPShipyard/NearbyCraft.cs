@@ -433,6 +433,11 @@ namespace KSPShipyard
             var list = pc.scrollListMain;
             if (subs != null && list.Contains(subs.button.container))
             {
+                // Subassemblies' divider overlay (EnableDividerOverlay: 70 px, button 17 px down) also leaves the
+                // closing space under it. That space now comes from this tab (EnableDividerSpaceUnder), so trim it
+                // from Subassemblies: the two buttons then touch, as one group.
+                var sle = subs.button.container.GetComponent<UnityEngine.UI.LayoutElement>();
+                if (sle != null) sle.preferredHeight = 70f - (53f - 35f);
                 list.RemoveItem(Tab.button.container, deleteItem: false);
                 list.InsertItem(Tab.button.container, list.GetIndex(subs.button.container) + 1);
             }
