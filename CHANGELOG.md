@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.5
+
+- New *Nearby craft* tab in the editor's Subassemblies group. It lists craft within refit range of the launch site and
+  brings one in as an attachable assembly, with its crew and resources kept. You pay only the cost difference; the
+  original craft is consumed on launch and restored if the launch is aborted.
+
 ## 0.2.4
 
 - Craft-site vessels shown in the immersive editor now load like real craft: TweakScale sizes, part variants and
