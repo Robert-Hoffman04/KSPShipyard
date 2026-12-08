@@ -3,7 +3,7 @@
     <AssemblyName>KSPShipyard</AssemblyName>
     <OutputType>Library</OutputType>
     <RootNamespace>KSPShipyard</RootNamespace>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../KSPShipyard.Geometry/KSPShipyard.Geometry.csproj" />

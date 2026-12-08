@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1
+
+- REFIT VESSEL in the flight altimeter menu: the active vessel can be refitted at the nearest stock launch site or craft
+  site, orbital docks included, within `nearestPadRange` (default 2000 m, in `KSPShipyard.cfg`). The vessel moves only
+  when the refit is launched; backing out of the editor leaves it as it was.
+- Refit from the "launch site not clear" dialog, both on launch and when switching the editor to an occupied site, now
+  follows the same rules.
+- Refits at craft sites cost only the resource difference: removed parts are refunded into the site vessel, and the
+  crew stays aboard.
+- Refitted craft are set down by their colliders, so they stand on the site instead of sinking or floating.
+- Crew mass is no longer charged in construction costs.
+
 ## 0.2.0
 
 - Immersive VAB/SPH, always on: the stock editor shows the live world at the
