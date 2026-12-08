@@ -73,14 +73,18 @@ namespace KSPShipyard
             if (!string.IsNullOrEmpty(cost.MaterialError)) { Msg(Loc.T("#KSPShipyard_SiteLaunchFailed", site.Display, cost.MaterialError)); return false; }
             bool refit = SiteRefit.Nearest && SiteRefit.Site == site.Name;
             var refund = new Dictionary<string, double>();
+            // PLAN §19: vessels brought in from the Nearby craft tab count as a baseline too (only their difference is paid).
+            var baseline = NearbyCraft.Baseline(el);
             if (refit && SiteRefit.Baseline != null)
+                foreach (var kv in SiteRefit.Baseline) { baseline.TryGetValue(kv.Key, out double v); baseline[kv.Key] = v + kv.Value; }
+            if (baseline.Count > 0)
             {
                 // PLAN §14/§18: a vessel refitted from flight pays only the difference to what it already is; what its
                 // removed parts were worth goes back to the site.
                 var net = new Dictionary<string, double>();
-                foreach (var k in cost.Total.Keys.Union(SiteRefit.Baseline.Keys).ToList())
+                foreach (var k in cost.Total.Keys.Union(baseline.Keys).ToList())
                 {
-                    double d = (cost.Total.TryGetValue(k, out double a) ? a : 0) - (SiteRefit.Baseline.TryGetValue(k, out double b) ? b : 0);
+                    double d = (cost.Total.TryGetValue(k, out double a) ? a : 0) - (baseline.TryGetValue(k, out double b) ? b : 0);
                     if (d > JobRules.AmountEpsilon) net[k] = d;
                     else if (d < -JobRules.AmountEpsilon && !ShipyardConfig.Ignored(k)) refund[k] = -d;
                 }
@@ -108,7 +112,10 @@ namespace KSPShipyard
             var m = DesignCrew.Current();
             var seats = new List<DesignCrew.Seat>();
             var ownSeats = new List<DesignCrew.Seat>();
-            var own = refit ? SiteRefit.OwnCrew : new HashSet<string>();
+            var own = refit ? new HashSet<string>(SiteRefit.OwnCrew) : new HashSet<string>();
+            own.UnionWith(NearbyCraft.ConsumedCrew(el));
+            int nearbySeated = NearbyCraft.SeatInto(m, el);
+            if (nearbySeated > 0) Log($"{nearbySeated} brought-in crew seated");
             if (m != null)
             {
                 var used = new HashSet<string>();
@@ -152,6 +159,7 @@ namespace KSPShipyard
                 Landed = landed, Cost = cost.Total, Seats = seats, OwnSeats = ownSeats, Refund = refund,
             };
             SiteRefit.BeforeCraftSiteLaunch(site.Name);
+            NearbyCraft.BeforeCraftSiteLaunch(el);
             int idx = HighLogic.CurrentGame.flightState.protoVessels.IndexOf(site.Vessel);
             Log($"flight on '{site.Display}' (vessel {idx}), floor y {Current.FloorY:F2}, {(Current.Landed ? "landed" : "orbital")}");
             GamePersistence.SaveGame("persistent", HighLogic.SaveFolder, SaveMode.OVERWRITE);
