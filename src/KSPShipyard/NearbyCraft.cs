@@ -391,6 +391,11 @@ namespace KSPShipyard
             var all = new PartCategorizer.Category(PartCategorizer.ButtonType.SUBCATEGORY, EditorPartList.State.SubassemblyList, "KSPShipyard All nearby craft",
                 title, ic, pc.colorSubassembly, pc.colorIcons, Filter);
             Tab.AddSubcategory(all);
+            // Stock groups the category column with per-button dividers (PartCategorizerButton): Subassemblies carries
+            // the divider overlay that opens its group, VariantThemes the space under that closes one. A plain new button
+            // keeps the prefab's own top divider, which put a gap between Subassemblies and this tab. Close the
+            // Subassemblies group with this tab instead, so it sits directly under Subassemblies with the gap after it.
+            Tab.button.EnableDividerSpaceUnder();
             // Stock gives every CATEGORY of SubassemblyList type a "+" (Add custom subcategory) button and always
             // inserts it into the subcategory column (Category.InsertSubcategoryButtons; UIList.InsertItem re-activates
             // the container). Keep stock's insert/remove bookkeeping intact but make our tab's "+" inert and invisible.
