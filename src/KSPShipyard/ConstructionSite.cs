@@ -29,8 +29,57 @@ namespace KSPShipyard
         [KSPField(isPersistant = true, guiActive = true, guiName = "#KSPShipyard_SiteState")]
         public string siteState = "";
 
+        /// <summary>The player's on/off switch for this site (default on). Off: not offered in the editor launch-site list,
+        /// not a REFIT VESSEL target, no Edit Here. Read from the saved module values for unloaded vessels.</summary>
+        [KSPField(isPersistant = true)]
+        public bool siteEnabled = true;
+
         private GameObject arrow;
-        private float nextCheck;
+        private float nextCheck, nextLabel;
+
+        public string SiteName => CraftSites.Prefix + vessel.persistentId + ":" + part.persistentId;
+
+        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiActiveUnfocused = true, unfocusedRange = 200f, guiActiveEditor = true, guiName = "#KSPShipyard_SiteEnabled")]
+        public void ToggleEnabled()
+        {
+            siteEnabled = !siteEnabled;
+            UpdateEditorLabel();
+            // Unloaded and not-yet-saved readers (the site list, REFIT VESSEL) read the ProtoVessel's module values.
+            if (HighLogic.LoadedSceneIsFlight && vessel != null)
+            {
+                var pvs = new List<ProtoVessel>();
+                if (vessel.protoVessel != null) pvs.Add(vessel.protoVessel);
+                var fs = HighLogic.CurrentGame?.flightState?.protoVessels;
+                if (fs != null) pvs.AddRange(fs.Where(x => x.persistentId == vessel.persistentId));
+                foreach (var pv in pvs.Distinct())
+                    foreach (var pp in pv.protoPartSnapshots.Where(x => x.persistentId == part.persistentId))
+                        foreach (var m in pp.modules.Where(x => x.moduleName == nameof(ModuleConstructionSite)))
+                            m.moduleValues?.SetValue("siteEnabled", siteEnabled, true);
+            }
+            Debug.Log($"[{Geometry.ShipyardVersion.Name}] site '{vessel?.vesselName}' / {part.partInfo.name}: {(siteEnabled ? "enabled" : "disabled")}");
+        }
+
+        /// <summary>Why Edit Here can't open the editor now (null: it can): the stock Space Center button's conditions.</summary>
+        private string EditHereBlocker()
+        {
+            if (!siteEnabled) return KSP.Localization.Localizer.Format("#KSPShipyard_SiteDisabled");
+            if (!siteValid) return siteState;
+            var cts = FlightGlobals.ClearToSave();
+            if (cts != ClearToSaveStatus.CLEAR) return FlightGlobals.GetNotClearToSaveStatusReason(cts, FlightGlobals.ActiveVessel?.vesselName ?? "");
+            if (!HighLogic.CurrentGame.Parameters.Flight.CanLeaveToSpaceCenter) return "not allowed in this game";
+            return null;
+        }
+
+        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiActiveUnfocused = true, unfocusedRange = 200f, guiActiveEditor = false, guiName = "#KSPShipyard_EditHere")]
+        public void EditHere()
+        {
+            if (vessel == null || !vessel.loaded) return;
+            Check();
+            string why = EditHereBlocker();
+            if (why != null) { ScreenMessages.PostScreenMessage(why, 5f); Debug.Log($"[{Geometry.ShipyardVersion.Name}] edit here refused: {why}"); return; }
+            Debug.Log($"[{Geometry.ShipyardVersion.Name}] edit here: '{vessel.vesselName}' -> {SiteName} ({siteEditor})");
+            NearestRefit.OpenEditor(SiteName, IsSph ? EditorFacility.SPH : EditorFacility.VAB);
+        }
 
         public bool IsSph => siteEditor == "SPH";
 
@@ -45,6 +94,19 @@ namespace KSPShipyard
         {
             var e = Events[nameof(ToggleEditor)];
             if (e != null) e.guiName = KSP.Localization.Localizer.Format("#KSPShipyard_SiteEditor") + ": " + siteEditor;
+            var t = Events[nameof(ToggleEnabled)];
+            if (t != null) t.guiName = KSP.Localization.Localizer.Format("#KSPShipyard_SiteEnabled") + ": "
+                + KSP.Localization.Localizer.Format(siteEnabled ? "#KSPShipyard_On" : "#KSPShipyard_Off");
+            var h = Events[nameof(EditHere)];
+            if (h != null)
+            {
+                h.guiActive = h.guiActiveUnfocused = siteEnabled;
+                if (HighLogic.LoadedSceneIsFlight)
+                {
+                    string why = siteEnabled ? EditHereBlocker() : null;
+                    h.guiName = KSP.Localization.Localizer.Format("#KSPShipyard_EditHere") + (why != null ? " (" + why + ")" : "");
+                }
+            }
         }
 
         public override void OnStart(StartState state)
@@ -72,6 +134,7 @@ namespace KSPShipyard
         private void Update()
         {
             UpdateArrow();
+            if (HighLogic.LoadedSceneIsFlight && Time.time >= nextLabel) { nextLabel = Time.time + 0.5f; UpdateEditorLabel(); }
             if (!HighLogic.LoadedSceneIsFlight || vessel == null || !vessel.loaded || Time.time < nextCheck) return;
             nextCheck = Time.time + 3f;
             Check();
@@ -137,6 +200,7 @@ namespace KSPShipyard
                     bool isPad = pp.modules.Any(x => x.moduleName == nameof(ModuleBuildPad));
                     bool isSitePart = m != null || isPad || (pp.partInfo?.partPrefab != null && pp.partInfo.partPrefab.FindModuleImplementing<ModuleConstructionSite>() != null);
                     if (!isSitePart) continue;
+                    if (cfg != null && bool.TryParse(cfg.GetValue("siteEnabled"), out bool on) && !on) continue;
                     bool valid;
                     // Checked while loaded in flight (siteState written): that result. Never checked (no node: saved before the
                     // module existed, or a node with no state: never loaded since): evaluated from the ProtoVessel.

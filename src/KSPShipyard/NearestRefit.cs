@@ -83,12 +83,18 @@ namespace KSPShipyard
             Log($"'{v.vesselName}' to {t.Site} ({t.Facility}, {t.Distance:F0} m)");
             Pending = t;
             PendingPid = v.persistentId;
+            OpenEditor(t.Site, t.Facility);
+        }
+
+        /// <summary>Saves the flight as Space Center does and opens the facility's editor at the site.</summary>
+        internal static void OpenEditor(string site, EditorFacility facility)
+        {
             // The editor opens on its default site (EditorDriver.setDefaultLaunchSite reads these).
-            if (t.Facility == EditorFacility.SPH) HighLogic.CurrentGame.defaultSPHLaunchSite = t.Site;
-            else HighLogic.CurrentGame.defaultVABLaunchSite = t.Site;
+            if (facility == EditorFacility.SPH) HighLogic.CurrentGame.defaultSPHLaunchSite = site;
+            else HighLogic.CurrentGame.defaultVABLaunchSite = site;
             GamePersistence.SaveGame("persistent", HighLogic.SaveFolder, SaveMode.OVERWRITE);
             EditorDriver.StartupBehaviour = EditorDriver.StartupBehaviours.START_CLEAN;
-            EditorDriver.StartEditor(t.Facility);
+            EditorDriver.StartEditor(facility);
         }
     }
 
