@@ -335,7 +335,8 @@ namespace KSPShipyard
         /// variant, B9PartSwitch subtypes, texture switches...) is applied the way the refit and flight show it. Cloning the
         /// prefab's "model" skipped all of that (every variant's GameObjects shown at once, stock size). Colliders are disabled
         /// and the parts stay out of the editor ship, so they are scenery (layer 15) the player builds at. Module Update/FixedUpdate
-        /// are disabled (OnLoad and OnStart only), so nothing treats them as a live craft.</summary>
+        /// are disabled only once the stock start (Part.Start, the modules' OnStart and their own Unity Start) has run, so nothing
+        /// treats them as a live craft afterwards.</summary>
         private static void BuildVesselModel(Site s)
         {
             if (vesselModel != null) UnityEngine.Object.Destroy(vesselModel);
@@ -370,9 +371,9 @@ namespace KSPShipyard
                 q.transform.localPosition = parts[i].position;
                 q.transform.localRotation = parts[i].rotation;
                 modelPoses.Add(new KeyValuePair<Transform, Pose>(q.transform, new Pose(parts[i].position, parts[i].rotation)));
-                // The modules' per-frame logic is off: they assume a vessel or the editor ship (Kerbalism's Emitter threw
-                // every FixedUpdate). Part.Start still calls each module's OnStart directly, which applies their state.
-                foreach (var m in q.Modules) if (m != null) m.enabled = false;
+                // The modules stay enabled until the stock start has fully run (VesselModelSettle): some apply their saved
+                // state in their own Unity Start(), which Unity never calls on a disabled behaviour (B9PartSwitch shows only
+                // the current subtype's transforms there; disabled, every subtype's meshes stayed shown, the trusses solid).
                 MakeScenery(q);
             }
             vesselModel.AddComponent<VesselModelSettle>();
@@ -392,8 +393,8 @@ namespace KSPShipyard
         /// editor some OnStarts move parts: ModulePartVariants and TweakScale re-apply their attach-node offsets and shift the
         /// attached parts (seen: trusses 0.6 m off on the Dry-Dock), and robotic servos reparent their attached part under the
         /// servo's moving transform. The vessel is drawn as flight has it, so the saved poses (ProtoPartSnapshot) are put back
-        /// and the scenery set-up re-applied, since variants and switchers enable their GameObjects in OnStart too. Nothing moves
-        /// parts afterwards: the modules are disabled, so there is no Update/FixedUpdate.</summary>
+        /// and the scenery set-up re-applied, since variants and switchers enable their GameObjects in their start too. Then the
+        /// modules are disabled, so nothing moves the parts afterwards (no Update/FixedUpdate).</summary>
         private class VesselModelSettle : MonoBehaviour
         {
             private System.Collections.IEnumerator Start()
@@ -402,8 +403,17 @@ namespace KSPShipyard
                 // next Update) and, in the editor, calls ModulesOnStart without yielding first; Part.started is set only in
                 // flight. So by the end of the next frame every part's OnStarts have run.
                 yield return null;
+                // Then wait for every part's Part.Start to finish (editorStarted is set right before ModulesOnStartFinished):
+                // by then the modules' Unity Start() has run too, as Unity starts a behaviour before its first Update.
+                for (int f = 0; f < 120; f++)
+                {
+                    bool all = true;
+                    foreach (var kv in modelPoses) { var p = kv.Key != null ? kv.Key.GetComponent<Part>() : null; if (p != null && !p.editorStarted) { all = false; break; } }
+                    if (all) break;
+                    yield return null;
+                }
                 yield return new WaitForEndOfFrame();
-                int moved = 0;
+                int moved = 0, frozen = 0;
                 foreach (var kv in modelPoses)
                 {
                     if (kv.Key == null) continue;
@@ -412,9 +422,13 @@ namespace KSPShipyard
                     kv.Key.localPosition = kv.Value.position;
                     kv.Key.localRotation = kv.Value.rotation;
                     var q = kv.Key.GetComponent<Part>();
-                    if (q != null) MakeScenery(q);
+                    if (q == null) continue;
+                    // Now freeze it: the modules' per-frame logic assumes a vessel or the editor ship (Kerbalism's Emitter
+                    // threw every FixedUpdate), so it is turned off once their start, stock and Unity, has applied their state.
+                    foreach (var m in q.Modules) if (m != null) { m.enabled = false; frozen++; }
+                    MakeScenery(q);
                 }
-                ImmersiveEditor.Log($"craft site vessel: parts started; {moved} part pose(s) moved by their modules' OnStart put back");
+                ImmersiveEditor.Log($"craft site vessel: parts started; {frozen} module(s) frozen; {moved} part pose(s) moved by their modules' start put back");
             }
         }
 
