@@ -270,6 +270,11 @@ namespace KSPShipyard
 
         private static GameObject anchor, vesselModel;
         private static string modelFor;
+        private static float builtAt;
+        /// <summary>Each drawn part's saved pose under the vessel model. A loaded Part detaches itself from its parent
+        /// transform when it starts in the editor (seen: parts left at the mirrored floating-origin offset), so the pose is
+        /// put back while the model is shown.</summary>
+        private static readonly List<KeyValuePair<Transform, Pose>> modelPoses = new List<KeyValuePair<Transform, Pose>>();
 
         /// <summary>The body the site's vessel was saved at.</summary>
         public static CelestialBody Body(string name)
@@ -322,42 +327,82 @@ namespace KSPShipyard
             vesselModel.transform.SetParent(body.bodyTransform, true);
             vesselModel.transform.position = vpos;
             vesselModel.transform.rotation = vrot;
+            foreach (var kv in modelPoses)
+            {
+                if (kv.Key == null) continue;
+                if (kv.Key.parent != vesselModel.transform) kv.Key.SetParent(vesselModel.transform, false);
+                kv.Key.localPosition = kv.Value.position;
+                kv.Key.localRotation = kv.Value.rotation;
+            }
+            SettleVesselModel();
             if (!quiet) ImmersiveEditor.Log($"craft site '{s.Display}' ({pv.situation} at {body.bodyName}): part {s.Part.partName} at {t.position}, up {t.up}, fwd {t.forward}");
             return t;
         }
 
-        /// <summary>The saved vessel's part models (prefab "model" children, renderers only, no colliders or modules) at their
-        /// saved positions in the vessel frame.</summary>
+        /// <summary>The saved vessel's parts at their saved positions in the vessel frame, built through the same stock craft
+        /// load the refit uses (SiteRefit.ToCraft, ShipConstruct.LoadShip): every part is a real Part whose saved MODULE nodes
+        /// are loaded and whose modules start in the editor, so per-part state (TweakScale size, the selected ModulePartVariants
+        /// variant, B9PartSwitch subtypes, texture switches...) is applied the way the refit and flight show it. Cloning the
+        /// prefab's "model" skipped all of that (every variant's GameObjects shown at once, stock size). Colliders are disabled
+        /// and the parts stay out of the editor ship, so they are scenery (layer 15) the player builds at. Module Update/FixedUpdate
+        /// are disabled (OnLoad and OnStart only), so nothing treats them as a live craft.</summary>
         private static void BuildVesselModel(Site s)
         {
             if (vesselModel != null) UnityEngine.Object.Destroy(vesselModel);
             vesselModel = new GameObject("KSPShipyard craft site vessel");
             modelFor = s.Name;
-            var hold = new GameObject("hold");
-            hold.SetActive(false);
-            int n = 0;
-            foreach (var pp in s.Vessel.protoPartSnapshots)
+            modelPoses.Clear();
+            builtAt = Time.realtimeSinceStartup;
+            var parts = s.Vessel.protoPartSnapshots;
+            ShipConstruct ship = null;
+            try
             {
-                var model = pp.partInfo?.partPrefab != null ? pp.partInfo.partPrefab.transform.Find("model") : null;
-                if (model == null) continue;
-                var c = UnityEngine.Object.Instantiate(model.gameObject, hold.transform, false);
-                foreach (var comp in c.GetComponentsInChildren<Component>(true))
-                    if (!(comp is Transform || comp is MeshFilter || comp is Renderer)) UnityEngine.Object.DestroyImmediate(comp);
-                foreach (var tr in c.GetComponentsInChildren<Transform>(true)) tr.gameObject.layer = 15;
-                c.transform.SetParent(vesselModel.transform, false);
-                // ProtoPartSnapshot.Load: part localPosition/rotation under the vessel; the model keeps its prefab local pose.
-                var holder = new GameObject(pp.partName);
-                holder.transform.SetParent(vesselModel.transform, false);
-                holder.transform.localPosition = pp.position;
-                holder.transform.localRotation = pp.rotation;
-                c.transform.SetParent(holder.transform, false);
-                c.transform.localPosition = model.localPosition;
-                c.transform.localRotation = model.localRotation;
-                c.transform.localScale = model.localScale;
-                n++;
+                var fac = EditorDriver.editorFacility == EditorFacility.SPH ? EditorFacility.SPH : EditorFacility.VAB;
+                var craft = SiteRefit.ToCraft(s.Vessel, fac, out _);
+                ship = new ShipConstruct();
+                if (!ship.LoadShip(craft)) ship = null;
             }
-            UnityEngine.Object.Destroy(hold);
-            ImmersiveEditor.Log($"craft site '{s.Display}': {n} part model(s) drawn in the world");
+            catch (Exception e) { Debug.LogException(e); ship = null; }
+            if (ship == null || ship.parts.Count != parts.Count)
+            {
+                ImmersiveEditor.Log($"craft site '{s.Display}': vessel did not load as a craft ({ship?.parts.Count ?? -1} of {parts.Count} parts); not drawn");
+                if (ship != null) foreach (var q in ship.parts) if (q != null) UnityEngine.Object.Destroy(q.gameObject);
+                return;
+            }
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var q = ship.parts[i];
+                q.transform.SetParent(vesselModel.transform, false);
+            }
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var q = ship.parts[i];
+                // ProtoPartSnapshot.Load: part localPosition/rotation under the vessel.
+                q.transform.localPosition = parts[i].position;
+                q.transform.localRotation = parts[i].rotation;
+                modelPoses.Add(new KeyValuePair<Transform, Pose>(q.transform, new Pose(parts[i].position, parts[i].rotation)));
+                // The modules' per-frame logic is off: they assume a vessel or the editor ship (Kerbalism's Emitter threw
+                // every FixedUpdate). Part.Start still calls each module's OnStart directly, which applies their state.
+                foreach (var m in q.Modules) if (m != null) m.enabled = false;
+                MakeScenery(q);
+            }
+            ImmersiveEditor.Log($"craft site '{s.Display}': {parts.Count} part(s) drawn in the world (loaded with their module state)");
+        }
+
+        /// <summary>No picking, collisions or physics: colliders off, scenery layer (re-applied once the modules have started,
+        /// as variants and switchers may enable GameObjects then).</summary>
+        private static void MakeScenery(Part q)
+        {
+            foreach (var c in q.GetComponentsInChildren<Collider>(true)) c.enabled = false;
+            foreach (var rb in q.GetComponentsInChildren<Rigidbody>(true)) rb.isKinematic = true;
+            foreach (var tr in q.GetComponentsInChildren<Transform>(true)) tr.gameObject.layer = 15;
+        }
+
+        /// <summary>Re-applies MakeScenery for the model's first seconds (modules start and switch meshes late).</summary>
+        private static void SettleVesselModel()
+        {
+            if (vesselModel == null || Time.realtimeSinceStartup - builtAt > 5f) return;
+            foreach (var q in vesselModel.GetComponentsInChildren<Part>(true)) MakeScenery(q);
         }
 
         public static void ClearVesselModel() { if (vesselModel != null) UnityEngine.Object.Destroy(vesselModel); vesselModel = null; modelFor = null; if (anchor != null) UnityEngine.Object.Destroy(anchor); anchor = null; }
