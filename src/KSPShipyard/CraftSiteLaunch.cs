@@ -85,9 +85,9 @@ namespace KSPShipyard
                     else if (d < -JobRules.AmountEpsilon && !ShipyardConfig.Ignored(k)) refund[k] = -d;
                 }
                 foreach (var q in parts)
-                    if (!SiteRefit.BaselineMass.TryGetValue(q.craftID, out float m0)) Log($"mass: new part {q.partInfo.name} {q.mass:F4} t");
-                    else if (System.Math.Abs(q.mass - m0) > 1e-5f) Log($"mass: {q.partInfo.name} {m0:F4} -> {q.mass:F4} t");
-                Log($"refit from flight: full cost {Amounts(cost.Total)}; charged the difference {Amounts(net)}; refund {Amounts(refund)}");
+                    if (!SiteRefit.BaselineMass.TryGetValue(q.craftID, out float m0)) Log($"mass: new part {q.partInfo.name} {q.mass - DesignSession.CrewMass(q):F4} t");
+                    else if (System.Math.Abs(q.mass - DesignSession.CrewMass(q) - m0) > 1e-5f) Log($"mass: {q.partInfo.name} {m0:F4} -> {q.mass - DesignSession.CrewMass(q):F4} t");
+                Log($"refit from flight: dry {cost.DryMass:F4} t; full cost {Amounts(cost.Total)}; charged the difference {Amounts(net)}; refund {Amounts(refund)}");
                 cost.Total = net;
             }
             var have = Have(site.Vessel);

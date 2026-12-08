@@ -68,6 +68,7 @@ namespace KSPShipyard
             loading = true;
             try { LoadNode.Invoke(ed, new object[] { craft, CraftBrowserDialog.LoadType.Normal }); }
             finally { loading = false; }
+            StandOnFloor(ed);
             Site = site;
             VesselPid = pv.persistentId;
             Nearest = nearest;
@@ -76,15 +77,43 @@ namespace KSPShipyard
             // Crew first: seated kerbals add their mass to their parts (Part.UpdateMass), and the launch's cost is computed with
             // them aboard, so a baseline without them made an unchanged refit cost Ore.
             SeatCrew(ed, crew);
-            if (nearest && CraftSites.IsSite(site))
-            {
-                var parts = ed.ship.parts;
-                if (!CraftSites.Landed(site)) { var drop = CraftSiteLaunch.ClampSubtrees(parts); parts = parts.Where(q => !drop.Contains(q)).ToList(); }
-                Baseline = DesignSession.ComputeCost(parts, new ConstructionContext()).Total;
-                BaselineMass = parts.ToDictionary(q => q.craftID, q => q.mass);
-                Log($"baseline {string.Join(", ", Baseline.Select(kv => kv.Key + " " + kv.Value.ToString("F2")).ToArray())}");
-            }
+            // The baseline waits until every part has started and settled (modules such as variants, inventories and
+            // resource setups apply after the load), so it is taken from the same state the launch's cost is: an unchanged
+            // refit taken straight after the load showed a false refund.
+            if (nearest && CraftSites.IsSite(site)) SiteRefitEvents.Instance.StartCoroutine(TakeBaseline(ed, site));
             return true;
+        }
+
+        private static System.Collections.IEnumerator TakeBaseline(EditorLogic ed, string site)
+        {
+            // Part.started is only set in flight; in the editor the parts' modules have run their Start after a few frames.
+            for (float t0 = Time.realtimeSinceStartup; Time.realtimeSinceStartup - t0 < 1f; ) yield return null;
+            for (int i = 0; i < 10; i++) yield return null;
+            if (Site != site || ed == null || ed.ship == null) { Log("baseline: refit gone before it settled"); yield break; }
+            var parts = ed.ship.parts;
+            if (!CraftSites.Landed(site)) { var drop = CraftSiteLaunch.ClampSubtrees(parts); parts = parts.Where(q => !drop.Contains(q)).ToList(); }
+            var c = DesignSession.ComputeCost(parts, new ConstructionContext());
+            Baseline = c.Total;
+            BaselineMass = parts.ToDictionary(q => q.craftID, q => q.mass - DesignSession.CrewMass(q));
+            Log($"baseline (dry {c.DryMass:F4} t) {string.Join(", ", Baseline.Select(kv => kv.Key + " " + kv.Value.ToString("F2")).ToArray())}");
+        }
+
+        /// <summary>Stands the loaded refit with its lowest collider the stock ground clearance above the editor floor, measured
+        /// as ShipConstruction's part height query does (collider bounds), so it gets the same pose as an editor-built craft
+        /// (standing it by its lowest part origin put a craft from flight about 4 m lower, inside an orbital dock).</summary>
+        private static void StandOnFloor(EditorLogic ed)
+        {
+            var parts = ed.ship?.parts;
+            if (parts == null || parts.Count == 0) return;
+            Physics.SyncTransforms();
+            float lowest = float.MaxValue;
+            foreach (var q in parts)
+                foreach (var c in q.GetComponentsInChildren<Collider>())
+                    if (c.enabled && !c.isTrigger && c.gameObject.layer != 21) lowest = Mathf.Min(lowest, c.bounds.min.y);
+            if (lowest == float.MaxValue) return;
+            float shift = EditorStockFloor.Y + CraftSiteLaunch.GroundClearance - lowest;
+            parts[0].localRoot.transform.position += Vector3.up * shift;
+            Log($"stood on the floor by its colliders: shifted {shift:F2} m (lowest {lowest:F2}, floor {EditorStockFloor.Y:F2})");
         }
 
         /// <summary>The original's crew in the same seats of the same parts (craft ids are kept from the vessel).</summary>
@@ -135,8 +164,8 @@ namespace KSPShipyard
             root.AddValue("rot", KSPUtil.WriteQuaternion(Quaternion.identity));
             root.AddValue("vesselType", pv.vesselType);
             crew = new Dictionary<uint, List<ProtoCrewMember>>();
-            // The snapshot's positions are relative to the vessel's root part; stand the craft with its lowest part origin
-            // a little above the editor floor (the editor keeps cached-load positions as they are).
+            // The snapshot's positions are relative to the vessel's root part. This lift only keeps the load above the floor;
+            // StandOnFloor then stands the loaded craft on its colliders (the editor keeps loaded positions as they are).
             float minY = parts.Count > 0 ? parts.Min(q => (float)q.position.y) : 0f;
             Vector3 lift = Vector3.up * (3f - minY);
             for (int i = 0; i < parts.Count; i++)
@@ -253,8 +282,10 @@ namespace KSPShipyard
     internal class SiteRefitEvents : MonoBehaviour
     {
         // KSP's EventData needs delegates with a target (its EvtDelegate reads evt.Target): instance methods, not static ones.
+        internal static SiteRefitEvents Instance;
         private void Awake()
         {
+            Instance = this;
             DontDestroyOnLoad(this);
             GameEvents.onEditorLoad.Add(OnEditorLoad);
             GameEvents.onGameSceneLoadRequested.Add(OnSceneLoad);
