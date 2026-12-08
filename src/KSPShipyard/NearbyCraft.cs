@@ -287,7 +287,8 @@ namespace KSPShipyard
         // ---------------------------------------------------------------- launch
 
         /// <summary>A stock pad: the consumed vessels' crew are seated, then the vessels are recovered (stock "recover and launch":
-        /// their value back in funds, so the launch costs the difference; crew to the roster, from where the launch seats them).</summary>
+        /// their value back in funds, so the launch costs the difference; crew to the roster, from where the launch seats them).
+        /// The recovery waits until every pre-flight check has passed (LaunchHold).</summary>
         internal static void BeforeLaunch(string siteName)
         {
             var ed = EditorLogic.fetch;
@@ -299,15 +300,25 @@ namespace KSPShipyard
             int n = SeatInto(m, ed);
             if (m != null) ShipConstruction.ShipManifest = m;
             Log($"launch at {siteName}: {consumed.Count} brought-in vessel(s), {n} more crew seated");
+            // Held out of the flight state through the stock pre-flight checks; recovered only once they pass (LaunchHold).
             var fs = HighLogic.CurrentGame.flightState;
+            var pvs = new List<ProtoVessel>();
             foreach (var o in consumed)
             {
                 var pv = fs.protoVessels.FirstOrDefault(v => v.persistentId == o.Pid);
                 if (pv == null) { Log($"'{o.Name}' already gone"); continue; }
-                Log($"consuming '{pv.vesselName}' (recovered into the launch)");
-                ShipConstruction.RecoverVesselFromFlight(pv, fs, quick: true);
+                pvs.Add(pv);
             }
-            Origins.Clear();
+            LaunchHold.Hold(pvs, () =>
+            {
+                foreach (var pv in pvs)
+                {
+                    if (!fs.protoVessels.Contains(pv)) continue;
+                    Log($"consuming '{pv.vesselName}' (recovered into the launch)");
+                    ShipConstruction.RecoverVesselFromFlight(pv, fs, quick: true);
+                }
+                Origins.Clear();
+            });
         }
 
         /// <summary>A craft site, once the site accepted the launch: the consumed vessels are removed (their built parts were

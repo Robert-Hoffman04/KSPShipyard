@@ -227,8 +227,8 @@ namespace KSPShipyard
             return root;
         }
 
-        /// <summary>Launching the refit at its site: the original is recovered first (stock "recover and launch"), so the
-        /// pre-flight site check passes and the new craft replaces it.</summary>
+        /// <summary>Launching the refit at its site: the original is held out while the pre-flight checks run, so the site check
+        /// passes, and recovered (stock "recover and launch") only once they all pass; a failed check leaves it in place.</summary>
         internal static void BeforeLaunch(string siteName)
         {
             if (Site == null || CraftSites.IsSite(siteName)) return; // craft sites: CraftSiteLaunch calls BeforeCraftSiteLaunch
@@ -236,13 +236,20 @@ namespace KSPShipyard
             var fs = HighLogic.CurrentGame?.flightState;
             var pv = fs?.protoVessels.FirstOrDefault(v => v.persistentId == VesselPid);
             if (pv == null) { Log("original already gone"); return; }
-            if (Nearest) { RecoverOriginal(pv, fs); return; }
+            // Held out of the flight state through the stock pre-flight checks; recovered only once they pass (LaunchHold).
+            if (Nearest) { LaunchHold.Hold(new[] { pv }, () => { if (fs.protoVessels.Contains(pv)) RecoverOriginal(pv, fs); }); return; }
             // Every vessel on the site goes, as with the stock Recover option.
-            foreach (var v in ShipConstruction.FindVesselsLandedAt(fs, Site))
+            var all = ShipConstruction.FindVesselsLandedAt(fs, Site);
+            string site = Site;
+            LaunchHold.Hold(all, () =>
             {
-                Log($"replacing '{v.vesselName}' at {Site}");
-                ShipConstruction.RecoverVesselFromFlight(v, fs, quick: true);
-            }
+                foreach (var v in all)
+                {
+                    if (!fs.protoVessels.Contains(v)) continue;
+                    Log($"replacing '{v.vesselName}' at {site}");
+                    ShipConstruction.RecoverVesselFromFlight(v, fs, quick: true);
+                }
+            });
         }
 
         /// <summary>PLAN §18 at a craft site: called by CraftSiteLaunch once the site has accepted the launch (cost paid).</summary>
