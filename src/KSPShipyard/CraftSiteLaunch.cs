@@ -422,7 +422,7 @@ namespace KSPShipyard
             int moved = DesignCrew.MoveIn(p.Seats, site, nv.parts, p.ShipName);
             if (moved > 0) { Vessel.CrewWasModified(nv); nv.DespawnCrew(); yield return null; nv.SpawnCrew(); }
             Log($"crew moved from '{site.vesselName}': {moved} ({string.Join(", ", nv.GetVesselCrew().Select(c => c.name).ToArray())}); site keeps {string.Join(", ", site.GetVesselCrew().Select(c => c.name).ToArray())}");
-            ScreenMessages.PostScreenMessage(Loc.T("#KSPShipyard_SiteLaunchCharged", p.SiteDisplay, Amounts(taken)), 6f, ScreenMessageStyle.UPPER_CENTER);
+            ScreenMessages.PostScreenMessage(taken == null || taken.Count == 0 ? Loc.T("#KSPShipyard_SiteLaunchFree", p.SiteDisplay) : Loc.T("#KSPShipyard_SiteLaunchCharged", p.SiteDisplay, Amounts(taken)), 6f, ScreenMessageStyle.UPPER_CENTER);
         }
 
         public static bool DevStripClamps;
