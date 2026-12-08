@@ -26,6 +26,9 @@ namespace KSPShipyard
         /// <summary>PLAN §18: the vessel came from flight ("Refit at nearest pad"): it is not on the site, so launching
         /// recovers just it (wherever it is) instead of the vessels landed at the site.</summary>
         internal static bool Nearest;
+        /// <summary>PLAN §14 "pay the difference" for a §18 refit at a craft site: what the vessel as it came in would cost
+        /// there. The launch charges only what the refitted craft costs beyond this.</summary>
+        internal static Dictionary<string, double> Baseline;
         private static bool loading;
 
         private static void Log(string s) => Debug.Log($"[{ShipyardVersion.Name}] site refit: {s}");
@@ -64,6 +67,13 @@ namespace KSPShipyard
             Site = site;
             VesselPid = pv.persistentId;
             Nearest = nearest;
+            Baseline = null;
+            if (nearest && CraftSites.IsSite(site))
+            {
+                var parts = ed.ship.parts;
+                if (!CraftSites.Landed(site)) { var drop = CraftSiteLaunch.ClampSubtrees(parts); parts = parts.Where(q => !drop.Contains(q)).ToList(); }
+                Baseline = DesignSession.ComputeCost(parts, new ConstructionContext()).Total;
+            }
             SeatCrew(ed, crew);
             return true;
         }
@@ -214,7 +224,7 @@ namespace KSPShipyard
             Clear();
         }
 
-        internal static void Clear() { Site = null; VesselPid = 0; Nearest = false; }
+        internal static void Clear() { Site = null; VesselPid = 0; Nearest = false; Baseline = null; }
 
         internal static void OnEditorLoad(ShipConstruct s, CraftBrowserDialog.LoadType t)
         {

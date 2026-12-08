@@ -67,6 +67,18 @@ namespace KSPShipyard
             var parts = el.ship.parts.Where(q => !dropped.Contains(q)).ToList();
             var cost = DesignSession.ComputeCost(parts, new ConstructionContext());
             if (!string.IsNullOrEmpty(cost.MaterialError)) { Msg(Loc.T("#KSPShipyard_SiteLaunchFailed", site.Display, cost.MaterialError)); return false; }
+            if (SiteRefit.Nearest && SiteRefit.Site == site.Name && SiteRefit.Baseline != null)
+            {
+                // PLAN §14/§18: a vessel refitted from flight pays only the difference to what it already is.
+                var net = new Dictionary<string, double>();
+                foreach (var kv in cost.Total)
+                {
+                    double d = kv.Value - (SiteRefit.Baseline.TryGetValue(kv.Key, out double b) ? b : 0);
+                    if (d > JobRules.AmountEpsilon) net[kv.Key] = d;
+                }
+                Log($"refit from flight: full cost {Amounts(cost.Total)}; charged the difference {Amounts(net)}");
+                cost.Total = net;
+            }
             var have = Have(site.Vessel);
             var shortBy = cost.Total.Where(kv => kv.Value > (have.TryGetValue(kv.Key, out double h) ? h : 0) + JobRules.AmountEpsilon).ToList();
             Log($"'{el.ship.shipName}' at '{site.Display}': cost {Amounts(cost.Total)}; site has {Amounts(have)}");
