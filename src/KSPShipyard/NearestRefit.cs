@@ -117,7 +117,7 @@ namespace KSPShipyard
             orig = asb.slidingTab.states.Select(s => s.position).ToArray();
             go.SetActive(false);
             var rt = (RectTransform)go.transform;
-            NearestRefit.Log($"altimeter entry added; states {string.Join(" ", orig.Select(p => p.ToString()).ToArray())}; sc {((RectTransform)sc.transform).anchoredPosition} rec {((RectTransform)asb.vesselRecoveryButton.transform).anchoredPosition} size {rt.rect.size}");
+            NearestRefit.Log($"altimeter entry added; states {string.Join(" ", orig.Select(p => p.ToString()).ToArray())}; sc {sc.transform.localPosition} rec {asb.vesselRecoveryButton.transform.localPosition} size {rt.rect.size}");
         }
 
         private void Update()
@@ -128,14 +128,16 @@ namespace KSPShipyard
             target = state > 0 ? NearestRefit.Find(FlightGlobals.ActiveVessel) : null;
             bool show = target != null;
             var states = asb.slidingTab.states;
-            var scPos = ((RectTransform)asb.spaceCenterButton.transform).anchoredPosition;
-            var recPos = ((RectTransform)asb.vesselRecoveryButton.transform).anchoredPosition;
+            // localPosition, not anchoredPosition: the stock buttons have different anchors, so their anchored positions
+            // are not one row apart.
+            Vector2 scPos = asb.spaceCenterButton.transform.localPosition;
+            Vector2 recPos = asb.vesselRecoveryButton.transform.localPosition;
             // One row further down the tab than the last stock button shown (state 1: Space Center only, state 2: both).
             Vector2 row = recPos - scPos, step = orig.Length > 2 ? orig[2] - orig[1] : Vector2.zero;
             for (int i = 1; i < states.Length && i < orig.Length; i++) states[i].position = orig[i] + (show ? step : Vector2.zero);
             if (show)
             {
-                ((RectTransform)button.transform).anchoredPosition = state >= 2 ? recPos + row : recPos;
+                button.transform.localPosition = state >= 2 ? recPos + row : recPos;
                 var tip = button.GetComponent<TooltipController_Text>();
                 if (tip != null) tip.textString = Loc.T("#KSPShipyard_NearestRefitTip", target.Display, target.Distance.ToString("F0"));
             }
