@@ -391,6 +391,18 @@ namespace KSPShipyard
             var all = new PartCategorizer.Category(PartCategorizer.ButtonType.SUBCATEGORY, EditorPartList.State.SubassemblyList, "KSPShipyard All nearby craft",
                 title, ic, pc.colorSubassembly, pc.colorIcons, Filter);
             Tab.AddSubcategory(all);
+            // Stock gives every CATEGORY of SubassemblyList type a "+" (Add custom subcategory) button and always
+            // inserts it into the subcategory column (Category.InsertSubcategoryButtons; UIList.InsertItem re-activates
+            // the container). Keep stock's insert/remove bookkeeping intact but make our tab's "+" inert and invisible.
+            if (Tab.buttonPlus != null)
+            {
+                Tab.buttonPlus.OnBtnTap = null;
+                var le = Tab.buttonPlus.container.gameObject.GetComponent<UnityEngine.UI.LayoutElement>()
+                    ?? Tab.buttonPlus.container.gameObject.AddComponent<UnityEngine.UI.LayoutElement>();
+                le.ignoreLayout = true;
+                foreach (Transform child in Tab.buttonPlus.container.transform) child.gameObject.SetActive(false);
+                foreach (var g in Tab.buttonPlus.container.GetComponents<UnityEngine.UI.Graphic>()) g.enabled = false;
+            }
             var subs = AccessTools.Field(typeof(PartCategorizer), "subassemblies").GetValue(pc) as PartCategorizer.Category;
             var list = pc.scrollListMain;
             if (subs != null && list.Contains(subs.button.container))
