@@ -39,7 +39,7 @@ namespace KSPShipyard
 
         public string SiteName => CraftSites.Prefix + vessel.persistentId + ":" + part.persistentId;
 
-        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiActiveUnfocused = true, unfocusedRange = 200f, guiActiveEditor = true, guiName = "#KSPShipyard_SiteEnabled")]
+        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiActiveUnfocused = true, externalToEVAOnly = false, unfocusedRange = 200f, guiActiveEditor = true, guiName = "#KSPShipyard_SiteEnabled")]
         public void ToggleEnabled()
         {
             siteEnabled = !siteEnabled;
@@ -70,7 +70,7 @@ namespace KSPShipyard
             return null;
         }
 
-        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiActiveUnfocused = true, unfocusedRange = 200f, guiActiveEditor = false, guiName = "#KSPShipyard_EditHere")]
+        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiActiveUnfocused = true, externalToEVAOnly = false, unfocusedRange = 200f, guiActiveEditor = false, guiName = "#KSPShipyard_EditHere")]
         public void EditHere()
         {
             if (vessel == null || !vessel.loaded) return;
@@ -83,7 +83,7 @@ namespace KSPShipyard
 
         public bool IsSph => siteEditor == "SPH";
 
-        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiActiveUnfocused = true, unfocusedRange = 200f, guiActiveEditor = false, guiName = "#KSPShipyard_SiteEditor")]
+        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiActiveUnfocused = true, externalToEVAOnly = false, unfocusedRange = 200f, guiActiveEditor = false, guiName = "#KSPShipyard_SiteEditor")]
         public void ToggleEditor()
         {
             siteEditor = IsSph ? "VAB" : "SPH";
