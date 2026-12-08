@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.4
+
+- Craft-site vessels shown in the immersive editor now load like real craft: TweakScale sizes, part variants and
+  B9PartSwitch subtypes render as in flight.
+
 ## 0.2.3
 
 - Launch site markers (Construction Flags and pads or docks with their own build area) get an *Edit Here* button in
