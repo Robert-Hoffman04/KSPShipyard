@@ -190,7 +190,7 @@ namespace KSPShipyard
             foreach (var uo in Resources.FindObjectsOfTypeAll<Upgradeables.UpgradeableObject>())
                 if (uo != null && uo.gameObject.scene.IsValid()) uo.setLevel(uo.FacilityLevel);
             Sun.Instance?.SunlightEnabled(true);
-            if (spawn != null) FloatingOrigin.SetOffset(spawn.position);
+            if (spawn != null) ShiftOrigin(spawn.position);
             Pose();
             ImmersiveEditor.Log("world switched on again (" + why + ")");
         }
@@ -304,7 +304,7 @@ namespace KSPShipyard
             yield return null;
             spawn = sp;
             UseBody(site);
-            FloatingOrigin.SetOffset(spawn.position);
+            ShiftOrigin(spawn.position);
             ImmersiveEditor.SiteName = site;
             Pose();
             yield return SetDownMobilePad(site);
@@ -346,7 +346,7 @@ namespace KSPShipyard
             string site = EditorLogic.fetch.launchSiteName;
             if (string.IsNullOrEmpty(site)) site = EditorDriver.SelectedLaunchSiteName;
             var sp = SpawnTransform(site);
-            if (sp != null) { spawn = sp; UseBody(site); FloatingOrigin.SetOffset(spawn.position); ImmersiveEditor.SiteName = site; }
+            if (sp != null) { spawn = sp; UseBody(site); ShiftOrigin(spawn.position); ImmersiveEditor.SiteName = site; }
             else ImmersiveEditor.Log("no spawn point for '" + site + "' after the editor switch; world stays at '" + ImmersiveEditor.SiteName + "'");
             Pose();
             ImmersiveEditor.Log($"editor switched to {EditorDriver.editorFacility}: site '{ImmersiveEditor.SiteName}', editor floor {floor}");
@@ -384,7 +384,7 @@ namespace KSPShipyard
                 ImmersiveEditor.Log($"sun light '{(sun.sunLight ? sun.sunLight.name : "null")}' enabled {(sun.sunLight ? sun.sunLight.enabled : false)} active {(sun.sunLight ? sun.sunLight.gameObject.activeInHierarchy : false)} intensity {(sun.sunLight ? sun.sunLight.intensity : 0)}");
             }
 
-            FloatingOrigin.SetOffset(spawn.position);
+            ShiftOrigin(spawn.position);
 
             var eb = EditorBounds.Instance;
             // Stock launch: craft parts keep their editor coordinates, the editor origin goes on the spawn point (PutShipToGround).
@@ -455,7 +455,7 @@ namespace KSPShipyard
             }
             var before = spawn.position;
             pad.ResetPositioning();
-            FloatingOrigin.SetOffset(spawn.position);
+            ShiftOrigin(spawn.position);
             Pose();
             ImmersiveEditor.Log($"mobile pad '{site}' set down after {Time.realtimeSinceStartup - t0:F1} s (terrain under legs {ok}, complete {pad.PositioningComplete}): spawn moved {(spawn.position - before).magnitude:F2} m");
         }
@@ -533,7 +533,7 @@ namespace KSPShipyard
             if (!switching && CraftSites.IsSite(ImmersiveEditor.SiteName))
             {
                 var sp = CraftSites.SpawnTransform(ImmersiveEditor.SiteName, true);
-                if (sp != null) { spawn = sp; if (spawn.position.sqrMagnitude > 2000f * 2000f) FloatingOrigin.SetOffset(spawn.position); }
+                if (sp != null) { spawn = sp; if (spawn.position.sqrMagnitude > 2000f * 2000f) ShiftOrigin(spawn.position); }
             }
             Pose();
             var el = EditorLogic.fetch;
@@ -703,6 +703,21 @@ namespace KSPShipyard
             ImmersiveEditor.Log($"site body {body.bodyName}: PQS {(landed ? "forced on" : "by distance (orbit)")}, main body set, other PQS reset");
         }
         private string prevSite;
+
+        /// <summary>Moves the floating origin to the spawn point and zeroes the terrain shader offset, as a scene load does in
+        /// flight. SetOffset adds the whole shift (e.g. Kerbin -> a Minmus site) to FloatingOrigin.TerrainShaderOffset, which
+        /// the terrain shaders (Parallax's _TerrainShaderOffset, stock PQS) add to world positions: a huge offset loses float
+        /// precision and the terrain textures sample blocky.</summary>
+        internal static void ShiftOrigin(Vector3 pos)
+        {
+            FloatingOrigin.SetOffset(pos);
+            var off = FloatingOrigin.TerrainShaderOffset;
+            if (off != Vector3d.zero)
+            {
+                FloatingOrigin.ResetTerrainShaderOffset();
+                ImmersiveEditor.Log($"terrain shader offset {off.magnitude:F0} m reset after the origin shift");
+            }
+        }
 
         private void OnDestroy()
         {
