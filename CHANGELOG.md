@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.6
+
+- Launching at a craft site now takes construction time: the site's engineers build the craft over game time inside a
+  scaffold, the craft appears when the work is done, and the scaffold is then taken down from the top.
+- Refits at a craft site take time only for the added or changed parts. The original vessel is away while it is rebuilt
+  and comes back unchanged if the job is cancelled.
+- Stock launch sites (launch pad, runway and the others) still launch straight away.
+- Building onto a docking port (*Design craft here* on a build port) is no longer offered; build at a craft site instead.
+- The editor's launch-site list is bigger, and each entry shows the site and the location below it.
+
 ## 0.2.5
 
 - New *Nearby craft* tab in the editor's Subassemblies group. It lists craft within refit range of the launch site and

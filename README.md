@@ -78,6 +78,11 @@ Install `GameData/KSPShipyard` from the release zip into your GameData.
    bring the vessel there into the editor. In flight, *REFIT VESSEL* in the altimeter menu refits the active vessel at
    the nearest launch site or craft site within `nearestPadRange` (2000 m by default). *Edit Here* in a site's part menu opens its editor
    directly, and *Launch site: Disabled* takes a site out of the list and REFIT VESSEL.
+   Launches and refits at a craft site take construction time: the site's engineers build inside a scaffold, and the
+   craft appears when the work is done (a refit counts only the added work; cancelling brings the original back).
+   Stock launch sites launch straight away.
+
+Building onto a docking port (steps 2-6 above) is no longer offered since 0.2.6; build at a craft site instead.
 
 Other construction materials: see `GameData/KSPShipyard/Patches/Examples` (CRP MaterialKits, EL
 RocketParts; inactive until renamed to `.cfg`). Single parts can be given their own cost with a Module Manager patch:
