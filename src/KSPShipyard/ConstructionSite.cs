@@ -296,6 +296,8 @@ namespace KSPShipyard
         private static readonly List<KeyValuePair<Transform, Pose>> modelPoses = new List<KeyValuePair<Transform, Pose>>();
         /// <summary>The drawn vessel's parts, whose disabled modules get their Unity Start() from VesselModelModuleStart.</summary>
         internal static readonly HashSet<Part> modelParts = new HashSet<Part>();
+        /// <summary>The site vessel model's parts (read-only view, for tests).</summary>
+        public static IEnumerable<Part> ModelParts => modelParts;
 
         /// <summary>The body the site's vessel was saved at.</summary>
         public static CelestialBody Body(string name)
@@ -362,7 +364,7 @@ namespace KSPShipyard
         /// a live craft.</summary>
         private static void BuildVesselModel(Site s)
         {
-            if (vesselModel != null) UnityEngine.Object.Destroy(vesselModel);
+            if (vesselModel != null) { SiteModelGuard.Clearing = true; UnityEngine.Object.DestroyImmediate(vesselModel); SiteModelGuard.Clearing = false; }
             vesselModel = new GameObject("KSPShipyard craft site vessel");
             modelFor = s.Name;
             modelPoses.Clear();
@@ -401,6 +403,7 @@ namespace KSPShipyard
                 // every subtype's meshes stayed shown and the NFC trusses drew solid).
                 foreach (var m in q.Modules) if (m != null) m.enabled = false;
                 modelParts.Add(q);
+                q.gameObject.AddComponent<SiteModelGuard>();
                 MakeScenery(q);
             }
             vesselModel.AddComponent<VesselModelSettle>();
@@ -455,7 +458,7 @@ namespace KSPShipyard
             }
         }
 
-        public static void ClearVesselModel() { if (vesselModel != null) UnityEngine.Object.Destroy(vesselModel); vesselModel = null; modelFor = null; if (anchor != null) UnityEngine.Object.Destroy(anchor); anchor = null; }
+        public static void ClearVesselModel() { if (vesselModel != null) { SiteModelGuard.Clearing = true; UnityEngine.Object.DestroyImmediate(vesselModel); SiteModelGuard.Clearing = false; } modelParts.Clear(); vesselModel = null; modelFor = null; if (anchor != null) UnityEngine.Object.Destroy(anchor); anchor = null; }
 
         public static string DisplayName(string name) => Find(name)?.Display ?? name;
     }

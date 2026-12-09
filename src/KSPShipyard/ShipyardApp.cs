@@ -92,14 +92,16 @@ namespace KSPShipyard
                 rows[key] = new[] { li.GetTextElement("keyRich"), li.GetTextElement("valueRich") };
                 bodies.Add(li);
             }
-            // The build-volume switch is KSP's own checkbox toggle (UISkinManager's UITogglePrefab, as in the settings and dialogs).
-            var tr = list.CreateBody("");
-            var trText = tr.GetComponentInChildren<TextMeshProUGUI>();
-            if (trText != null) trText.text = "\u00a0\n\u00a0";   // the row keeps a line of height; the toggle fills it
-            OutlineToggle = StockAppUI.CreateToggle(tr.transform, Loc.T("#KSPShipyard_ShowBuildArea"), ShipyardScenario.Instance == null || ShipyardScenario.Instance.ShowAreaInEditor, SetOutline);
-            bodies.Add(tr);
-            outlineRow = tr.gameObject;
-            if (SiteMode) outlineRow.SetActive(false);
+            // The build-volume switch is not shown at a craft site (no build area there): the row is not created at all.
+            if (!SiteMode)
+            {
+                var tr = list.CreateBody("");
+                var trText = tr.GetComponentInChildren<TextMeshProUGUI>();
+                if (trText != null) trText.text = "\u00a0\n\u00a0";   // the row keeps a line of height; the toggle fills it
+                OutlineToggle = StockAppUI.CreateToggle(tr.transform, Loc.T("#KSPShipyard_ShowBuildArea"), ShipyardScenario.Instance == null || ShipyardScenario.Instance.ShowAreaInEditor, SetOutline);
+                bodies.Add(tr);
+                outlineRow = tr.gameObject;
+            }
             var st = list.CreateBody("");
             statusText = st.GetComponentInChildren<TextMeshProUGUI>();
             bodies.Add(st);
