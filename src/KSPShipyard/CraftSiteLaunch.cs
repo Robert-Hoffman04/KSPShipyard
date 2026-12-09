@@ -115,13 +115,18 @@ namespace KSPShipyard
         private static GameBackup OurPostInit, OurPreLaunch;
         private static ConfigNode OurShip;
 
-        /// <summary>After Revert to Launch into a site craft: stock FlightDriver only keeps the reverts for a PRELAUNCH vessel
-        /// it launched itself (an orbital site craft is ORBITING), so they are put back as they were at the spawn.</summary>
-        internal static void OnFlightReady()
+        /// <summary>After Revert to Launch into a site craft: stock FlightDriver.Start only keeps the reverts for a PRELAUNCH vessel
+        /// (an orbital site craft is ORBITING) and clears ShipConstruction.ShipConfig, so they are put back as they were at the
+        /// spawn. Runs as a postfix of FlightDriver.Start (stock's PostInit later replaces PostInitState with an equivalent backup
+        /// and fires onFlightReady; it does not touch the revert flags), keyed on the reverted-to vessel being our spawn's.</summary>
+        internal static void AfterFlightDriverStart()
         {
-            if (OurPostInit == null || FlightDriver.PostInitState != OurPostInit || FlightGlobals.ActiveVessel == null
-                || FlightGlobals.ActiveVessel.id != OurPostInit.ActiveVesselID) return;
+            if (OurPostInit == null || FlightDriver.StartupBehaviour != FlightDriver.StartupBehaviours.RESUME_SAVED_CACHE) return;
+            int i = FlightDriver.FocusVesselAfterLoad;
+            var v = i >= 0 && i < FlightGlobals.Vessels.Count ? FlightGlobals.Vessels[i] : null;
+            if (v == null || v.id != OurPostInit.ActiveVesselID) { OurPostInit = null; OurShip = null; OurPreLaunch = null; return; }
             ShipConstruction.ShipConfig = OurShip;
+            FlightDriver.PostInitState = OurPostInit;
             FlightDriver.CanRevertToPostInit = true;
             if (OurPreLaunch != null) { FlightDriver.PreLaunchState = OurPreLaunch; FlightDriver.CanRevertToPrelaunch = true; }
             Log($"revert: reverts kept after Revert to Launch (to editor {OurPreLaunch != null})");
@@ -748,18 +753,20 @@ namespace KSPShipyard
     [KSPAddon(KSPAddon.Startup.Flight, false)]
     internal class CraftSiteLaunchFlight : MonoBehaviour
     {
-        private void Ready() => CraftSiteLaunch.OnFlightReady();   // KSP events need an instance target
-        private void OnDestroy() => GameEvents.onFlightReady.Remove(Ready);
-
         private IEnumerator Start()
         {
-            GameEvents.onFlightReady.Add(Ready);
             var p = CraftSiteLaunch.Current;
             CraftSiteLaunch.Current = null;
             if (p == null) yield break;
             while (ShipyardScenario.Instance == null) yield return null;
             yield return ShipyardScenario.Instance.StartCoroutine(CraftSiteLaunch.Spawn(p));
         }
+    }
+
+    [HarmonyPatch(typeof(FlightDriver), "Start")]
+    internal static class FlightDriverStartSiteReverts
+    {
+        private static void Postfix() => CraftSiteLaunch.AfterFlightDriverStart();
     }
 
     /// <summary>Launch at a craft site goes through the site's cost provider (PLAN §15/§16); stock pads launch as stock.</summary>

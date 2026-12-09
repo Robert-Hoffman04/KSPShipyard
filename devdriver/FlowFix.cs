@@ -54,6 +54,7 @@ public partial class ShipyardDevDriver
             k.seatIdx = pp.protoModuleCrew.Count; pp.protoModuleCrew.Add(k); pp.protoCrewNames.Add(k.name);
             (typeof(ProtoVessel).GetField("crew", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)?.GetValue(site.Vessel) as System.Collections.Generic.List<ProtoCrewMember>)?.Add(k);
             uint sitePid = site.Vessel.persistentId;
+            int edParts = EditorLogic.fetch.ship.parts.Count;   // the loaded craft (flight may drop parts, e.g. clamps)
             double resBefore = FfRes(site.Vessel);
             L(M + ": site resources before launch " + resBefore.ToString("F1"));
             yield return SlLaunchClick(M);
@@ -97,9 +98,32 @@ public partial class ShipyardDevDriver
             var pvSite = HighLogic.CurrentGame.flightState.protoVessels.FirstOrDefault(v => v.persistentId == sitePid);
             double resRev = pvSite != null ? FfRes(pvSite) : -1;
             L($"{M}: reverted editor at '{EditorLogic.fetch.launchSiteName}' craft '{EditorLogic.fetch.ship.shipName}' {EditorLogic.fetch.ship.parts.Count} parts; jobs {ShipyardScenario.Instance?.Jobs.Count}; site res {resRev:F1} (before {resBefore:F1}, after charge {resAfter:F1})");
-            Check(EditorLogic.fetch.launchSiteName == dock.Name && EditorLogic.fetch.ship.parts.Count == pc && ScJob() == null && System.Math.Abs(resRev - resBefore) < 1, M + ": (b) Revert to VAB: site editor, craft loaded, job and charge undone");
+            Check(EditorLogic.fetch.launchSiteName == dock.Name && EditorLogic.fetch.ship.parts.Count == edParts && ScJob() == null && System.Math.Abs(resRev - resBefore) < 1, M + ": (b) Revert to VAB: site editor, craft loaded, job and charge undone");
             Shot("ff-revert-vab"); yield return Wait(1, "shot");
             FfMark("reverted-vab");
+
+            // (b2) Launch again from the reverted editor, then Revert to VAB directly after the spawn.
+            yield return SlLaunchClick(M + " 2");
+            yield return StWaitScene(GameScenes.FLIGHT, "site launch 2");
+            yield return ScUntil(() => ScJob() != null, 40, "job 2");
+            var job2 = ScJob();
+            if (job2 == null) { Check(false, M + ": job 2 started"); FfMark("done"); yield break; }
+            yield return Wait(3, "scaffold 2");
+            job2.WorkDone = job2.WorkRequired;
+            yield return ScUntil(() => CraftSiteLaunch.Spawned != null && ScJob() == null, 50, "spawn 2");
+            yield return Wait(5, "crew 2");
+            L($"{M}: spawn 2 '{FlightGlobals.ActiveVessel?.vesselName}'; CanRevertToPrelaunch {FlightDriver.CanRevertToPrelaunch} ShipConfig {ShipConstruction.ShipConfig != null}");
+            Check(FlightDriver.CanRevertToPrelaunch, M + ": (b2) Revert to VAB offered right after spawn");
+            FlightDriver.RevertToPrelaunch(EditorFacility.VAB);
+            yield return StWaitScene(GameScenes.EDITOR, "revert vab 2");
+            yield return ScUntil(() => EditorLogic.fetch != null && EditorLogic.fetch.ship != null && EditorLogic.fetch.ship.parts.Count > 0, 40, "editor craft 2");
+            yield return Wait(5, "editor 2");
+            pvSite = HighLogic.CurrentGame.flightState.protoVessels.FirstOrDefault(v => v.persistentId == sitePid);
+            resRev = pvSite != null ? FfRes(pvSite) : -1;
+            L($"{M}: reverted editor 2 at '{EditorLogic.fetch.launchSiteName}' craft '{EditorLogic.fetch.ship.shipName}' {EditorLogic.fetch.ship.parts.Count} parts; site res {resRev:F1} (before {resBefore:F1})");
+            Check(EditorLogic.fetch.launchSiteName == dock.Name && EditorLogic.fetch.ship.parts.Count == edParts && ScJob() == null && System.Math.Abs(resRev - resBefore) < 1, M + ": (b2) direct Revert to VAB: site editor, craft loaded, charge undone");
+            Shot("ff-revert-vab-direct"); yield return Wait(1, "shot");
+            FfMark("reverted-vab-direct");
 
             // (c) Edit Here on the site part, then Exit.
             yield return StToKsc();
