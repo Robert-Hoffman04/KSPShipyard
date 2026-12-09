@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.10
+
+- Refits of craft with TweakScale or B9PartSwitch/variant parts keep every part where it is on the vessel (attached
+  parts were shifted by the modules re-applying their node offsets in the editor).
+- The editor keeps starting when another mod's part icon throws (seen with VABOrganizer), so refits open reliably.
+- Parts of the site's own vessel no longer show in the editor's staging list.
+- The stock Delta-V tools start on the site's body and situation (vacuum in orbit or on airless bodies) instead of
+  Kerbin sea level.
+- The scaffold is solid and lit by the scene, sorts correctly with the station, and comes down pillar by pillar:
+  each top steps down one cell, a bottom becomes a top-bottom, which then disappears.
+- A newly built craft at an orbital site no longer drifts away from its scaffold.
+
+Known issues:
+- The scaffold's colours read darker than intended in orbit lighting.
+- A craft file saved from a refit in 0.2.9 or earlier keeps the shifted part positions; refit again and re-save.
+
 ## 0.2.9
 
 - At a craft site the editor's bounds and camera fit the site's real build area, and the site's origin sits at the
