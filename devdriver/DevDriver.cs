@@ -17,7 +17,12 @@ public partial class ShipyardDevDriver : MonoBehaviour
 {
     static bool started;
     internal static string ShotDir => Path.Combine(KSPUtil.ApplicationRootPath, "shipyard-shots");
-    internal static void L(string s) => Debug.Log("[KSPShipyardDev] " + s);
+    internal static void L(string s)
+    {
+        Debug.Log("[KSPShipyardDev] " + s);
+        // Progress marker for the test runner's stall check: every driver line, newest last.
+        try { System.IO.File.WriteAllText(System.IO.Path.Combine(KSPUtil.ApplicationRootPath, "devdriver-marker.txt"), s.Length > 200 ? s.Substring(0, 200) : s); } catch { }
+    }
 
     void Start()
     {

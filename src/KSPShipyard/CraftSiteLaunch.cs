@@ -24,6 +24,8 @@ namespace KSPShipyard
             public uint VesselPid, PartPid;
             public ConfigNode Craft;
             public float FloorY;
+            /// <summary>The build area's offset in the site frame (ModuleBuildPad.AreaFrameOf); zero for old jobs.</summary>
+            public Vector3 AreaOffset;
             public bool Landed;
             public Dictionary<string, double> Cost = new Dictionary<string, double>();
             /// <summary>PLAN §14: what a refit's removed parts give back to the site.</summary>
@@ -43,6 +45,7 @@ namespace KSPShipyard
                 var n = new ConfigNode("SITE_LAUNCH");
                 n.AddValue("site", Site); n.AddValue("siteDisplay", SiteDisplay);
                 n.AddValue("floorY", FloorY.ToString("R", CultureInfo.InvariantCulture));
+                n.AddValue("areaOffset", ConfigNode.WriteVector(AreaOffset));
                 n.AddValue("landed", Landed); n.AddValue("refitPid", RefitPid);
                 void S(string name, List<DesignCrew.Seat> l) { foreach (var x in l) { var c = n.AddNode(name); c.AddValue("craftId", x.CraftId); c.AddValue("index", x.Index); c.AddValue("name", x.Name); } }
                 S("SEAT", Seats); S("OWN_SEAT", OwnSeats);
@@ -56,6 +59,7 @@ namespace KSPShipyard
                     VesselPid = j.VesselPersistentId, PartPid = j.PortPartPersistentId, Craft = j.Design };
                 float.TryParse(n.GetValue("floorY"), NumberStyles.Float, CultureInfo.InvariantCulture, out p.FloorY);
                 bool.TryParse(n.GetValue("landed"), out p.Landed);
+                p.AreaOffset = ModuleBuildPad.AreaOffsetOf(n);
                 uint.TryParse(n.GetValue("refitPid"), out p.RefitPid);
                 List<DesignCrew.Seat> S(string name) => n.GetNodes(name).Select(c =>
                 {
@@ -319,7 +323,7 @@ namespace KSPShipyard
             {
                 Site = site.Name, SiteDisplay = site.Display, ShipName = el.ship.shipName,
                 VesselPid = site.Vessel.persistentId, PartPid = site.Part.persistentId, Craft = craft,
-                FloorY = EditorStockFloor.Y,
+                FloorY = EditorStockFloor.Y, AreaOffset = CraftSites.AreaOffsetFor(site.Name),
                 Landed = landed, Cost = cost.Total, Seats = seats, OwnSeats = ownSeats, Refund = refund,
             };
             // PLAN §20.1: the launch becomes a construction job (Evaluate counted a refit's added or changed parts only); the
@@ -490,7 +494,7 @@ namespace KSPShipyard
                     ScreenMessages.PostScreenMessage(Loc.T("#KSPShipyard_SiteLaunchClamps", p.SiteDisplay, drop.Count), 8f, ScreenMessageStyle.UPPER_CENTER);
                 }
             }
-            ModuleBuildPad.SiteFrameOf(sitePart, out var fp, out var fr);
+            ModuleBuildPad.AreaFrameOf(sitePart, p.AreaOffset, out var fp, out var fr);
             float lowest = float.MaxValue;
             foreach (var q in ship.parts)
                 foreach (var c in q.GetComponentsInChildren<Collider>())
@@ -553,6 +557,7 @@ namespace KSPShipyard
                 float launchFloor = launchAbove - (editorRootY - p.FloorY) - lift;   // 0 = the launch floor is the editor floor
                 Log($"floors: editor floor y {p.FloorY:F2}, root {editorRootY - p.FloorY:F2} m above it in the editor, {launchAbove:F2} m above the site frame at launch (clearance {lift:F2}); launch floor - editor floor {launchFloor:F2} m{(Mathf.Abs(launchFloor) < 0.01f ? " (match)" : " (MISMATCH)")}");
             }
+            Log($"'{p.ShipName}': area offset {p.AreaOffset:F2}, root at {RootPos()}");
             Log($"'{p.ShipName}': {ship.parts.Count} part(s), lowest {lowest:F2} floor {p.FloorY:F2} lift {lift:F2}; frame at {sitePart.transform.TransformPoint(fp)} up {(sitePart.transform.rotation * fr) * Vector3.up}");
 
             // On the ground the site stays the active vessel until the craft has unpacked: switching at once repacks the site,

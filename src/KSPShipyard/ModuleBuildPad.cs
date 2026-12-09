@@ -168,6 +168,22 @@ namespace KSPShipyard
             if (pad == null || !pad.SiteFrame(out localPosition, out localRotation)) { localPosition = Vector3.zero; localRotation = Quaternion.identity; }
         }
 
+        /// <summary>The craft-site build frame: the site frame (SiteFrameOf, orientation kept) moved by the build area's
+        /// offset in that frame (CraftSiteArea: centre of the area horizontally; floor at its bottom on the ground, centred in
+        /// orbital/flood volumes). The one frame the editor, scaffold and spawn all use. Zero offset: the marker frame.</summary>
+        public static void AreaFrameOf(Part p, Vector3 areaOffset, out Vector3 localPosition, out Quaternion localRotation)
+        {
+            SiteFrameOf(p, out localPosition, out localRotation);
+            localPosition += localRotation * areaOffset;
+        }
+
+        /// <summary>A job's stored area offset (SITE_LAUNCH areaOffset); old jobs without it: the marker frame.</summary>
+        public static Vector3 AreaOffsetOf(ConfigNode siteData)
+        {
+            var v = siteData?.GetValue("areaOffset");
+            return string.IsNullOrEmpty(v) ? Vector3.zero : ConfigNode.ParseVector3(v);
+        }
+
         public override string GetInfo() => Localizer.Format(padType == "Orbital" ? "#KSPShipyard_DockInfo" : "#KSPShipyard_PadInfo");
     }
 }

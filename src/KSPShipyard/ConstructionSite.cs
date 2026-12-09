@@ -316,6 +316,11 @@ namespace KSPShipyard
         /// vessel as ProtoVessel.Load places it (landed: surface position; else its orbit now), the part as
         /// ProtoPartSnapshot.Load (localPosition under the vessel, rotation vessel * part). The site's own vessel is drawn
         /// there as part of the world (its parts' models, scenery layer 15): the player builds at it.</summary>
+        /// <summary>The site's build-area offset in its site frame (CraftSiteArea), once computed for the drawn site; else zero.</summary>
+        public static Vector3 AreaOffset;
+        public static string AreaOffsetSite;
+        public static Vector3 AreaOffsetFor(string name) => name != null && name == AreaOffsetSite ? AreaOffset : Vector3.zero;
+
         public static Transform SpawnTransform(string name, bool quiet = false)
         {
             var s = Find(name);
@@ -342,7 +347,7 @@ namespace KSPShipyard
             }
             var t = anchor.transform;
             t.SetParent(body.bodyTransform, true);
-            ModuleBuildPad.SiteFrameOf(s.Part.partInfo?.partPrefab, out var fp, out var fr);
+            ModuleBuildPad.AreaFrameOf(s.Part.partInfo?.partPrefab, AreaOffsetFor(name), out var fp, out var fr);
             var prot = vrot * s.Part.rotation;
             t.position = (Vector3)vpos + vrot * s.Part.position + prot * fp;
             t.rotation = prot * fr;
@@ -459,7 +464,7 @@ namespace KSPShipyard
             }
         }
 
-        public static void ClearVesselModel() { EditorStockFloor.ClearSiteLimits(); WasdCompat.Clear(); if (vesselModel != null) { SiteModelGuard.Clearing = true; UnityEngine.Object.DestroyImmediate(vesselModel); SiteModelGuard.Clearing = false; } modelParts.Clear(); vesselModel = null; modelFor = null; if (anchor != null) UnityEngine.Object.Destroy(anchor); anchor = null; }
+        public static void ClearVesselModel() { EditorStockFloor.ClearSiteLimits(); WasdCompat.Clear(); if (vesselModel != null) { SiteModelGuard.Clearing = true; UnityEngine.Object.DestroyImmediate(vesselModel); SiteModelGuard.Clearing = false; } modelParts.Clear(); vesselModel = null; modelFor = null; if (anchor != null) UnityEngine.Object.Destroy(anchor); anchor = null; AreaOffsetSite = null; AreaOffset = Vector3.zero; }
 
         public static string DisplayName(string name) => Find(name)?.Display ?? name;
     }
@@ -581,6 +586,9 @@ namespace KSPShipyard
         public static void Apply(string site, Transform frame, ICollection<Part> parts)
         {
             Has = false;
+            // The area is measured in the marker frame, then the site frame's origin moves to the area (AreaFrameOf).
+            CraftSites.AreaOffsetSite = null; CraftSites.AreaOffset = Vector3.zero;
+            if (frame != null) frame = CraftSites.SpawnTransform(site, true) ?? frame;
             if (frame == null || parts == null || parts.Count == 0 || EditorBounds.Instance == null) return;
             var s = ShipyardConfig.Settings;
             bool landed = CraftSites.Landed(site);
@@ -600,6 +608,12 @@ namespace KSPShipyard
                 lo = Vector3.Min(lo, c); hi = Vector3.Max(hi, c);
             }
             if (!any) return;
+            var off = (lo + hi) * 0.5f - new Vector3(0, floorY, 0);
+            if (mode == BuildMode.Ground) off.y = lo.y - floorY;
+            CraftSites.AreaOffset = off; CraftSites.AreaOffsetSite = site;
+            CraftSites.SpawnTransform(site, true);
+            lo -= off; hi -= off;
+            ImmersiveEditor.Log($"craft site area: frame origin moved to the area by {off:F2} (site frame)");
             lo.y = Mathf.Min(lo.y, floorY);
             Lo = lo; Hi = hi; Has = true;
             var size = hi - lo; var center = (lo + hi) * 0.5f;

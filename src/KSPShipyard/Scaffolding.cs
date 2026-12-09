@@ -265,7 +265,7 @@ namespace KSPShipyard
             var go = new GameObject("KSPShipyard scaffold " + job.ShipName);
             go.layer = 0;
             go.transform.SetParent(port.transform, false);
-            ModuleBuildPad.SiteFrameOf(port, out var fp, out var fr);
+            ModuleBuildPad.AreaFrameOf(port, ModuleBuildPad.AreaOffsetOf(sd), out var fp, out var fr);
             go.transform.localPosition = fp;
             go.transform.localRotation = fr;
             var mesh = new Mesh { name = "scaffold" };
@@ -275,6 +275,7 @@ namespace KSPShipyard
             mr.sharedMaterial = mat;
             mr.shadowCastingMode = ShadowCastingMode.Off;
             mr.receiveShadows = false;
+            Log($"job {job.Id}: scaffold frame at {go.transform.position} area offset {ModuleBuildPad.AreaOffsetOf(sd):F2}, scaffold world centre {go.transform.TransformPoint(mesh.bounds.center)}");
             Shown[job.Id] = grid.Cells.Count;
             Log($"job {job.Id} '{job.ShipName}': {boxes.Count} collider(s) -> {grid.Cells.Count} cell(s) of {cellV.x:F2}x{cellV.y:F2}x{cellV.z:F2} m ({grid.Nx}x{grid.Ny}x{grid.Nz}), {segs.Count} tube(s), {mesh.vertexCount} vertices, bounds {mesh.bounds.size} in {(Time.realtimeSinceStartup - t0) * 1000:F0} ms");
             return new Shell { JobId = job.Id, PortPid = port.persistentId, Go = go, Mesh = mesh, Cell = cell, Segs = segs, Cells = grid.Cells.Count };
