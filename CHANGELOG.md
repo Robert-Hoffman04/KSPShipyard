@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.11
+
+- Terrain at craft sites on other bodies (e.g. Minmus) is sharp in the VAB/SPH: the editor resets the terrain shader
+  offset after moving the world to the site, which had left Parallax terrain blocky.
+- With Parallax installed, the editor at a site keeps Parallax on the site's body, so its terrain textures and scatters
+  load for that body instead of Kerbin.
+
 ## 0.2.10
 
 - Refits of craft with TweakScale or B9PartSwitch/variant parts keep every part where it is on the vessel (attached
