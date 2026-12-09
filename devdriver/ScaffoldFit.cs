@@ -146,7 +146,7 @@ public partial class ShipyardDevDriver
                 foreach (var e in Scaffolding.Events.Skip(Scaffolding.Events.FindLastIndex(e => e.Contains("rebuild requested")))) L(M + " " + pct + "%: scaffold: " + (e.Length > 4000 ? e.Substring(0, 4000) + "..." : e));
                 try { SfFinReport(job.Design, pct); } catch (System.Exception ex) { L(M + ": fin report failed: " + ex); }
                 yield return Wait(2, "mesh");
-                ScNoHighlight();
+                ScNoHighlight(); ScCensus(M);
                 if (d == 0)
                 {
                     var rend = Object.FindObjectsOfType<MeshFilter>().Where(f => f.sharedMesh != null && f.sharedMesh.name == "scaffold").Select(f => f.GetComponent<MeshRenderer>()).FirstOrDefault(r => r != null);

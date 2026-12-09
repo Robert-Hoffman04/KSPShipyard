@@ -17,13 +17,10 @@ namespace KSPShipyard.Geometry
             Math.Abs(X.Z) * H.X + Math.Abs(Y.Z) * H.Y + Math.Abs(Z.Z) * H.Z);
     }
 
-    /// <summary>One lattice tube.</summary>
-    public struct ScaffoldSeg { public Vec3 A, B; public bool Brace; }
-
     /// <summary>
     /// PLAN §20 scaffold shape. The grid is fitted to the craft's collider bounds (per-axis cell sizes that divide the bounds
     /// exactly), a cell counts only when a full separating-axis test says it overlaps a collider box, and every outer face is
-    /// clamped to the tight bounds of the colliders inside its cell, so no lattice vertex lies outside the colliders' bounds.
+    /// clamped to the tight bounds of the colliders inside its cell, so no cell corner lies outside the colliders' bounds.
     /// </summary>
     public sealed class ScaffoldGrid
     {
@@ -253,47 +250,6 @@ namespace KSPShipyard.Geometry
             for (int i = 0; i < 3; i++) { if (Sep(A[i])) return false; if (Sep(B[i])) return false; }
             for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) if (Sep(Vec3.Cross(A[i], B[j]))) return false;
             return true;
-        }
-
-        /// <summary>The lattice: each outer face of an occupied cell, clamped to each collider piece in the cell: its four edges
-        /// (shared edges once, where clamped faces coincide) and one diagonal brace.</summary>
-        public List<ScaffoldSeg> Lattice()
-        {
-            var segs = new List<ScaffoldSeg>();
-            var seen = new HashSet<(long, long, long, long, long, long)>();
-            long Q(double v) => (long)Math.Round(v * 1e4);
-            void Edge(Vec3 a, Vec3 b, bool brace = false)
-            {
-                var ka = (Q(a.X), Q(a.Y), Q(a.Z)); var kb = (Q(b.X), Q(b.Y), Q(b.Z));
-                if (ka.CompareTo(kb) > 0) { var t = ka; ka = kb; kb = t; }
-                if (!seen.Add((ka.Item1, ka.Item2, ka.Item3, kb.Item1, kb.Item2, kb.Item3))) return;
-                segs.Add(new ScaffoldSeg { A = a, B = b, Brace = brace });
-            }
-            int[][] dirs = { new[] { 1, 0, 0 }, new[] { -1, 0, 0 }, new[] { 0, 1, 0 }, new[] { 0, -1, 0 }, new[] { 0, 0, 1 }, new[] { 0, 0, -1 } };
-            foreach (var kv in Cells)
-            {
-                var (x, y, z) = kv.Key;
-                foreach (var (lo, hi) in kv.Value)
-                {
-                double[] L = { lo.X, lo.Y, lo.Z }, H = { hi.X, hi.Y, hi.Z };
-                for (int d = 0; d < 6; d++)
-                {
-                    if (Cells.ContainsKey((x + dirs[d][0], y + dirs[d][1], z + dirs[d][2]))) continue;
-                    int axis = d / 2, u = (axis + 1) % 3, v = (axis + 2) % 3;
-                    double plane = d % 2 == 0 ? H[axis] : L[axis];
-                    Vec3 P(double pu, double pv)
-                    {
-                        var c = new double[3]; c[axis] = plane; c[u] = pu; c[v] = pv;
-                        return new Vec3(c[0], c[1], c[2]);
-                    }
-                    Vec3 o = P(L[u], L[v]), ou = P(H[u], L[v]), ov = P(L[u], H[v]), ouv = P(H[u], H[v]);
-                    Edge(o, ou); Edge(o, ov); Edge(ou, ouv); Edge(ov, ouv);
-                    bool flip = ((x + y + z) & 1) == 0;
-                    if (flip) Edge(o, ouv, true); else Edge(ou, ov, true);
-                }
-                }
-            }
-            return segs;
         }
 
         private static bool Inside(Vec3 lo, Vec3 hi, Vec3 olo, Vec3 ohi) =>

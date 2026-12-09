@@ -14,13 +14,12 @@ public class ScaffoldGridTests
     private static ScaffoldGrid Check(List<ObbBox> boxes, int maxCells)
     {
         var g = ScaffoldGrid.Build(boxes);
-        var segs = g.Lattice();
         Assert.NotEmpty(g.Cells);
-        Assert.NotEmpty(segs);
         Assert.True(g.Cells.Count <= maxCells, $"{g.Cells.Count} cells");
         Assert.True(g.Nx <= ScaffoldGrid.MaxCellsPerAxis && g.Ny <= ScaffoldGrid.MaxCellsPerAxis && g.Nz <= ScaffoldGrid.MaxCellsPerAxis);
-        foreach (var s in segs)
-            foreach (var p in new[] { s.A, s.B })
+        foreach (var kv in g.Cells)
+            foreach (var (lo, hi) in kv.Value)
+            foreach (var p in new[] { lo, hi })
                 Assert.True(boxes.Any(b =>
                 {
                     var e = b.AabbExtent;
