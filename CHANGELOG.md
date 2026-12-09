@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.7
+
+- At a craft site the editor shows a Shipyard window with the craft's cost, the work it needs, the site's engineers,
+  the estimated build time and anything that blocks the launch. It is hidden at stock launch sites.
+- Launching at a craft site needs an engineer at the site.
+- The site vessel no longer disappears from the editor when you load a craft or start a new one.
+
 ## 0.2.6
 
 - Launching at a craft site now takes construction time: the site's engineers build the craft over game time inside a

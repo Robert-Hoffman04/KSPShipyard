@@ -55,6 +55,8 @@ Install `GameData/KSPShipyard` from the release zip into your GameData.
    bring the vessel there into the editor. In flight, *REFIT VESSEL* in the altimeter menu refits the active vessel at
    the nearest launch site or craft site within `nearestPadRange` (2000 m by default). *Edit Here* in a site's part menu opens its editor
    directly, and *Launch site: Disabled* takes a site out of the list and REFIT VESSEL.
+   At a craft site the editor shows a Shipyard window with the craft's cost, work, the site's engineers, the build
+   time and anything blocking the launch; launching there needs an engineer at the site.
 4. **Construction time.** Launches and refits at a craft site take construction time: the resources are taken at
    launch, and the site's engineers build over game time (also while you're elsewhere) inside a scaffold shaped like the
    craft. The site's part menu shows the progress and *Cancel construction*, which refunds everything. When the work is
