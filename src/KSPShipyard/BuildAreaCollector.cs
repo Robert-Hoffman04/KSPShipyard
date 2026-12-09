@@ -91,8 +91,15 @@ namespace KSPShipyard
         /// </summary>
         public static BuildAreaReport CollectEditor(ModuleShipyardPort port, IEnumerable<Part> craft, BuildMode mode, ShipyardSettings s)
         {
-            var r = new BuildAreaReport { Mode = mode };
-            port.GetFrame(out r.FramePosition, out r.FrameRotation);
+            port.GetFrame(out var fp, out var fr);
+            return CollectParts(fp, fr, Vector3.up, craft, mode, s);
+        }
+
+        /// <summary>The area the given parts' markers make in the given frame, up being <paramref name="worldUp"/> (ground mode):
+        /// the editor port's check above, and the craft-site vessel drawn in the immersive editor (CraftSiteArea).</summary>
+        public static BuildAreaReport CollectParts(Vector3 framePosition, Quaternion frameRotation, Vector3 worldUp, IEnumerable<Part> craft, BuildMode mode, ShipyardSettings s)
+        {
+            var r = new BuildAreaReport { Mode = mode, FramePosition = framePosition, FrameRotation = frameRotation };
             var toLocal = Matrix4x4.TRS(r.FramePosition, r.FrameRotation, Vector3.one).inverse;
             var type = mode == BuildMode.Ground ? MarkerType.Ground : mode == BuildMode.Flood ? MarkerType.Flood : MarkerType.Orbital;
             foreach (var m in craft.Where(p => p != null).SelectMany(p => p.FindModulesImplementing<ModuleBuildMarker>()))
@@ -110,7 +117,7 @@ namespace KSPShipyard
             }
             else if (mode == BuildMode.Ground)
             {
-                r.Up = ToVec3(toLocal.MultiplyVector(Vector3.up).normalized);
+                r.Up = ToVec3(toLocal.MultiplyVector(worldUp).normalized);
                 r.Result = GroundPrism.Build(r.Points, r.Up, s.GroundTolerance, s.GroundBuildHeight);
             }
             else r.Result = OrbitalHull.Build(r.Points, OrbitalHull.GameEps);

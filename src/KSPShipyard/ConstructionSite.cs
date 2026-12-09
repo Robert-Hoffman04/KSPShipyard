@@ -455,10 +455,11 @@ namespace KSPShipyard
                     if (q != null) MakeScenery(q);
                 }
                 ImmersiveEditor.Log($"craft site vessel: parts started; {VesselModelModuleStart.Started} module Start() call(s); {moved} part pose(s) moved by their modules' start put back");
+                CraftSiteArea.Apply(modelFor, anchor != null ? anchor.transform : null, modelParts);
             }
         }
 
-        public static void ClearVesselModel() { if (vesselModel != null) { SiteModelGuard.Clearing = true; UnityEngine.Object.DestroyImmediate(vesselModel); SiteModelGuard.Clearing = false; } modelParts.Clear(); vesselModel = null; modelFor = null; if (anchor != null) UnityEngine.Object.Destroy(anchor); anchor = null; }
+        public static void ClearVesselModel() { EditorStockFloor.ClearSiteLimits(); if (vesselModel != null) { SiteModelGuard.Clearing = true; UnityEngine.Object.DestroyImmediate(vesselModel); SiteModelGuard.Clearing = false; } modelParts.Clear(); vesselModel = null; modelFor = null; if (anchor != null) UnityEngine.Object.Destroy(anchor); anchor = null; }
 
         public static string DisplayName(string name) => Find(name)?.Display ?? name;
     }
@@ -567,5 +568,76 @@ namespace KSPShipyard
             foreach (var n in EditorDriver.ValidLaunchSites)
                 if (CraftSites.IsSite(n)) add.Invoke(__instance, new object[] { n, CraftSites.DisplayName(n) });
         }
+    }
+
+    /// <summary>The immersive editor at a craft site (PLAN §15/§16): the editor's part placement and camera limits are the
+    /// site's real build area (its pads' and docks' own areas, or the markers on the site vessel), computed by the same
+    /// collector and volumes as the flight validity check (§7.2), in the site frame; the floor/origin stays the site spawn.</summary>
+    public static class CraftSiteArea
+    {
+        public static Vector3 Lo, Hi;
+        public static bool Has;
+
+        public static void Apply(string site, Transform frame, ICollection<Part> parts)
+        {
+            Has = false;
+            if (frame == null || parts == null || parts.Count == 0 || EditorBounds.Instance == null) return;
+            var s = ShipyardConfig.Settings;
+            bool landed = CraftSites.Landed(site);
+            var body = CraftSites.Body(site);
+            var markers = parts.SelectMany(p => p.FindModulesImplementing<ModuleBuildMarker>()).ToList();
+            var mode = markers.Any(m => m.Type == MarkerType.Flood) ? BuildMode.Flood : landed ? BuildMode.Ground : BuildMode.Orbital;
+            Vector3 up = body != null ? (frame.position - body.position).normalized : frame.up;
+            var r = BuildAreaCollector.CollectParts(frame.position, frame.rotation, up, parts, mode, s);
+            if (!r.Ok) { ImmersiveEditor.Log($"craft site area: none ({r.Summary()}); editor keeps the building's limits"); return; }
+            float floorY = EditorStockFloor.Y;
+            bool any = false; Vector3 lo = Vector3.zero, hi = Vector3.zero;
+            foreach (var v in r.Result.Volume.GetMesh(BuildAreaVisual.GroundDisplayHeight).Vertices)
+            {
+                // Site frame point -> editor space: the immersive mapping world = spawn + rot * (p - floor).
+                var c = BuildAreaCollector.ToVector3(v) + new Vector3(0, floorY, 0);
+                if (!any) { lo = hi = c; any = true; }
+                lo = Vector3.Min(lo, c); hi = Vector3.Max(hi, c);
+            }
+            if (!any) return;
+            lo.y = Mathf.Min(lo.y, floorY);
+            Lo = lo; Hi = hi; Has = true;
+            var size = hi - lo; var center = (lo + hi) * 0.5f;
+            const float margin = 5f;
+            var ec = EditorCamera.Instance;
+            var cam = ec != null ? ec.GetComponent<Camera>() : null;
+            float fov = cam != null ? cam.fieldOfView : 60f;
+            // Distance that shows the whole area (its bounding sphere) in the view, plus room to zoom out past it.
+            float radius = size.magnitude * 0.5f;
+            float fit = radius / Mathf.Sin(fov * 0.5f * Mathf.Deg2Rad) ;
+            float maxD = fit * 1.5f + margin;
+            var camBox = new Bounds(center, size + Vector3.one * 2f * margin);
+            EditorStockFloor.SetSiteLimits(new Bounds(center, size), camBox, maxD);
+            var vab = ec != null ? ec.GetComponent<VABCamera>() : null;
+            var sph = ec != null ? ec.GetComponent<SPHCamera>() : null;
+            float minH = lo.y - margin, maxH = hi.y + margin;
+            if (vab != null)
+            {
+                vab.maxDistance = maxD; vab.minHeight = Mathf.Min(vab.minHeight, minH); vab.maxHeight = maxH;
+                vab.scrollHeight = center.y; vabDistance?.SetValue(vab, fit);
+            }
+            if (sph != null)
+            {
+                sph.maxDistance = maxD; sph.minHeight = Mathf.Min(sph.minHeight, minH); sph.maxHeight = maxH;
+                sph.scrollHeight = center.y; sphDistance?.SetValue(sph, fit); sphOffset?.SetValue(sph, new Vector3(center.x, 0, center.z));
+            }
+            // The camera itself on the framing pose too: a free camera (WasdEditorCameraContinued) moves from the camera's own
+            // transform, not from VABCamera/SPHCamera's state. Looking at the area's centre from its current direction.
+            if (ec != null)
+            {
+                var dir = ec.transform.forward; if (Vector3.Angle(dir, Vector3.down) < 5f || Vector3.Angle(dir, Vector3.up) < 5f) dir = new Vector3(0.6f, -0.3f, 0.75f).normalized;
+                ec.transform.position = center - dir * fit;
+                ec.transform.rotation = Quaternion.LookRotation(dir, Vector3.up);
+            }
+            ImmersiveEditor.Log($"craft site area applied to EditorBounds: {r.Mode} {r.Summary()}; construction {lo:F2}..{hi:F2} extents {(size * 0.5f):F2}, camera centre {center:F2} start distance {fit:F1} m max {maxD:F1} m");
+        }
+        private static readonly System.Reflection.FieldInfo vabDistance = HarmonyLib.AccessTools.Field(typeof(VABCamera), "distance");
+        private static readonly System.Reflection.FieldInfo sphDistance = HarmonyLib.AccessTools.Field(typeof(SPHCamera), "distance");
+        private static readonly System.Reflection.FieldInfo sphOffset = HarmonyLib.AccessTools.Field(typeof(SPHCamera), "offset");
     }
 }

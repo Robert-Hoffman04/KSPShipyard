@@ -32,6 +32,28 @@ namespace KSPShipyard
             eb.cameraOffsetBounds = camOffset; eb.cameraMaxDistance = camMax; eb.cameraMinDistance = camMin;
             return true;
         }
+        private static Bounds stockOffset, stockConstruction; private static float stockMax, stockMin; private static bool overridden;
+        /// <summary>A craft site's own build area as the editor's limits (CraftSiteArea): part placement (constructionBounds) and
+        /// camera travel; kept against other mods like the stock ones. The floor (Y) stays the building's.</summary>
+        internal static void SetSiteLimits(Bounds construction, Bounds camOffsetBounds, float maxDistance)
+        {
+            var eb = EditorBounds.Instance;
+            if (eb == null) return;
+            if (eb != of) Take(eb);
+            if (!overridden) { stockOffset = camOffset; stockMax = camMax; stockMin = camMin; stockConstruction = eb.constructionBounds; overridden = true; }
+            eb.constructionBounds = construction;
+            eb.cameraOffsetBounds = camOffset = camOffsetBounds;
+            eb.cameraMaxDistance = camMax = maxDistance;
+        }
+        /// <summary>The building's own limits back (leaving a craft site).</summary>
+        internal static void ClearSiteLimits()
+        {
+            var eb = EditorBounds.Instance;
+            if (!overridden || eb == null || eb != of) { overridden = false; return; }
+            overridden = false;
+            eb.constructionBounds = stockConstruction;
+            eb.cameraOffsetBounds = camOffset = stockOffset; eb.cameraMaxDistance = camMax = stockMax; eb.cameraMinDistance = camMin = stockMin;
+        }
         /// <summary>The current building's stock floor height in editor space.</summary>
         internal static float Y
         {
