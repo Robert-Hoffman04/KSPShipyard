@@ -308,6 +308,7 @@ namespace KSPShipyard
                 VesselPersistentId = site.persistentId, PortPartPersistentId = sitePart.persistentId, PortNodeId = "",
                 ShipName = p.ShipName, Design = p.Craft, Cost = new Dictionary<string, double>(p.Cost), Ledger = taken,
                 WorkRequired = p.Work, DryMass = p.DryMass, PartCount = p.PartCount, CreatedUT = ut, LastUT = ut,
+                Refunded = refunded, // a refit's refund paid now; Cancel takes it back (the original stays)
             };
             ShipyardScenario.Instance.AddJob(job);
             Log($"construction job {job.Id} started at '{p.SiteDisplay}': {p.Work:F1} work-hours");

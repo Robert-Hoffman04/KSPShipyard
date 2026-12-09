@@ -24,6 +24,9 @@ namespace KSPShipyard
         public static readonly List<string> Events = new List<string>();
 
         public const float TeardownSeconds = 3f;
+
+        /// <summary>Dev hook (set by the dev driver only): hold the teardown at half way until cleared, logging "scaffold: frozen".</summary>
+        public static bool DevFreezeHalf;
         private const float EdgeRadius = 0.06f, BraceRadius = 0.04f;
         private static readonly Color EdgeColor = new Color(1f, 0.78f, 0.1f, 0.9f);
         private static readonly Color BraceColor = new Color(0.62f, 0.62f, 0.6f, 0.75f);
@@ -335,6 +338,7 @@ namespace KSPShipyard
                 float cut = top - i * (top - bottom) / layers + 0.001f;
                 Fill(s.Mesh, s.Segs, g => H(g) < cut);
                 yield return new WaitForSecondsRealtime(TeardownSeconds / layers);   // real time: unaffected by time warp
+                if (DevFreezeHalf && i == (layers + 1) / 2) { Log("frozen"); while (DevFreezeHalf && s.Go != null) yield return null; }
             }
             Log("teardown done");
             Kill(s);
