@@ -129,7 +129,16 @@ public partial class ShipyardDevDriver
                     k.SetValue("name", "Scaffold Kerman"); k.SetValue("state", "Assigned"); k.SetValue("idx", "0"); k.SetValue("hero", "False");
                     roster.AddNode(k);
                     yard.GetNodes("PART")[0].AddValue("crew", "Scaffold Kerman");
-                    L(M + ": Engineer Scaffold Kerman seated in the save's site part " + yard.GetNodes("PART")[0].GetValue("name"));
+                    // A second Engineer, so one stays at the site after the first craft takes its crew (the refit needs a builder).
+                    // The craft's free seats are filled from the site first, so spare Engineers fill them and Refit Kerman stays.
+                    foreach (var nm in new[] { "Spare1 Kerman", "Spare2 Kerman", "Spare3 Kerman", "Refit Kerman" })
+                    {
+                        var k2 = bill.CreateCopy();
+                        k2.SetValue("name", nm); k2.SetValue("state", "Assigned"); k2.SetValue("hero", "False");
+                        roster.AddNode(k2);
+                        yard.GetNodes("PART")[0].AddValue("crew", nm);
+                    }
+                    L(M + ": Engineers Scaffold Kerman, Refit Kerman seated in the save's site part " + yard.GetNodes("PART")[0].GetValue("name"));
                 }
                 else L(M + ": could not seat an Engineer (yard " + (yard != null) + ", engineer template " + (bill != null) + ")");
             }
@@ -229,6 +238,13 @@ public partial class ShipyardDevDriver
                 L(M + ": GEOM spawned craft centre in site-part frame " + cl.ToString("F2") + " vs scaffold " + scLocal.ToString("F2") + ": " + (cl - scLocal).magnitude.ToString("F2") + " m apart");
                 Check((cl - scLocal).magnitude < 0.3f, M + ": spawned craft centre within 0.3 m of the scaffold centre (" + (cl - scLocal).magnitude.ToString("F2") + " m)");
             }
+            if (scSp != null)
+            {
+                var rl = scSp.transform.InverseTransformPoint(nv.rootPart.transform.position);
+                float dr = (rl - Scaffolding.LastRootLocal).magnitude;
+                L(M + ": GEOM root: scaffold design " + Scaffolding.LastRootLocal.ToString("F2") + ", spawn design " + CraftSiteLaunch.DesignRootLocal.ToString("F2") + ", spawned " + rl.ToString("F2") + ": " + dr.ToString("F2") + " m");
+                Check(dr < 0.3f, M + ": spawned root within 0.3 m of the scaffold's design root (" + dr.ToString("F2") + " m)");
+            }
             yield return ScWatch(nv, ScSiteUp(job, out _), M, "1 site-job craft", 70);
 
             // ---- 3. refit at the dock through the nearest-site route.
@@ -308,7 +324,20 @@ public partial class ShipyardDevDriver
             yield return Wait(3, "settle");
             CraftSiteLaunch.Spawned = null;
             job.WorkDone = job.WorkRequired;
+            var rScRoot = Scaffolding.LastRootLocal; uint rPort = job.PortPartPersistentId;
             yield return ScUntil(() => CraftSiteLaunch.Spawned != null && !FlightGlobals.Vessels.Any(v => v.persistentId == pid0), 60, "refit spawn");
+            if (CraftSiteLaunch.Spawned != null)
+            {
+                ScSiteUp(job, out var rsv); var rsp = rsv?.parts.FirstOrDefault(x => x.persistentId == rPort);
+                if (rsp != null)
+                {
+                    var rl = rsp.transform.InverseTransformPoint(CraftSiteLaunch.Spawned.rootPart.transform.position);
+                    float dr = (rl - rScRoot).magnitude;
+                    L(M + ": GEOM refit root: scaffold design " + rScRoot.ToString("F2") + ", spawned " + rl.ToString("F2") + ": " + dr.ToString("F2") + " m");
+                    Check(dr < 0.3f, M + ": 3 refit spawned root within 0.3 m of its scaffold's design root (" + dr.ToString("F2") + " m)");
+                }
+                else L(M + ": refit alignment: site part not found");
+            }
             yield return Wait(3, "crew moves");
             var rv = CraftSiteLaunch.Spawned;
             var crew1 = rv != null ? rv.GetVesselCrew().Select(c => c.name).ToList() : new List<string>();

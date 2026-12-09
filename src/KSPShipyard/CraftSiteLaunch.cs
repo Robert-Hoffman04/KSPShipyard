@@ -24,6 +24,8 @@ namespace KSPShipyard
             public uint VesselPid, PartPid;
             public ConfigNode Craft;
             public float FloorY;
+            /// <summary>The design's lowest collider point (editor y); a ground site puts it on the floor, as stock does. NaN: old job (FloorY).</summary>
+            public float LowestY = float.NaN;
             /// <summary>The build area's offset in the site frame (ModuleBuildPad.AreaFrameOf); zero for old jobs.</summary>
             public Vector3 AreaOffset;
             public bool Landed;
@@ -45,6 +47,7 @@ namespace KSPShipyard
                 var n = new ConfigNode("SITE_LAUNCH");
                 n.AddValue("site", Site); n.AddValue("siteDisplay", SiteDisplay);
                 n.AddValue("floorY", FloorY.ToString("R", CultureInfo.InvariantCulture));
+                if (!float.IsNaN(LowestY)) n.AddValue("lowestY", LowestY.ToString("R", CultureInfo.InvariantCulture));
                 n.AddValue("areaOffset", ConfigNode.WriteVector(AreaOffset));
                 n.AddValue("landed", Landed); n.AddValue("refitPid", RefitPid);
                 void S(string name, List<DesignCrew.Seat> l) { foreach (var x in l) { var c = n.AddNode(name); c.AddValue("craftId", x.CraftId); c.AddValue("index", x.Index); c.AddValue("name", x.Name); } }
@@ -58,6 +61,7 @@ namespace KSPShipyard
                 var p = new Pending { Job = j, Site = n.GetValue("site"), SiteDisplay = n.GetValue("siteDisplay") ?? "", ShipName = j.ShipName,
                     VesselPid = j.VesselPersistentId, PartPid = j.PortPartPersistentId, Craft = j.Design };
                 float.TryParse(n.GetValue("floorY"), NumberStyles.Float, CultureInfo.InvariantCulture, out p.FloorY);
+                p.LowestY = LowestOf(n);
                 bool.TryParse(n.GetValue("landed"), out p.Landed);
                 p.AreaOffset = ModuleBuildPad.AreaOffsetOf(n);
                 uint.TryParse(n.GetValue("refitPid"), out p.RefitPid);
@@ -72,6 +76,18 @@ namespace KSPShipyard
         }
 
         public static bool Busy { get; private set; }
+
+        /// <summary>A new part moves rigidly with the site: the site's velocity at the part's position and its spin. (A residual
+        /// 0.062 m/s relative velocity after off rails remains, with or without this; it drifts a new craft ~0.5 m in 8 s.)</summary>
+        static void MatchSite(Part q, Vessel site)
+        {
+            var srb = site.rootPart.Rigidbody;
+            if (srb == null) { q.Rigidbody.velocity = Vector3.zero; q.Rigidbody.angularVelocity = Vector3.zero; return; }
+            q.Rigidbody.velocity = srb.GetPointVelocity(q.Rigidbody.worldCenterOfMass);
+            q.Rigidbody.angularVelocity = srb.angularVelocity;
+        }
+        /// <summary>Dev check: the last spawned root's position from the design mapping, in the site part's space.</summary>
+        public static Vector3 DesignRootLocal;
 
         /// <summary>A cancelled refit job: its held original goes back into the world as it was (pose, orbit, crew, resources).</summary>
         internal static void RestoreHeld(ShipyardJob job)
@@ -184,10 +200,33 @@ namespace KSPShipyard
         /// <summary>The one design-to-site mapping: editor (design) coordinates to the site part's local space. The build-area
         /// frame (ModuleBuildPad.AreaFrameOf) with the editor floor on it, plus the ground clearance on the ground. The
         /// scaffold, the spawned craft (new and refit) all use it, so the craft lands where its scaffold stood.</summary>
-        public static Matrix4x4 DesignToSitePart(Part sitePart, Vector3 areaOffset, float floorY, bool landed)
+        /// On the ground the craft is floored as stock floors a launch: its lowest collider (lowestY) on the frame plane plus
+        /// the clearance; in orbit the editor floor (floorY) is the frame plane and nothing is floored.</summary>
+        public static Matrix4x4 DesignToSitePart(Part sitePart, Vector3 areaOffset, float floorY, float lowestY, bool landed)
         {
             ModuleBuildPad.AreaFrameOf(sitePart, areaOffset, out var fp, out var fr);
-            return Matrix4x4.TRS(fp, fr, Vector3.one) * Matrix4x4.Translate(Vector3.up * ((landed ? GroundClearance : 0) - floorY));
+            return Matrix4x4.TRS(fp, fr, Vector3.one) * Matrix4x4.Translate(Vector3.up * DesignLift(floorY, lowestY, landed));
+        }
+
+        /// <summary>The vertical part of DesignToSitePart (the scaffold applies the frame itself).</summary>
+        public static float DesignLift(float floorY, float lowestY, bool landed) =>
+            landed ? GroundClearance - (float.IsNaN(lowestY) ? floorY : lowestY) : -floorY;
+
+        /// <summary>A job's stored lowest design point (NaN when an old job has none).</summary>
+        public static float LowestOf(ConfigNode siteData) =>
+            float.TryParse(siteData?.GetValue("lowestY"), NumberStyles.Float, CultureInfo.InvariantCulture, out float v) ? v : float.NaN;
+
+        /// <summary>The lowest point of a craft's solid colliders (world y; the editor's up is world up).</summary>
+        public static float LowestCollider(IEnumerable<Part> parts)
+        {
+            float lowest = float.MaxValue;
+            foreach (var q in parts)
+                foreach (var c in q.GetComponentsInChildren<Collider>())
+                {
+                    if (!c.enabled || c.isTrigger || c.gameObject.layer == 21) continue;
+                    lowest = Mathf.Min(lowest, c.bounds.min.y);
+                }
+            return lowest == float.MaxValue ? float.NaN : lowest;
         }
 
         public static Dictionary<string, double> Have(ProtoVessel pv)
@@ -343,7 +382,7 @@ namespace KSPShipyard
             {
                 Site = site.Name, SiteDisplay = site.Display, ShipName = el.ship.shipName,
                 VesselPid = site.Vessel.persistentId, PartPid = site.Part.persistentId, Craft = craft,
-                FloorY = EditorStockFloor.Y, AreaOffset = CraftSites.AreaOffsetFor(site.Name),
+                FloorY = EditorStockFloor.Y, LowestY = landed ? LowestCollider(parts) : float.NaN, AreaOffset = CraftSites.AreaOffsetFor(site.Name),
                 Landed = landed, Cost = cost.Total, Seats = seats, OwnSeats = ownSeats, Refund = refund,
             };
             // PLAN §20.1: the launch becomes a construction job (Evaluate counted a refit's added or changed parts only); the
@@ -527,7 +566,9 @@ namespace KSPShipyard
             float lift = p.Landed ? GroundClearance : 0;
             var root = ship.parts[0].localRoot;
             float editorRootY = root.transform.position.y;
-            var design = DesignToSitePart(sitePart, p.AreaOffset, p.FloorY, p.Landed);
+            var design = DesignToSitePart(sitePart, p.AreaOffset, p.FloorY, p.LowestY, p.Landed);
+            DesignRootLocal = design.MultiplyPoint3x4(root.transform.position);
+            Log($"design root in site-part frame {DesignRootLocal:F2} (lowest {p.LowestY:F2}, floor {p.FloorY:F2})");
             var rootLocal = new Pose(design.MultiplyPoint3x4(root.transform.position), design.rotation * root.transform.rotation);   // in the site part's space
             Vector3 RootPos() => sitePart.transform.TransformPoint(rootLocal.position);
             Quaternion RootRot() => sitePart.transform.rotation * rootLocal.rotation;
@@ -562,8 +603,8 @@ namespace KSPShipyard
                             minGap = Mathf.Min(minGap, bottom - ground);
                         }
                     }
-                // Raise only: the craft keeps its editor height (where the scaffold stood) unless it would start inside
-                // the ground; lowering it onto the ground put it 9.9 m below its scaffold at Kerbin Ship Yard.
+                // Raise only: DesignToSitePart already floored the craft (lowest collider on the frame plane, as stock does
+                // and as the scaffold stands); this only lifts it out of site colliders or terrain above that plane.
                 float shift = minGap == float.MaxValue ? 0 : Mathf.Max(0, GroundClearance - minGap);
                 if (shift != 0) { rootLocal.position += fr * Vector3.up * shift; root.transform.SetPositionAndRotation(RootPos(), RootRot()); }
                 Log($"raised {shift:F2} m out of the ground under the craft (lowest gap {minGap:F2} m{(clamped ? ", clamped" : "")})");
@@ -572,7 +613,7 @@ namespace KSPShipyard
             od.orbit = new Orbit(site.orbit);
             {
                 float launchAbove = Vector3.Dot(RootPos() - sitePart.transform.TransformPoint(fp), (sitePart.transform.rotation * fr) * Vector3.up);
-                float launchFloor = launchAbove - (editorRootY - p.FloorY) - lift;   // 0 = the launch floor is the editor floor
+                float launchFloor = launchAbove - (editorRootY - (p.Landed && !float.IsNaN(p.LowestY) ? p.LowestY : p.FloorY)) - lift;   // 0 = the launch floor is the editor floor
                 Log($"floors: editor floor y {p.FloorY:F2}, root {editorRootY - p.FloorY:F2} m above it in the editor, {launchAbove:F2} m above the site frame at launch (clearance {lift:F2}); launch floor - editor floor {launchFloor:F2} m{(Mathf.Abs(launchFloor) < 0.01f ? " (match)" : " (MISMATCH)")}");
             }
             Log($"'{p.ShipName}': area offset {p.AreaOffset:F2}, root at {RootPos()}");
@@ -654,16 +695,14 @@ namespace KSPShipyard
                 nv.IgnoreGForces(240);
                 if (!nv.packed)
                 {
-                    var sv0 = site.rootPart.Rigidbody != null ? site.rootPart.Rigidbody.velocity : Vector3.zero;
-                    foreach (var q in nv.parts) if (q.Rigidbody != null) { q.Rigidbody.velocity = sv0; q.Rigidbody.angularVelocity = Vector3.zero; }
+                    foreach (var q in nv.parts) if (q.Rigidbody != null) { MatchSite(q, site); }
                 }
                 for (float t3 = Time.realtimeSinceStartup; nv.packed && Time.realtimeSinceStartup - t3 < 5; )
                 {
                     nv.GoOffRails();
                     if (!nv.packed)
                     {
-                        var sv0 = site.rootPart.Rigidbody != null ? site.rootPart.Rigidbody.velocity : Vector3.zero;
-                        int rb = 0; foreach (var q in nv.parts) if (q.Rigidbody != null) { q.Rigidbody.velocity = sv0; q.Rigidbody.angularVelocity = Vector3.zero; rb++; }
+                        int rb = 0; foreach (var q in nv.parts) if (q.Rigidbody != null) { MatchSite(q, site); rb++; }
                         Log($"off rails at t+{Time.time - WatchStart:F2}: site velocity set on {rb}/{nv.parts.Count} rigidbodies in the same step");
                         break;
                     }
@@ -671,8 +710,7 @@ namespace KSPShipyard
                 }
                 for (int i = 0; i < 5; i++)
                 {
-                    var sv = site.rootPart.Rigidbody != null ? site.rootPart.Rigidbody.velocity : Vector3.zero;
-                    foreach (var q in nv.parts) if (q.Rigidbody != null) { q.Rigidbody.velocity = sv; q.Rigidbody.angularVelocity = Vector3.zero; }
+                    foreach (var q in nv.parts) if (q.Rigidbody != null) { MatchSite(q, site); }
                     yield return new WaitForFixedUpdate();
                 }
                 Log($"off rails: packed {nv.packed}, {nv.situation}, relative {(nv.obt_velocity - site.obt_velocity).magnitude:F3} m/s");

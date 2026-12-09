@@ -243,6 +243,9 @@ namespace KSPShipyard
             mesh.RecalculateBounds();
         }
 
+        /// <summary>Dev check: the last scaffold's design root position in the site part's space.</summary>
+        public static Vector3 LastRootLocal;
+
         private static Shell Build(ShipyardJob job, Part port)
         {
             var t0 = Time.realtimeSinceStartup;
@@ -251,8 +254,7 @@ namespace KSPShipyard
             var sd = job.SiteData;
             float.TryParse(sd?.GetValue("floorY"), NumberStyles.Float, CultureInfo.InvariantCulture, out float floorY);
             bool.TryParse(sd?.GetValue("landed"), out bool landed);
-            float lift = landed ? CraftSiteLaunch.GroundClearance : 0;
-            var boxes = DesignBoxes(job.Design, Matrix4x4.Translate(Vector3.up * (lift - floorY)));   // the rest of CraftSiteLaunch.DesignToSitePart is the shell's transform below
+            var boxes = DesignBoxes(job.Design, Matrix4x4.Translate(Vector3.up * CraftSiteLaunch.DesignLift(floorY, CraftSiteLaunch.LowestOf(sd), landed)));   // the rest of CraftSiteLaunch.DesignToSitePart is the shell's transform below
             if (boxes.Count == 0) { Log($"job {job.Id}: no colliders in the design; no scaffold"); return null; }
             double fillPct = DevFillPercent ?? ShipyardConfig.Settings.ScaffoldFillPercent;
             var grid = Shape(boxes, fillPct, out var segs);
@@ -268,6 +270,14 @@ namespace KSPShipyard
             ModuleBuildPad.AreaFrameOf(port, ModuleBuildPad.AreaOffsetOf(sd), out var fp, out var fr);
             go.transform.localPosition = fp;
             go.transform.localRotation = fr;
+            {
+                var rpn = job.Design.GetNodes("PART").FirstOrDefault();
+                if (rpn != null)
+                {
+                    LastRootLocal = Matrix4x4.TRS(fp, fr, Vector3.one).MultiplyPoint3x4(Matrix4x4.Translate(Vector3.up * CraftSiteLaunch.DesignLift(floorY, CraftSiteLaunch.LowestOf(sd), landed)).MultiplyPoint3x4(V3(rpn.GetValue("pos"))));
+                    Log($"job {job.Id}: design root in site-part frame {LastRootLocal:F2}");
+                }
+            }
             var mesh = new Mesh { name = "scaffold" };
             Fill(mesh, segs, null);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;

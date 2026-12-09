@@ -31,17 +31,18 @@ while [ $# -gt 0 ]; do
 done
 # Closes only this instance's KSP (its Proton prefix is in its environment), never a game another instance runs.
 close_ksp() { [ $KEEP = 1 ] || { host sh -c 'ours() { for p in $(pgrep -f "[K]SP_x64.exe"); do tr "\\0" "\\n" < /proc/$p/environ 2>/dev/null | grep -q "instances/shipyard-dev/" && echo $p; done; }; for p in $(ours); do kill $p; done; sleep 5; for p in $(ours); do kill -9 $p; done; true'; echo "closed KSP"; }; }
-# Stall check: KSP.log not growing for 90 s while waiting means the game or the driver hung.
+# Stall check: none of KSP.log, Player.log and the dev driver's devdriver-marker.txt changing for 60 s means the game
+# or the driver hung (KSP.log alone can pause while Player.log and the driver carry on).
 LASTSIZE=-1; LASTGROW=$(date +%s)
 stalled() {
   now=$(date +%s)
   [ -f "$L" ] || { LASTGROW=$now; return 1; }   # no log yet (e.g. first launch building the prefix)
-  sz=$(stat -c %s "$L")
+  sz=$(stat -c %s.%Y "$L" "$I/prefix/pfx/drive_c/users/steamuser/AppData/LocalLow/Squad/Kerbal Space Program/Player.log" "$(dirname "$L")/devdriver-marker.txt" 2>/dev/null | tr '\n' ' ')
   if [ "$sz" != "$LASTSIZE" ]; then LASTSIZE=$sz; LASTGROW=$now; return 1; fi
-  [ $((now - LASTGROW)) -ge 90 ]
+  [ $((now - LASTGROW)) -ge 60 ]
 }
 stall_exit() {
-  echo "STALLED: KSP.log has not grown for 90 s ($1). Last 20 lines:"
+  echo "STALLED: KSP.log, Player.log and the driver marker have not changed for 60 s ($1). Last 20 lines:"
   tail -20 "$L" | cut -c1-300
   cp "$L" "$RUN/KSP.log" 2>/dev/null; close_ksp; exit 1
 }
