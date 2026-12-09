@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.8
+
+- *Revert to Launch* and *Revert to VAB/SPH* work after launching at a craft site.
+- *Edit Here* followed by *Exit* returns to the same vessel and camera view.
+- The construction scaffold fits the craft exactly and no longer clips into the site.
+- Thin parts such as radiator fins no longer get scaffolding. The threshold is the new `scaffoldFillPercent` setting in
+  `KSPShipyard.cfg` (default 25).
+
 ## 0.2.7
 
 - At a craft site the editor shows a Shipyard window with the craft's cost, the work it needs, the site's engineers,

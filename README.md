@@ -69,6 +69,8 @@ Other construction materials: see `GameData/KSPShipyard/Patches/Examples` (CRP M
 RocketParts; inactive until renamed to `.cfg`). Single parts can be given their own cost with a Module Manager patch:
 extra or replacement resources by mass, volume, area or part, work hours, and ingredient parts taken from the
 site vessel's cargo containers (`PartCosts.cfg.example`). Settings are in `GameData/KSPShipyard/KSPShipyard.cfg`.
+`scaffoldFillPercent` there (default 25) sets how much of a scaffold cell the craft must fill before it is boxed in,
+so thin parts like radiator fins get no scaffold; 0 boxes in every cell the craft touches.
 
 ## Translating
 
