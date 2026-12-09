@@ -23,6 +23,41 @@ public partial class ShipyardDevDriver
             if (!c()) L("SC: timed out waiting for " + what);
         }
 
+        // A still shot from a fixed pose: the flight camera's own update is paused so it cannot pull back to its target.
+        IEnumerator ScLook(Vector3 target, Vector3 fromDir, float dist, string shot)
+        {
+            var fc = FlightCamera.fetch;
+            fc.DeactivateUpdate();
+            for (int i = 0; i < 30; i++)
+            {
+                fc.transform.position = target + fromDir.normalized * dist;
+                fc.transform.LookAt(target, FlightGlobals.getUpAxis(target));
+                yield return null;
+            }
+            Shot(shot); yield return Wait(1.5f, "shot");
+            fc.ActivateUpdate();
+        }
+
+        // The site frame's up (the craft's editor up) of the job's site part.
+        static Vector3 ScSiteUp(ShipyardJob job, out Vessel site)
+        {
+            Locate(job, out site);
+            var sp = site?.parts.FirstOrDefault(x => x.persistentId == job.PortPartPersistentId);
+            if (sp == null) return Vector3.zero;
+            ModuleBuildPad.SiteFrameOf(sp, out _, out var fr);
+            return (sp.transform.rotation * fr) * Vector3.up;
+        }
+
+        IEnumerator ScWatch(Vessel v, Vector3 up, string M, string what, int parts)
+        {
+            int pc0 = v.parts.Count;
+            for (float t = 0; t < 10; t += 1f) yield return Wait(1, "watch 10 s");
+            float ang = Vector3.Angle(v.rootPart.transform.up, up);
+            var br = CraftSiteLaunch.Events.Where(e => e.Contains("joint broke")).ToList();
+            L(M + ": " + what + " after 10 s: parts " + pc0 + " -> " + v.parts.Count + ", root up vs site frame up " + ang.ToString("F1") + ", joints broke " + br.Count + "; autostrut releases " + CraftSiteLaunch.Events.Count(e => e.Contains("autostrut released")));
+            Check(pc0 == parts && v.parts.Count == parts && ang < 20 && br.Count == 0, M + ": " + what + " intact (" + parts + " parts, upright in the site frame, no broken joints in 10 s)");
+        }
+
         IEnumerator ScDockLaunch(string M, string tag)
         {
             var dock = CraftSites.All().FirstOrDefault(x => x.Display.StartsWith("Kerbin Ship Yard") && x.Editor == "VAB");
@@ -111,35 +146,27 @@ public partial class ShipyardDevDriver
             yield return ScUntil(() => Scaffolding.Events.Contains("frozen"), 40, "frozen");
             Check(Scaffolding.Events.Contains("frozen"), M + ": 1 teardown frozen at 50 %");
             Shot("sc-teardown-50"); yield return Wait(1.5f, "shot");
-            // Close-up of the half-removed lattice: the camera targets the shell's bounds centre at a short distance.
-            GameObject pivot = null;
-            // The shell leaves Scaffolding's table when its teardown starts: find its renderer by the mesh name.
+            // Close-up of the half-removed lattice: the scaffold's craft root (its transform), seen from outside the station
+            // (from the site's CoM through the scaffold, and a little above in the site frame) at 1.5x the scaffold's size.
             var rend = Object.FindObjectsOfType<MeshFilter>().Where(f => f.sharedMesh != null && f.sharedMesh.name == "scaffold").Select(f => f.GetComponent<MeshRenderer>()).FirstOrDefault(r => r != null);
             if (rend != null)
             {
-                var b = rend.bounds;
-                var tp = rend.transform.TransformPoint(rend.GetComponent<MeshFilter>().sharedMesh.bounds.center);
-                L(M + ": scaffold transform " + rend.transform.position + " mesh centre (world) " + tp + " renderer bounds " + b.center);
-                pivot = new GameObject("sc-closeup-pivot");
-                pivot.transform.position = tp;
-                b = new Bounds(tp, rend.GetComponent<MeshFilter>().sharedMesh.bounds.size);
-                FlightCamera.fetch.SetTargetTransform(pivot.transform);
-                yield return Wait(1, "retarget");
-                float d = Mathf.Max(10f, b.extents.magnitude * 2.5f);
-                FlightCamera.fetch.SetDistance(d);
-                yield return Wait(2, "camera settles");
-                L(M + ": close-up camera at " + d.ToString("F1") + " m from lattice centre " + b.center + " (extents " + b.extents + ")");
-                Shot("sc-teardown-50-closeup"); yield return Wait(1.5f, "shot");
+                var up = ScSiteUp(job, out var st);
+                var tp = rend.transform.position;
+                float size = rend.GetComponent<MeshFilter>().sharedMesh.bounds.size.magnitude;
+                var outDir = st != null ? tp - st.CoM : -FlightCamera.fetch.transform.forward;
+                outDir = Vector3.ProjectOnPlane(outDir, up).normalized + up * 0.35f;
+                float d = Mathf.Max(8f, size * 1.5f);
+                L(M + ": close-up of scaffold root " + tp + " size " + size.ToString("F1") + " m from " + d.ToString("F1") + " m, site CoM " + (st != null ? (Vector3)st.CoM : Vector3.zero));
+                yield return ScLook(tp, outDir, d, "sc-teardown-50-closeup");
             }
             else L(M + ": no shell renderer for the close-up");
-            if (FlightGlobals.ActiveVessel != null) FlightCamera.fetch.SetTargetVessel(FlightGlobals.ActiveVessel);
-            if (pivot != null) Object.Destroy(pivot);
             Scaffolding.DevFreezeHalf = false;
             yield return ScUntil(() => Scaffolding.Events.Contains("teardown done") && CraftSiteLaunch.Spawned != null, 30, "teardown done");
             var nv = CraftSiteLaunch.Spawned;
             Check(nv != null && Scaffolding.Events.Contains("teardown done"), M + ": 1 craft spawned, teardown done");
             if (nv == null) yield break;
-            yield return Wait(3, "settle");
+            yield return ScWatch(nv, ScSiteUp(job, out _), M, "1 site-job craft", 70);
 
             // ---- 3. refit at the dock through the nearest-site route.
             Step(M + " refit");
@@ -227,15 +254,13 @@ public partial class ShipyardDevDriver
             Check(rv != null && crew0.Count > 0 && crew0.All(crew1.Contains) && !FlightGlobals.Vessels.Any(v => v.persistentId == pid0), M + ": 3 refit replaced the original, crew in the new craft (" + string.Join(", ", crew1.ToArray()) + ")");
             if (rv != null)
             {
-                int pc0 = rv.parts.Count;
-                for (float t = 0; t < 10; t += 1f) yield return Wait(1, "watch 10 s");
-                var bu = (rv.rootPart.transform.position - rv.mainBody.position).normalized;
-                float ang = Vector3.Angle(rv.rootPart.transform.up, bu);
-                bool broke = CraftSiteLaunch.Events.Any(e => e.Contains("joint broke"));
-                L(M + ": refit craft after 10 s: parts " + pc0 + " -> " + rv.parts.Count + ", root up angle " + ang.ToString("F1") + ", joints broke " + broke);
-                Check(pc0 == 71 && rv.parts.Count == 71 && ang < 20 && !broke, M + ": 3 refit craft intact (71 parts, upright, no broken joints in 10 s)");
+                yield return ScWatch(rv, ScSiteUp(job, out var rs), M, "3 refit craft", 71);
+                var rb = rv.rootPart.transform.position; float sz = 0;
+                foreach (var q in rv.parts) sz = Mathf.Max(sz, (q.transform.position - rb).magnitude);
+                var dir = rs != null ? Vector3.ProjectOnPlane(rv.CoM - rs.CoM, ScSiteUp(job, out _)).normalized + ScSiteUp(job, out _) * 0.3f : Vector3.forward;
+                yield return ScLook(rv.CoM, dir, Mathf.Max(10f, sz * 3f), "sc-refit-done");
             }
-            Shot("sc-refit-done"); yield return Wait(1, "shot");
+            else { Shot("sc-refit-done"); yield return Wait(1, "shot"); }
             L("SC: end");
         }
 

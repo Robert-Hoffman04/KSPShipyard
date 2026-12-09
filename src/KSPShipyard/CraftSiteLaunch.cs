@@ -625,11 +625,25 @@ namespace KSPShipyard
         {
             int n = 0; float t0 = WatchStart = Time.time;
             var craft = new HashSet<Part>(nv.parts);
+            bool leaving = false; EventData<GameScenes>.OnEvent scene = null;
+            scene = g => { leaving = true; GameEvents.onGameSceneLoadRequested.Remove(scene); };
+            GameEvents.onGameSceneLoadRequested.Add(scene);
+            foreach (var q in nv.parts) foreach (var m in q.Modules.OfType<ModuleWheels.ModuleWheelDeployment>())
+                Log($"dev: leg {q.partInfo.name}: deploy state {m.stateString}, position {m.position:F2}, autostrut {q.autoStrutMode}");
             EventData<Part>.OnEvent die = null; EventData<PartJoint, float>.OnEvent brk = null; EventData<EventReport>.OnEvent col = null;
             void Done() { GameEvents.onPartDie.Remove(die); GameEvents.onPartJointBreak.Remove(brk); GameEvents.onCollision.Remove(col); GameEvents.onCrash.Remove(col); GameEvents.onOverheat.Remove(col); }
             bool Count() { if (++n > 25 || Time.time - t0 > 30) { Done(); return false; } return true; }
             die = q => { if (craft.Contains(q) && Count()) Log($"dev: t+{Time.time - t0:F2} part died {q.partInfo?.name} ({q.vessel?.vesselName})"); };
-            brk = (j, f) => { if (j != null && (craft.Contains(j.Child) || craft.Contains(j.Parent)) && Count()) Log($"dev: t+{Time.time - t0:F2} joint broke {j.Child?.partInfo?.name} - {j.Parent?.partInfo?.name} force {f:F0}"); };
+            // PartJoint.DestroyJoint fires onPartJointBreak with force 0 for joints that are only released, not broken: the
+            // autostruts KSP rebuilds when the craft goes off rails (a leg to the heaviest part / grandparent) and every joint
+            // as the scene unloads. Those are not breaks: only a part's own attach joint that leaves its part attached is.
+            brk = (j, f) =>
+            {
+                if (j == null || !(craft.Contains(j.Child) || craft.Contains(j.Parent)) || leaving) return;
+                bool attach = j.Child != null && j.Child.attachJoint == j;
+                if (Count()) Log(attach ? $"dev: t+{Time.time - t0:F2} joint broke {j.Child?.partInfo?.name} - {j.Parent?.partInfo?.name} force {f:F0}"
+                                        : $"dev: t+{Time.time - t0:F2} autostrut released {j.Child?.partInfo?.name} - {j.Parent?.partInfo?.name} (not a break)");
+            };
             col = r => { if (r != null && r.origin != null && craft.Contains(r.origin) && Count()) Log($"dev: t+{Time.time - t0:F2} {r.eventType} {r.origin.partInfo?.name} with {r.other} {r.msg}"); };
             GameEvents.onPartDie.Add(die); GameEvents.onPartJointBreak.Add(brk); GameEvents.onCollision.Add(col); GameEvents.onCrash.Add(col); GameEvents.onOverheat.Add(col);
         }
