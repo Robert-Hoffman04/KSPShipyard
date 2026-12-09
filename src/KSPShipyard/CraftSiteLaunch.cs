@@ -69,6 +69,19 @@ namespace KSPShipyard
 
         public static bool Busy { get; private set; }
 
+        /// <summary>A cancelled refit job: its held original goes back into the world as it was (pose, orbit, crew, resources).</summary>
+        internal static void RestoreHeld(ShipyardJob job)
+        {
+            var n = job.SiteData?.GetNode("HELD_ORIGINAL");
+            if (n == null) return;
+            var fs = HighLogic.CurrentGame.flightState;
+            var pv = new ProtoVessel(n, HighLogic.CurrentGame);
+            fs.protoVessels.Add(pv);
+            if (HighLogic.LoadedSceneIsFlight) pv.Load(fs);
+            job.SiteData.RemoveNode("HELD_ORIGINAL");
+            Log($"refit cancelled: '{pv.vesselName}' restored ({pv.protoPartSnapshots.Count} parts, crew {string.Join(", ", pv.GetVesselCrew().Select(c => c.name).ToArray())})");
+        }
+
         /// <summary>PLAN §20.1: a completed site job's craft spawns at the site (the job was charged at launch).</summary>
         internal static IEnumerator SpawnJob(ShipyardJob job)
         {
@@ -312,11 +325,30 @@ namespace KSPShipyard
             };
             ShipyardScenario.Instance.AddJob(job);
             Log($"construction job {job.Id} started at '{p.SiteDisplay}': {p.Work:F1} work-hours");
+            // A refit's original is being rebuilt: it leaves the world now and is held, crew aboard, in the job (saved with it);
+            // Cancel puts it back (HeldOriginal), completion spawns the new craft and seats its own crew.
+            if (p.RefitPid != 0)
+            {
+                var orig = FlightGlobals.Vessels.FirstOrDefault(v => v != null && v.persistentId == p.RefitPid);
+                if (orig != null)
+                {
+                    if (FlightGlobals.ActiveVessel == orig) { FlightGlobals.ForceSetActiveVessel(site); yield return null; yield return new WaitForFixedUpdate(); }
+                    var held = job.SiteData.AddNode("HELD_ORIGINAL");
+                    orig.BackupVessel().Save(held);
+                    var crew = new List<ProtoCrewMember>();
+                    if (orig.loaded) foreach (var q in orig.parts.ToList()) foreach (var c in q.protoModuleCrew.ToList()) { q.RemoveCrewmember(c); crew.Add(c); }
+                    else foreach (var pp in orig.protoVessel.protoPartSnapshots) foreach (var c in pp.protoModuleCrew.ToList()) { pp.RemoveCrew(c); crew.Add(c); }
+                    foreach (var c in crew) c.rosterStatus = ProtoCrewMember.RosterStatus.Assigned;   // held with the vessel, not hireable
+                    Log($"refit: '{orig.vesselName}' held in job {job.Id} while it is rebuilt (crew {string.Join(", ", crew.Select(c => c.name).ToArray())})");
+                    orig.Die();
+                }
+            }
             ScreenMessages.PostScreenMessage(Loc.T("#KSPShipyard_SiteLaunchCharged", p.SiteDisplay, Amounts(taken)), 6f, ScreenMessageStyle.UPPER_CENTER);
             yield break;
             }
 
-            // A refit (PLAN §18) replaces the original vessel now: its own crew come out first and are seated in the new craft.
+            // An old save's refit job without a held original: the original is still in the world and is replaced now
+            // (the original being the active vessel made KSP switch vessels mid-assembly and flip the craft: switch first).: its own crew come out first and are seated in the new craft.
             if (p.RefitPid != 0)
             {
                 var orig = FlightGlobals.Vessels.FirstOrDefault(v => v != null && v.persistentId == p.RefitPid);
@@ -327,7 +359,9 @@ namespace KSPShipyard
                     else
                         foreach (var pp in orig.protoVessel.protoPartSnapshots) foreach (var c in pp.protoModuleCrew.ToList()) { pp.RemoveCrew(c); c.rosterStatus = ProtoCrewMember.RosterStatus.Available; }
                     Log($"replacing '{orig.vesselName}' (refit)");
+                    if (FlightGlobals.ActiveVessel == orig) { FlightGlobals.ForceSetActiveVessel(site); yield return null; yield return new WaitForFixedUpdate(); }
                     orig.Die();
+                    for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
                     yield return null;
                     yield return new WaitForFixedUpdate();
                 }
@@ -530,6 +564,16 @@ namespace KSPShipyard
                 bool ok = s.Index >= 0 && s.Index < target.CrewCapacity && target.protoModuleCrew.All(x => x.seatIdx != s.Index) ? target.AddCrewmemberAt(c, s.Index) : target.AddCrewmember(c);
                 if (ok) { c.rosterStatus = ProtoCrewMember.RosterStatus.Assigned; own++; Log($"{s.Name} (refit vessel's own crew) seated in {target.partInfo.title} seat {c.seatIdx}"); }
                 else Log($"{s.Name}: no free seat in {target.partInfo.title}");
+            }
+            // A held refit original's crew not in the seat plan: any free seat (they stay with their rebuilt vessel).
+            var heldCrew = p.Job?.SiteData?.GetNode("HELD_ORIGINAL")?.GetNodes("PART").SelectMany(pn => pn.GetValues("crew")).ToList() ?? new List<string>();
+            foreach (var name in heldCrew)
+            {
+                var c = HighLogic.CurrentGame.CrewRoster[name];
+                if (c == null || FlightGlobals.Vessels.Any(v => v != null && v.GetVesselCrew().Contains(c))) continue;
+                var target = nv.parts.FirstOrDefault(q => q != null && q.protoModuleCrew.Count < q.CrewCapacity);
+                if (target == null) { Log($"{name}: no free seat for the held crew; back to the roster"); c.rosterStatus = ProtoCrewMember.RosterStatus.Available; continue; }
+                if (target.AddCrewmember(c)) { c.rosterStatus = ProtoCrewMember.RosterStatus.Assigned; own++; Log($"{name} (held with the refit original) seated in {target.partInfo.title} seat {c.seatIdx}"); }
             }
             if (own > 0) { Vessel.CrewWasModified(nv); nv.DespawnCrew(); yield return null; nv.SpawnCrew(); }
             int moved = DesignCrew.MoveIn(p.Seats, site, nv.parts, p.ShipName);

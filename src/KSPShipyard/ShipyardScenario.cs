@@ -682,7 +682,7 @@ namespace KSPShipyard
             var partsBack = job.LedgerParts.Count > 0 ? CargoStore.Store(v, job.LedgerParts) : new Dictionary<string, int>();
             var partsLost = CountParts(job.LedgerParts);
             if (job.Refit) { TakeBack(job, v); Restore(job, "cancelled"); }
-            else { if (job.SiteJob && job.Refunded.Count > 0) TakeBack(job, v); Jobs.Remove(job); }
+            else { if (job.SiteJob && job.Refunded.Count > 0) TakeBack(job, v); if (job.SiteJob) CraftSiteLaunch.RestoreHeld(job); Jobs.Remove(job); }
             Note(refunded.Count + partsBack.Count > 0 ? Loc.T("#KSPShipyard_CancelledReturned", Join(FormatAmounts(refunded.OrderBy(k => k.Key)), FormatParts(partsBack))) : Loc.T("#KSPShipyard_CancelledNothing"));
             if (lost.Count + partsLost.Count > 0) Note(Loc.T("#KSPShipyard_LostNoStorage", Join(FormatAmounts(lost.OrderBy(k => k.Key)), FormatParts(partsLost))), false);
             Debug.Log($"[{ShipyardVersion.Name}] job cancelled: refunded [{string.Join(", ", refunded.Select(k => k.Key + " " + k.Value.ToString("R", CultureInfo.InvariantCulture)).ToArray())}] lost [{string.Join(", ", lost.Select(k => k.Key + " " + k.Value.ToString("R", CultureInfo.InvariantCulture)).ToArray())}]: {job.Describe()}");
