@@ -103,7 +103,55 @@ namespace KSPShipyard
             // time only in FLIGHT/SPACECENTER; in the editor they keep the prefab state (on), a flare by day. They read SPACECENTER too.
             try { Harmony.Patch(AccessTools.Method(typeof(DayNightGameObjectSwitch), "Update"), transpiler: new HarmonyMethod(typeof(ImmersiveVisualMods), nameof(Transpiler))); n++; }
             catch (Exception e) { failed++; Debug.LogWarning($"[{ShipyardVersion.Name}] immersive: DayNightGameObjectSwitch.Update not patched: {e.Message}"); }
+            PatchParallaxBody(asms);
             ImmersiveEditor.Log($"visual mods: {n} method(s) in [{string.Join(", ", asms.Select(a => a.GetName().Name).ToArray())}] read the Space Center scene while immersive ({failed} failed)");
+        }
+
+        /// <summary>The body the immersive editor's site is on (null: the Space Center's, i.e. FlightGlobals.currentMainBody).</summary>
+        public static CelestialBody SiteBody;
+        private static readonly FieldInfo currentMainBody = AccessTools.Field(typeof(FlightGlobals), nameof(FlightGlobals.currentMainBody));
+        /// <summary>What Parallax reads as FlightGlobals.currentMainBody: in the editor scene, while a site on a body is shown,
+        /// that body. KSP keeps currentMainBody at the home body in the editor, so Parallax's EventHandler.Update would unload the
+        /// site body's terrain textures (and its scatter manager and structure-ground terrain properties would follow the home body).</summary>
+        public static CelestialBody ParallaxMainBody() =>
+            Presenting && SiteBody != null && HighLogic.LoadedScene == GameScenes.EDITOR ? SiteBody : FlightGlobals.currentMainBody;
+
+        /// <summary>Soft dependency: every method of ParallaxContinued that reads FlightGlobals.currentMainBody reads
+        /// <see cref="ParallaxMainBody"/> instead. Without Parallax nothing is patched.</summary>
+        private static void PatchParallaxBody(List<Assembly> asms)
+        {
+            var px = AccessTools.TypeByName("Parallax.EventHandler")?.Assembly;
+            if (px == null || !asms.Contains(px)) return;
+            int n = 0, failed = 0;
+            const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+            foreach (var t in Types(px))
+            {
+                if (t.IsGenericTypeDefinition) continue;
+                IEnumerable<MethodBase> methods;
+                try { methods = t.GetMethods(all).Where(m => !m.IsAbstract && !m.IsGenericMethodDefinition).Cast<MethodBase>().Concat(t.GetConstructors(all).Where(c => !c.IsStatic)); }
+                catch { continue; }
+                foreach (var m in methods)
+                {
+                    try
+                    {
+                        if (m.GetMethodBody() == null || !PatchProcessor.ReadMethodBody(m).Any(i => i.Key == OpCodes.Ldsfld && Equals(i.Value, currentMainBody))) continue;
+                        Harmony.Patch(m, transpiler: new HarmonyMethod(typeof(ImmersiveVisualMods), nameof(BodyTranspiler)));
+                        n++;
+                    }
+                    catch (Exception e) { failed++; Debug.LogWarning($"[{ShipyardVersion.Name}] immersive: {t.FullName}.{m.Name} not patched for the site body: {e.Message}"); }
+                }
+            }
+            ImmersiveEditor.Log($"visual mods: {n} Parallax method(s) read the site's body as the main body while immersive ({failed} failed)");
+        }
+
+        private static IEnumerable<CodeInstruction> BodyTranspiler(IEnumerable<CodeInstruction> code)
+        {
+            var body = AccessTools.Method(typeof(ImmersiveVisualMods), nameof(ParallaxMainBody));
+            foreach (var ins in code)
+            {
+                if (ins.opcode == OpCodes.Ldsfld && Equals(ins.operand, currentMainBody)) { ins.opcode = OpCodes.Call; ins.operand = body; }
+                yield return ins;
+            }
         }
 
         private static bool Reads(MethodBase m)
@@ -253,6 +301,7 @@ namespace KSPShipyard
             foreach (var go in started) if (go != null) UnityEngine.Object.DestroyImmediate(go);
             started.Clear();
             Presenting = false;
+            SiteBody = null;
         }
     }
 

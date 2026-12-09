@@ -676,6 +676,7 @@ namespace KSPShipyard
             if (!craft)
             {
                 if (pqsBody != null) { WorldOn("back to stock site '" + site + "'"); pqsBody = null; }
+                ImmersiveVisualMods.SiteBody = null;
                 if (CraftSites.IsSite(prevSite)) CraftSites.ClearVesselModel();
                 prevSite = site;
                 return;
@@ -698,6 +699,7 @@ namespace KSPShipyard
             }
             ScaledSpace.Instance.gameObject.SetActive(true);
             pqsBody = body;
+            ImmersiveVisualMods.SiteBody = body;
             ImmersiveEditor.Log($"site body {body.bodyName}: PQS {(landed ? "forced on" : "by distance (orbit)")}, main body set, other PQS reset");
         }
         private string prevSite;
