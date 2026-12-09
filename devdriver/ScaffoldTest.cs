@@ -48,6 +48,33 @@ public partial class ShipyardDevDriver
             return (sp.transform.rotation * fr) * Vector3.up;
         }
 
+        // The site frame's forward: the dock's open axis.
+        static Vector3 ScSiteFwd(ShipyardJob job)
+        {
+            Locate(job, out var site);
+            var sp = site?.parts.FirstOrDefault(x => x.persistentId == job.PortPartPersistentId);
+            if (sp == null) return Vector3.zero;
+            ModuleBuildPad.SiteFrameOf(sp, out _, out var fr);
+            return (sp.transform.rotation * fr) * Vector3.forward;
+        }
+
+        static void ScNoHighlight()
+        {
+            foreach (var v in FlightGlobals.VesselsLoaded) foreach (var p in v.parts) { p.SetHighlight(false, false); p.SetHighlightDefault(); p.SetHighlightType(global::Part.HighlightType.Disabled); }
+        }
+
+        // Is the line of sight from cam to target clear of colliders other than those of the given vessel?
+        static bool ScClear(Vector3 cam, Vector3 target, Vessel except)
+        {
+            var d = target - cam;
+            foreach (var h in Physics.RaycastAll(cam, d.normalized, d.magnitude * 0.85f, ~0, QueryTriggerInteraction.Ignore))
+            {
+                var hp = h.collider.GetComponentInParent<global::Part>();
+                if (hp != null && (except == null || hp.vessel != except)) return false;
+            }
+            return true;
+        }
+
         IEnumerator ScWatch(Vessel v, Vector3 up, string M, string what, int parts)
         {
             int pc0 = v.parts.Count;
@@ -151,14 +178,15 @@ public partial class ShipyardDevDriver
             var rend = Object.FindObjectsOfType<MeshFilter>().Where(f => f.sharedMesh != null && f.sharedMesh.name == "scaffold").Select(f => f.GetComponent<MeshRenderer>()).FirstOrDefault(r => r != null);
             if (rend != null)
             {
-                var up = ScSiteUp(job, out var st);
-                var tp = rend.transform.position;
-                float size = rend.GetComponent<MeshFilter>().sharedMesh.bounds.size.magnitude;
-                var outDir = st != null ? tp - st.CoM : -FlightCamera.fetch.transform.forward;
-                outDir = Vector3.ProjectOnPlane(outDir, up).normalized + up * 0.35f;
-                float d = Mathf.Max(8f, size * 1.5f);
-                L(M + ": close-up of scaffold root " + tp + " size " + size.ToString("F1") + " m from " + d.ToString("F1") + " m, site CoM " + (st != null ? (Vector3)st.CoM : Vector3.zero));
-                yield return ScLook(tp, outDir, d, "sc-teardown-50-closeup");
+                // Pivot on the shell's world bounds centre, along the dock's open axis (site frame forward) at 1.2x its size.
+                ScNoHighlight();
+                var tp = rend.bounds.center;
+                float size = rend.bounds.size.magnitude;
+                var fwd = ScSiteFwd(job); if (fwd == Vector3.zero) fwd = -FlightCamera.fetch.transform.forward;
+                float d = Mathf.Max(6f, size * 1.2f);
+                var dir = ScClear(tp + fwd * d, tp, null) || !ScClear(tp - fwd * d, tp, null) ? fwd : -fwd;
+                L(M + ": close-up of shell bounds centre " + tp + " size " + size.ToString("F1") + " m from " + d.ToString("F1") + " m along " + (dir == fwd ? "+" : "-") + "site forward; clear +" + ScClear(tp + fwd * d, tp, null) + " -" + ScClear(tp - fwd * d, tp, null));
+                yield return ScLook(tp, dir, d, "sc-teardown-50-closeup");
             }
             else L(M + ": no shell renderer for the close-up");
             Scaffolding.DevFreezeHalf = false;
@@ -255,10 +283,15 @@ public partial class ShipyardDevDriver
             if (rv != null)
             {
                 yield return ScWatch(rv, ScSiteUp(job, out var rs), M, "3 refit craft", 71);
+                ScNoHighlight();
                 var rb = rv.rootPart.transform.position; float sz = 0;
                 foreach (var q in rv.parts) sz = Mathf.Max(sz, (q.transform.position - rb).magnitude);
-                var dir = rs != null ? Vector3.ProjectOnPlane(rv.CoM - rs.CoM, ScSiteUp(job, out _)).normalized + ScSiteUp(job, out _) * 0.3f : Vector3.forward;
-                yield return ScLook(rv.CoM, dir, Mathf.Max(10f, sz * 3f), "sc-refit-done");
+                var fwd = ScSiteFwd(job); if (fwd == Vector3.zero) fwd = Vector3.forward;
+                float d = Mathf.Max(10f, sz * 3f);
+                bool cp = ScClear(rv.CoM + fwd * d, rv.CoM, rv), cm = ScClear(rv.CoM - fwd * d, rv.CoM, rv);
+                var dir = cp || !cm ? fwd : -fwd;
+                L(M + ": refit-done shot along " + (dir == fwd ? "+" : "-") + "site forward from " + d.ToString("F1") + " m; clear +" + cp + " -" + cm);
+                yield return ScLook(rv.CoM, dir, d, "sc-refit-done");
             }
             else { Shot("sc-refit-done"); yield return Wait(1, "shot"); }
             L("SC: end");
