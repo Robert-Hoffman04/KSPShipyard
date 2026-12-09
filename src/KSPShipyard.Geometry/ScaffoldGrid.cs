@@ -37,12 +37,14 @@ namespace KSPShipyard.Geometry
         /// inside another are dropped. A union bounding box would cover corners outside every box where boxes meet in a cell.</summary>
         public readonly Dictionary<(int, int, int), List<(Vec3 Lo, Vec3 Hi)>> Cells = new Dictionary<(int, int, int), List<(Vec3, Vec3)>>();
 
-        /// <summary>Fill (0..1) of every cell the SAT found overlapping, kept or dropped: the share of a 4x4x4 sample grid
-        /// inside the union of the boxes (each point once).</summary>
+        /// <summary>Fill (0..1) of every cell the SAT found overlapping, kept or dropped: the share of the cell
+        /// inside the union of the boxes, exact (see CellFill).</summary>
         public readonly Dictionary<(int, int, int), double> Fill = new Dictionary<(int, int, int), double>();
         /// <summary>Fill histogram of the overlapping cells: 0-10, 10-25, 25-50, 50-100 %.</summary>
         public readonly int[] Histogram = new int[4];
-        public const int FillSamples = 4;
+        /// <summary>Max fill among cells whose boxes are all thin parts (thinner than <see cref="ThinPart"/>); -1 if none.
+        /// Fins vanish at thresholds above it.</summary>
+        public double ThinMaxFill = -1;
 
         /// <param name="minFill">PLAN §20 fill threshold (0..1): a cell is kept only when at least this share of it is inside
         /// the boxes. 0 keeps every overlapping cell.</param>
@@ -83,7 +85,8 @@ namespace KSPShipyard.Geometry
             }
             foreach (var k in g.Cells.Keys.ToList())
             {
-                double f = g.CellFill(k, boxes);
+                double f = g.CellFill(k, boxes, out bool thin);
+                if (thin) g.ThinMaxFill = Math.Max(g.ThinMaxFill, f);
                 g.Fill[k] = f;
                 g.Histogram[f < 0.1 ? 0 : f < 0.25 ? 1 : f < 0.5 ? 2 : 3]++;
                 if (minFill > 0 && f < minFill - 1e-9) g.Cells.Remove(k);
@@ -91,22 +94,132 @@ namespace KSPShipyard.Geometry
             return g;
         }
 
-        private double CellFill((int, int, int) k, IList<ObbBox> boxes)
+        /// <summary>Exact share of the cell inside the union of the boxes: each box is clipped to the cell as a convex
+        /// polyhedron; overlaps are removed by pairwise inclusion-exclusion (box ∩ box ∩ cell), clamped to [0, 1]. Triple
+        /// overlaps are rare between parts (and then only make the fill a little low).</summary>
+        private double CellFill((int, int, int) k, IList<ObbBox> boxes, out bool thinOnly)
         {
             var lo = Corner(k.Item1, k.Item2, k.Item3);
-            int n = FillSamples, inside = 0;
-            for (int i = 0; i < n; i++)
-                for (int j = 0; j < n; j++)
-                    for (int l = 0; l < n; l++)
+            var hi = lo + Cell;
+            var cellPlanes = AabbPlanes(lo, hi);
+            double cellVol = Cell.X * Cell.Y * Cell.Z;
+            var clipped = new List<(int I, List<List<Vec3>> Poly)>();
+            thinOnly = true;
+            for (int i = 0; i < boxes.Count; i++)
+            {
+                var b = boxes[i]; var e = b.AabbExtent;
+                if (b.C.X + e.X <= lo.X || b.C.X - e.X >= hi.X || b.C.Y + e.Y <= lo.Y || b.C.Y - e.Y >= hi.Y || b.C.Z + e.Z <= lo.Z || b.C.Z - e.Z >= hi.Z) continue;
+                var poly = Clip(BoxFaces(b), cellPlanes);
+                if (Volume(poly) <= 1e-12) continue;
+                clipped.Add((i, poly));
+                if (Math.Min(b.H.X, Math.Min(b.H.Y, b.H.Z)) * 2 >= ThinPart) thinOnly = false;
+            }
+            if (clipped.Count == 0) { thinOnly = false; return 0; }
+            double v = 0;
+            foreach (var c in clipped) v += Volume(c.Poly);
+            for (int i = 0; i < clipped.Count; i++)
+                for (int j = i + 1; j < clipped.Count; j++)
+                    v -= Volume(Clip(clipped[i].Poly, BoxPlanes(boxes[clipped[j].I])));
+            return Math.Max(0, Math.Min(1, v / cellVol));
+        }
+
+        /// <summary>Boxes thinner than this (m) on some axis are thin parts (radiator fins, panels).</summary>
+        public const double ThinPart = 0.2;
+
+        // ---- convex polyhedra as face lists; a plane (n, d) keeps n·x <= d
+
+        private static List<(Vec3 N, double D)> AabbPlanes(Vec3 lo, Vec3 hi) => new List<(Vec3, double)>
+        {
+            (Vec3.UnitX, hi.X), (-Vec3.UnitX, -lo.X), (Vec3.UnitY, hi.Y), (-Vec3.UnitY, -lo.Y), (Vec3.UnitZ, hi.Z), (-Vec3.UnitZ, -lo.Z),
+        };
+
+        private static List<(Vec3 N, double D)> BoxPlanes(ObbBox b)
+        {
+            var l = new List<(Vec3, double)>();
+            foreach (var (ax, h) in new[] { (b.X, b.H.X), (b.Y, b.H.Y), (b.Z, b.H.Z) })
+            {
+                double c = Vec3.Dot(ax, b.C);
+                l.Add((ax, c + h)); l.Add((-ax, -c + h));
+            }
+            return l;
+        }
+
+        private static List<List<Vec3>> BoxFaces(ObbBox b)
+        {
+            Vec3 P(int sx, int sy, int sz) => b.C + b.X * (sx * b.H.X) + b.Y * (sy * b.H.Y) + b.Z * (sz * b.H.Z);
+            return new List<List<Vec3>>
+            {
+                new List<Vec3> { P(1,-1,-1), P(1,1,-1), P(1,1,1), P(1,-1,1) },
+                new List<Vec3> { P(-1,-1,-1), P(-1,-1,1), P(-1,1,1), P(-1,1,-1) },
+                new List<Vec3> { P(-1,1,-1), P(-1,1,1), P(1,1,1), P(1,1,-1) },
+                new List<Vec3> { P(-1,-1,-1), P(1,-1,-1), P(1,-1,1), P(-1,-1,1) },
+                new List<Vec3> { P(-1,-1,1), P(1,-1,1), P(1,1,1), P(-1,1,1) },
+                new List<Vec3> { P(-1,-1,-1), P(-1,1,-1), P(1,1,-1), P(1,-1,-1) },
+            };
+        }
+
+        /// <summary>Clips a convex polyhedron by planes: Sutherland-Hodgman on each face, the cut closed by a cap polygon.</summary>
+        public static List<List<Vec3>> Clip(List<List<Vec3>> faces, List<(Vec3 N, double D)> planes)
+        {
+            foreach (var (n, d) in planes)
+            {
+                var res = new List<List<Vec3>>();
+                var cut = new List<Vec3>();
+                bool onPlane = false;   // a face already lies on the plane: it closes the cut, no cap
+                const double eps = 1e-9;
+                foreach (var f in faces)
+                {
+                    if (f.All(q => Math.Abs(Vec3.Dot(n, q) - d) <= eps)) { if (Area(f) > 1e-12) onPlane = true; res.Add(f); continue; }
+                    var o = new List<Vec3>();
+                    for (int i = 0; i < f.Count; i++)
                     {
-                        var p = new Vec3(lo.X + (i + 0.5) / n * Cell.X, lo.Y + (j + 0.5) / n * Cell.Y, lo.Z + (l + 0.5) / n * Cell.Z);
-                        foreach (var b in boxes)
+                        Vec3 a = f[i], b = f[(i + 1) % f.Count];
+                        double da = Vec3.Dot(n, a) - d, db = Vec3.Dot(n, b) - d;
+                        if (Math.Abs(da) <= eps) da = 0;
+                        if (Math.Abs(db) <= eps) db = 0;
+                        if (da <= 0) o.Add(a);
+                        if ((da < 0 && db > 0) || (da > 0 && db < 0))
                         {
-                            var d = p - b.C;
-                            if (Math.Abs(Vec3.Dot(d, b.X)) <= b.H.X && Math.Abs(Vec3.Dot(d, b.Y)) <= b.H.Y && Math.Abs(Vec3.Dot(d, b.Z)) <= b.H.Z) { inside++; break; }
+                            var p = a + (b - a) * (da / (da - db));
+                            o.Add(p); cut.Add(p);
                         }
+                        else if (da == 0) cut.Add(a);
                     }
-            return inside / (double)(n * n * n);
+                    if (o.Count >= 3 && Area(o) > 1e-12) res.Add(o);   // slivers clipped to an edge carry no volume
+                }
+                if (!onPlane && cut.Count >= 3)
+                {
+                    var c = Vec3.Zero; foreach (var p in cut) c += p; c /= cut.Count;
+                    var u = Vec3.Zero; foreach (var p in cut) if ((p - c).LengthSquared > u.LengthSquared) u = p - c;
+                    u = u.Normalized; var w = Vec3.Cross(n, u);
+                    var cap = cut.OrderBy(p => Math.Atan2(Vec3.Dot(p - c, w), Vec3.Dot(p - c, u))).ToList();
+                    res.Add(cap);
+                }
+                faces = res;
+                if (faces.Count < 4) return new List<List<Vec3>>();
+            }
+            return faces;
+        }
+
+        private static double Area(List<Vec3> f)
+        {
+            var a = Vec3.Zero;
+            for (int i = 1; i + 1 < f.Count; i++) a += Vec3.Cross(f[i] - f[0], f[i + 1] - f[0]);
+            return a.Length / 2;
+        }
+
+        /// <summary>Volume of a convex polyhedron: fan tetrahedra from its vertex centroid (face orientation does not matter).</summary>
+        public static double Volume(List<List<Vec3>> faces)
+        {
+            if (faces.Count < 4) return 0;
+            var c = Vec3.Zero; int n = 0;
+            foreach (var f in faces) foreach (var p in f) { c += p; n++; }
+            c /= n;
+            double v = 0;
+            foreach (var f in faces)
+                for (int i = 1; i + 1 < f.Count; i++)
+                    v += Math.Abs(Vec3.Dot(f[0] - c, Vec3.Cross(f[i] - c, f[i + 1] - c))) / 6;
+            return v;
         }
 
         private int Idx(double v, int axis)

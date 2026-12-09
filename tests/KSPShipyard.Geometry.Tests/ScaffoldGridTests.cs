@@ -120,4 +120,35 @@ public class ScaffoldFillTests
         Assert.Equal(g.Fill.Count, g.Cells.Count);
         Assert.True(AnyCellIn(g, 1.26), "fin cells kept at 0");
     }
+
+    [Fact]
+    public void FinCrossingCell_ExactFill()
+    {
+        // bounds 3.75 x 3 x 1.5 m -> 5 x 4 x 2 cells of exactly 0.75 m; the fin crosses cell (2, 0, 1) fully at z = 0.3
+        var boxes = new List<ObbBox> { Aligned(0, 0, 0, 0.75, 1.5, 0.75), Aligned(1.875, -0.75, 0.3, 1.125, 0.75, 0.025) };
+        var g = ScaffoldGrid.Build(boxes, 0);
+        Assert.Equal(0.75, g.Cell.X, 9); Assert.Equal(0.75, g.Cell.Y, 9); Assert.Equal(0.75, g.Cell.Z, 9);
+        Assert.InRange(g.Fill[(2, 0, 1)], 0.05 / 0.75 - 0.001, 0.05 / 0.75 + 0.001);
+        Assert.InRange(g.ThinMaxFill, 0.05 / 0.75 - 0.001, 0.05 / 0.75 + 0.001);
+        Assert.False(ScaffoldGrid.Build(boxes, 0.10).Cells.ContainsKey((2, 0, 1)));
+    }
+
+    [Fact]
+    public void OverlappingBoxes_CountedOnce()
+    {
+        // two identical boxes filling the same cells: fill 1, not 2 -> 1 after clamp; half-overlap gives exact union
+        var boxes = new List<ObbBox> { Aligned(0.375, 0.375, 0.375, 0.375, 0.375, 0.375), Aligned(0.375, 0.5625, 0.375, 0.375, 0.1875, 0.375) };
+        var g = ScaffoldGrid.Build(boxes, 0);
+        Assert.All(g.Fill.Values, f => Assert.Equal(1.0, f, 6));
+    }
+
+    [Fact]
+    public void RotatedBox_ExactVolume()
+    {
+        double r = Math.Sqrt(0.5);
+        var b = new ObbBox(new Vec3(0.4, 2, 0.3), new Vec3(r, 0, r), Vec3.UnitY, new Vec3(-r, 0, r), new Vec3(2, 2, 0.5));
+        var g = ScaffoldGrid.Build(new List<ObbBox> { b }, 0);
+        double sum = g.Fill.Values.Sum() * g.Cell.X * g.Cell.Y * g.Cell.Z;
+        Assert.Equal(4 * 4 * 1.0, sum, 6);
+    }
 }

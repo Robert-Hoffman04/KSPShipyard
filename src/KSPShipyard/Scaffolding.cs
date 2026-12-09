@@ -257,7 +257,8 @@ namespace KSPShipyard
             double fillPct = DevFillPercent ?? ShipyardConfig.Settings.ScaffoldFillPercent;
             var grid = Shape(boxes, fillPct, out var segs);
             var hg = grid.Histogram;
-            Log($"job {job.Id}: cell fill 0-10% {hg[0]}, 10-25% {hg[1]}, 25-50% {hg[2]}, 50-100% {hg[3]}; threshold {fillPct:F0}% keeps {grid.Cells.Count} of {grid.Fill.Count}");
+            Log($"job {job.Id}: cell fills % [{string.Join(" ", grid.Fill.Values.OrderBy(f => f).Select(f => (f * 100).ToString("F1", CultureInfo.InvariantCulture)).ToArray())}]");
+            Log($"job {job.Id}: cell fill 0-10% {hg[0]}, 10-25% {hg[1]}, 25-50% {hg[2]}, 50-100% {hg[3]}; thin-part cells max fill {(grid.ThinMaxFill < 0 ? "none" : (grid.ThinMaxFill * 100).ToString("F1") + "%")}; threshold {fillPct:F0}% keeps {grid.Cells.Count} of {grid.Fill.Count}");
             var cellV = F(grid.Cell);
             float cell = cellV.y;   // teardown layers: one cell high along the site's up
             EnsureMaterial();
