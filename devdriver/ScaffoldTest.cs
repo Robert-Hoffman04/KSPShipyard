@@ -47,8 +47,12 @@ public partial class ShipyardDevDriver
             var sfsPath = Path.Combine(dst, "persistent.sfs");
             var sfs = ConfigNode.Load(sfsPath);
             var game = sfs.GetNode("GAME");
-            foreach (var vn in game.GetNode("FLIGHTSTATE").GetNodes("VESSEL"))
+            var fs = game.GetNode("FLIGHTSTATE");
+            foreach (var vn in fs.GetNodes("VESSEL"))
+            {
                 if (vn.GetValue("name") == "Kerbin Ship Yard - Alpha") SlFill(vn.GetNodes("PART")[0]);
+                if (vn.GetValue("landedAt") == "LaunchPad") { fs.RemoveNode(vn); L(M + ": removed '" + vn.GetValue("name") + "' from the LaunchPad in the copy"); }
+            }
             sfs.Save(sfsPath);
             var g = GamePersistence.LoadGame("persistent", StSave, true, false);
             HighLogic.SaveFolder = StSave; HighLogic.CurrentGame = g; g.Start();
