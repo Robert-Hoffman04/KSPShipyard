@@ -459,7 +459,7 @@ namespace KSPShipyard
             }
         }
 
-        public static void ClearVesselModel() { EditorStockFloor.ClearSiteLimits(); if (vesselModel != null) { SiteModelGuard.Clearing = true; UnityEngine.Object.DestroyImmediate(vesselModel); SiteModelGuard.Clearing = false; } modelParts.Clear(); vesselModel = null; modelFor = null; if (anchor != null) UnityEngine.Object.Destroy(anchor); anchor = null; }
+        public static void ClearVesselModel() { EditorStockFloor.ClearSiteLimits(); WasdCompat.Clear(); if (vesselModel != null) { SiteModelGuard.Clearing = true; UnityEngine.Object.DestroyImmediate(vesselModel); SiteModelGuard.Clearing = false; } modelParts.Clear(); vesselModel = null; modelFor = null; if (anchor != null) UnityEngine.Object.Destroy(anchor); anchor = null; }
 
         public static string DisplayName(string name) => Find(name)?.Display ?? name;
     }
@@ -633,11 +633,101 @@ namespace KSPShipyard
                 var dir = ec.transform.forward; if (Vector3.Angle(dir, Vector3.down) < 5f || Vector3.Angle(dir, Vector3.up) < 5f) dir = new Vector3(0.6f, -0.3f, 0.75f).normalized;
                 ec.transform.position = center - dir * fit;
                 ec.transform.rotation = Quaternion.LookRotation(dir, Vector3.up);
+                // WasdEditorCameraContinued (soft dependency) drives the camera from its own pose and movement box, clamped every
+                // frame and reset from its config on start/root attach: set those to the framing pose and a box reaching max distance.
+                var move = new Bounds(center, size + Vector3.one * 2f * (maxD + margin));
+                WasdCompat.Frame(center - dir * fit, dir, move);
             }
             ImmersiveEditor.Log($"craft site area applied to EditorBounds: {r.Mode} {r.Summary()}; construction {lo:F2}..{hi:F2} extents {(size * 0.5f):F2}, camera centre {center:F2} start distance {fit:F1} m max {maxD:F1} m");
         }
         private static readonly System.Reflection.FieldInfo vabDistance = HarmonyLib.AccessTools.Field(typeof(VABCamera), "distance");
         private static readonly System.Reflection.FieldInfo sphDistance = HarmonyLib.AccessTools.Field(typeof(SPHCamera), "distance");
         private static readonly System.Reflection.FieldInfo sphOffset = HarmonyLib.AccessTools.Field(typeof(SPHCamera), "offset");
+    }
+
+    /// <summary>Soft compatibility with WasdEditorCameraContinued: with its camera on (its default) VABCamera/SPHCamera are
+    /// disabled and the editor camera follows its private pose (pos/pitch/yaw), clamped to its static movement box, which
+    /// it takes from its static config (per building) on start, on a facility change and on root attach. A craft site sets
+    /// all of these through reflection, again for a few frames (its Start re-reads the config file), and puts the config
+    /// back when the site is left. Does nothing when the mod is absent.</summary>
+    public static class WasdCompat
+    {
+        private static System.Type type;
+        private static bool looked;
+        private static object savedVab, savedSph;
+        private const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance;
+
+        public static System.Type Type
+        {
+            get
+            {
+                if (!looked) { looked = true; foreach (var a in AssemblyLoader.loadedAssemblies) { var t = a.assembly.GetType("WasdEditorCamera.WasdEditorCameraBehaviour"); if (t != null) { type = t; break; } } }
+                return type;
+            }
+        }
+        public static UnityEngine.Object Instance => Type != null ? UnityEngine.Object.FindObjectOfType(Type) : null;
+        public static bool CameraOn { get { var i = Instance; return i != null && (bool)Type.GetField("cameraEnabled", F).GetValue(i); } }
+
+        public static void Frame(Vector3 pos, Vector3 dir, Bounds move)
+        {
+            if (Type == null) return;
+            Set(pos, dir, move);
+            if (EditorLogic.fetch != null) EditorLogic.fetch.StartCoroutine(Again(pos, dir, move));
+        }
+        private static System.Collections.IEnumerator Again(Vector3 pos, Vector3 dir, Bounds move)
+        {
+            for (int i = 0; i < 10; i++) { yield return null; Set(pos, dir, move); }
+        }
+        private static void Set(Vector3 pos, Vector3 dir, Bounds move)
+        {
+            try
+            {
+                float yaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg, pitch = -Mathf.Asin(Mathf.Clamp(dir.y, -1f, 1f)) * Mathf.Rad2Deg;
+                var cfg = Type.GetField("config", F).GetValue(null);
+                foreach (var n in new[] { "vab", "sph" })
+                {
+                    var fi = cfg.GetType().GetField(n, F); var ed = fi.GetValue(cfg);
+                    if (n == "vab" && savedVab == null) savedVab = Copy(ed); if (n == "sph" && savedSph == null) savedSph = Copy(ed);
+                    var et = ed.GetType();
+                    et.GetField("bounds", F).SetValue(ed, move); et.GetField("initialPosition", F).SetValue(ed, pos);
+                    et.GetField("initialPitch", F).SetValue(ed, pitch); et.GetField("initialYaw", F).SetValue(ed, yaw);
+                }
+                if ((bool)cfg.GetType().GetField("enforceBounds", F).GetValue(cfg)) Type.GetField("movementBounds", F).SetValue(null, move);
+                var inst = Instance;
+                if (inst == null) return;
+                Type.GetField("pos", F).SetValue(inst, pos); Type.GetField("pitch", F).SetValue(inst, pitch);
+                Type.GetField("yaw", F).SetValue(inst, yaw); Type.GetField("vel", F).SetValue(inst, Vector3.zero);
+                if (CameraOn && EditorCamera.Instance != null) { EditorCamera.Instance.transform.position = pos; EditorCamera.Instance.transform.rotation = Quaternion.LookRotation(dir, Vector3.up); }
+            }
+            catch (System.Exception e) { ImmersiveEditor.Log("WasdEditorCamera framing failed: " + e.Message); }
+        }
+        /// <summary>WASD camera pulled back along its view from the area centre (dev driver: fully zoomed out).</summary>
+        public static void PullBack(Vector3 center, float distance)
+        {
+            var inst = Instance; if (inst == null || EditorCamera.Instance == null) return;
+            var dir = EditorCamera.Instance.transform.forward;
+            var p = center - dir * distance;
+            Type.GetField("pos", F).SetValue(inst, p); Type.GetField("vel", F).SetValue(inst, Vector3.zero);
+            EditorCamera.Instance.transform.position = p;
+        }
+        private static object Copy(object ed)
+        {
+            var c = System.Activator.CreateInstance(ed.GetType());
+            foreach (var f in ed.GetType().GetFields(F)) if (!f.IsStatic) f.SetValue(c, f.GetValue(ed));
+            return c;
+        }
+        public static void Clear()
+        {
+            if (Type == null || (savedVab == null && savedSph == null)) return;
+            try
+            {
+                var cfg = Type.GetField("config", F).GetValue(null);
+                if (savedVab != null) cfg.GetType().GetField("vab", F).SetValue(cfg, savedVab);
+                if (savedSph != null) cfg.GetType().GetField("sph", F).SetValue(cfg, savedSph);
+                Type.GetMethod("checkMovementBounds", F).Invoke(null, null);
+            }
+            catch (System.Exception e) { ImmersiveEditor.Log("WasdEditorCamera config restore failed: " + e.Message); }
+            savedVab = savedSph = null;
+        }
     }
 }

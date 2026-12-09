@@ -50,6 +50,10 @@ public partial class ShipyardDevDriver
                 + " extents " + eb.constructionBounds.extents.ToString("F2") + ", cam offset " + eb.cameraOffsetBounds.center.ToString("F1") + " ext " + eb.cameraOffsetBounds.extents.ToString("F1") + ", cam max " + eb.cameraMaxDistance.ToString("F1"));
             Check((eb.constructionBounds.size - (hi - lo)).magnitude < 0.05f && (eb.constructionBounds.center - (lo + hi) * 0.5f).magnitude < 0.05f, M + ": EditorBounds extents match the build area");
             var cam = EditorCamera.Instance.cam;
+            {
+                var v0 = EditorCamera.Instance.GetComponent<VABCamera>(); var s0 = EditorCamera.Instance.GetComponent<SPHCamera>();
+                L(M + ": camera driver: VABCamera " + (v0 != null && v0.enabled) + ", SPHCamera " + (s0 != null && s0.enabled) + ", WASD installed " + (WasdCompat.Type != null) + " on " + WasdCompat.CameraOn + "; cam pos " + cam.transform.position.ToString("F1") + " fwd " + cam.transform.forward.ToString("F2"));
+            }
             int inView = 0;
             for (int i = 0; i < 8; i++)
             {
@@ -72,14 +76,19 @@ public partial class ShipyardDevDriver
             var rp = EditorLogic.RootPart;
             Check(rp != null, M + ": pod placed");
             if (rp == null) { SbMark("done"); yield break; }
-            var ctr = (lo + hi) * 0.5f;
-            float[] xs = { hi.x - 0.1f * (hi.x - lo.x), hi.x + 0.2f * (hi.x - lo.x) };
+            // KSP drags a part in the plane at its camera depth: move along the camera's right axis to where that line leaves the area.
+            var bb = eb.constructionBounds;
+            var rgt = cam.transform.right; var p0 = rp.transform.position;
+            float tExit = float.MaxValue;
+            for (int a = 0; a < 3; a++) if (Mathf.Abs(rgt[a]) > 1e-3f) { float t = ((rgt[a] > 0 ? bb.max[a] : bb.min[a]) - p0[a]) / rgt[a]; if (t > 0) tExit = Mathf.Min(tExit, t); }
+            L(M + ": drag line from " + p0.ToString("F1") + " along " + rgt.ToString("F2") + " leaves the area after " + tExit.ToString("F1") + " m");
+            float[] ts = { tExit - 2f, tExit + 15f };
             string[] tag = { "inside", "outside" };
             for (int k = 0; k < 2; k++)
             {
                 yield return OsClick((Vector2)cam.WorldToScreenPoint(rp.transform.position), false);
                 yield return Wait(1, "picked");
-                var target = new Vector3(xs[k], ctr.y, ctr.z);
+                var target = p0 + rgt * ts[k];
                 var scr = (Vector2)cam.WorldToScreenPoint(target);
                 MoveCursor(scr);
                 yield return Wait(1.5f, "dragged");
@@ -87,18 +96,25 @@ public partial class ShipyardDevDriver
                 yield return OsClick(scr, false);
                 yield return Wait(1, "dropped");
                 var p = rp.transform.position;
-                bool inside = eb.constructionBounds.Contains(p) || (eb.constructionBounds.ClosestPoint(p) - p).magnitude < 0.05f;
-                L(M + ": " + tag[k] + " target " + target.ToString("F1") + " screen " + scr.ToString("F0") + ": held at " + held.ToString("F1") + ", dropped at " + p.ToString("F1") + ", in bounds " + inside);
-                if (k == 0) Check(inside && p.x > hi.x - 0.35f * (hi.x - lo.x), M + ": pod placed near the far +X edge, inside (x " + p.x.ToString("F1") + " of " + lo.x.ToString("F1") + ".." + hi.x.ToString("F1") + ")");
-                else Check(inside, M + ": pod dragged past the edge stays inside (x " + p.x.ToString("F1") + ", max " + hi.x.ToString("F1") + ")");
+                bool inside = bb.Contains(p) || (bb.ClosestPoint(p) - p).magnitude < 0.05f;
+                float along = Vector3.Dot(p - p0, rgt);
+                L(M + ": " + tag[k] + " target " + target.ToString("F1") + " screen " + scr.ToString("F0") + ": held at " + held.ToString("F1") + ", dropped at " + p.ToString("F1") + " (" + along.ToString("F1") + " m of " + tExit.ToString("F1") + "), in bounds " + inside);
+                if (k == 0) Check(inside && along > tExit - 4f, M + ": pod placed near the far edge, inside (" + along.ToString("F1") + " of " + tExit.ToString("F1") + " m)");
+                else Check(inside && along > tExit - 4f, M + ": pod dragged past the edge stays at the edge (" + along.ToString("F1") + " of " + tExit.ToString("F1") + " m)");
                 Shot("sb-place-" + tag[k]);
                 yield return Wait(1, "shot");
             }
             // Zoomed fully out: the whole area.
-            if (vab != null && vab.enabled) HarmonyLib.AccessTools.Field(typeof(VABCamera), "distance").SetValue(vab, vab.maxDistance);
+            if (WasdCompat.CameraOn) WasdCompat.PullBack((lo + hi) * 0.5f, maxD);
+            else if (vab != null && vab.enabled) HarmonyLib.AccessTools.Field(typeof(VABCamera), "distance").SetValue(vab, vab.maxDistance);
             else if (sph != null) HarmonyLib.AccessTools.Field(typeof(SPHCamera), "distance").SetValue(sph, sph.maxDistance);
             MoveCursor(new Vector2(Screen.width * 0.9f, Screen.height * 0.2f));
             yield return Wait(3, "zoomed out");
+            {
+                int n = 0;
+                for (int i = 0; i < 8; i++) { var v = cam.WorldToViewportPoint(new Vector3((i & 1) != 0 ? hi.x : lo.x, (i & 2) != 0 ? hi.y : lo.y, (i & 4) != 0 ? hi.z : lo.z)); if (v.z > 0 && v.x >= 0 && v.x <= 1 && v.y >= 0 && v.y <= 1) n++; }
+                Check(n == 8, M + ": fully zoomed out shows the whole area (" + n + "/8 corners)");
+            }
             Shot("sb-area-max");
             yield return Wait(1, "shot");
             SbMark("done");
