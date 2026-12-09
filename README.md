@@ -57,9 +57,10 @@ Install `GameData/KSPShipyard` from the release zip into your GameData.
    directly, and *Launch site: Disabled* takes a site out of the list and REFIT VESSEL.
    At a craft site the editor shows a Shipyard window with the craft's cost, work, the site's engineers, the build
    time and anything blocking the launch; launching there needs an engineer at the site.
+   The editor's bounds and camera fit the site's build area, and craft load centred in it.
 4. **Construction time.** Launches and refits at a craft site take construction time: the resources are taken at
    launch, and the site's engineers build over game time (also while you're elsewhere) inside a scaffold shaped like the
-   craft. The site's part menu shows the progress and *Cancel construction*, which refunds everything. When the work is
+   craft, built from the pillar pieces in `GameData/KSPShipyard/Scaffold`. The site's part menu shows the progress and *Cancel construction*, which refunds everything. When the work is
    done the scaffold comes down and the craft appears. A refit counts only the added work: the original vessel is gone
    while it is rebuilt, and cancelling brings it back as it was. Stock launch sites launch straight away.
 

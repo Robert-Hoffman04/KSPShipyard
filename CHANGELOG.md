@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.9
+
+- At a craft site the editor's bounds and camera fit the site's real build area, and the site's origin sits at the
+  centre of the build area. The WASD editor camera works there too.
+- Craft loaded at a craft site are centred in the build area.
+- The construction scaffold is built from proper pillar pieces (`GameData/KSPShipyard/Scaffold`) instead of the old
+  lattice, and lines up exactly with the finished craft.
+- The scaffold is taken down along the site's up direction, also in orbit.
+- Launch clamps are left out of the scaffold at sites off the ground.
+- The Shipyard window reads the site's engineer count from the save.
+
+Known issue: at an orbital site a newly built craft can drift about 0.5 m from its scaffold after it appears.
+
 ## 0.2.8
 
 - *Revert to Launch* and *Revert to VAB/SPH* work after launching at a craft site.
