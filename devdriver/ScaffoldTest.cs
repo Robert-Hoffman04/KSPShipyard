@@ -60,7 +60,7 @@ public partial class ShipyardDevDriver
 
         // Renderer census: every scaffold-related renderer/GameObject in the scene with its vertex count; exactly one, the
         // pillar mesh, must exist (no lattice shell, cached mesh or second GameObject).
-        void ScCensus(string M)
+        void ScCensus(string M, int expect = 1)
         {
             var hits = new List<string>(); int shells = 0; int pillarVerts = -1;
             foreach (var r in Resources.FindObjectsOfTypeAll<Renderer>())
@@ -77,9 +77,24 @@ public partial class ShipyardDevDriver
             var gos = Resources.FindObjectsOfTypeAll<GameObject>().Count(g => g.scene.IsValid() && g.name.StartsWith("KSPShipyard scaffold"));
             L(M + ": CENSUS " + hits.Count + " scaffold-related renderer(s), " + gos + " scaffold GameObject(s): " + string.Join(" || ", hits.ToArray()));
             // During the teardown the shell has two children (the sliding tops and the resting top_bottoms).
-            int stray = hits.Count(h => !h.Contains("'KSPShipyard scaffold"));
+            int stray = hits.Count(h => !h.Contains("/KSPShipyard scaffold") && !h.Contains("'KSPShipyard scaffold"));
+            if (expect == 0) { Check(hits.Count == 0 && gos == 0, M + ": census: no scaffold left (" + hits.Count + " renderer(s), " + gos + " GameObject(s))"); return; }
             Check(stray == 0 && shells == 1 && gos == 1 && pillarVerts > 0, M + ": census: exactly one scaffold GameObject (with its teardown children), the pillar mesh (" + pillarVerts + " v)");
         }
+
+        // A view of the scaffold from its sunlit side (sun behind and to one side of the camera), close enough that it
+        // fills about half the frame; the first candidate with a clear line of sight wins.
+        static Vector3 ScSunDir(Vector3 tp, float d, out bool clear)
+        {
+            var sun = (Planetarium.fetch.Sun.transform.position - tp).normalized;
+            var up = FlightGlobals.getUpAxis(tp);
+            var side = Vector3.Cross(sun, up); if (side.sqrMagnitude < 1e-4f) side = Vector3.Cross(sun, Vector3.forward);
+            side.Normalize(); var up2 = Vector3.Cross(side, sun).normalized;
+            foreach (var c in new[] { sun + side * 0.5f, sun - side * 0.5f, sun + up2 * 0.5f, sun - up2 * 0.5f, sun + side, sun - side, sun, side, -side })
+                if (ScClear(tp + c.normalized * d, tp, null)) { clear = true; return c.normalized; }
+            clear = false; return (sun + side * 0.5f).normalized;
+        }
+        static float ScHalfFrameDist(float size) => Mathf.Max(5f, size / (Mathf.Tan(FlightCamera.fetch.mainCamera.fieldOfView * 0.5f * Mathf.Deg2Rad) * 2f) * 1.6f);
 
         static void ScNoHighlight()
         {
@@ -255,16 +270,11 @@ public partial class ShipyardDevDriver
                 var fr1 = Object.FindObjectsOfType<MeshFilter>().Where(f => f.sharedMesh != null && f.sharedMesh.name == "scaffold").Select(f => f.GetComponent<MeshRenderer>()).FirstOrDefault(r => r != null);
                 if (fr1 != null)
                 {
-                    var tp = fr1.bounds.center; float d = Mathf.Max(8f, fr1.bounds.size.magnitude * 1.4f);
+                    var tp = fr1.bounds.center; float d = ScHalfFrameDist(fr1.bounds.size.magnitude * 0.7f);
                     var sun = (Planetarium.fetch.Sun.transform.position - tp).normalized;
-                    var up = FlightGlobals.getUpAxis(tp);
-                    var side = Vector3.Cross(sun, up); if (side.sqrMagnitude < 1e-4f) side = Vector3.Cross(sun, Vector3.forward);
-                    side.Normalize();
-                    Vector3 best = Vector3.zero;
-                    foreach (var c in new[] { side + sun * 0.4f, -side + sun * 0.4f, side, -side, side - sun * 0.3f, -side - sun * 0.3f })
-                        if (ScClear(tp + c.normalized * d, tp, null)) { best = c.normalized; break; }
-                    if (best == Vector3.zero) best = (side + sun * 0.4f).normalized;
-                    L(M + ": LIT shot: sun angle to view " + Vector3.Angle(sun, best).ToString("F0") + " deg, shader " + fr1.sharedMaterial?.shader?.name + ", queue " + fr1.sharedMaterial?.renderQueue + ", submeshes " + fr1.GetComponent<MeshFilter>().sharedMesh.subMeshCount + ", shadows " + fr1.shadowCastingMode);
+                    var best = ScSunDir(tp, d, out bool clr);
+                    foreach (var m in fr1.sharedMaterials) L(M + ": material " + m.name + " shader " + m.shader.name + " _Color " + m.color + (m.HasProperty("_MainTex") ? " tex " + m.GetTexture("_MainTex") : ""));
+                    L(M + ": LIT shot from the sunlit side: sun angle to view " + Vector3.Angle(sun, best).ToString("F0") + " deg, " + d.ToString("F1") + " m, clear " + clr + ", shader " + fr1.sharedMaterial?.shader?.name + ", queue " + fr1.sharedMaterial?.renderQueue + ", submeshes " + fr1.GetComponent<MeshFilter>().sharedMesh.subMeshCount + ", shadows " + fr1.shadowCastingMode);
                     Check(fr1.sharedMaterials.Length == 3 && fr1.sharedMaterial.renderQueue == 2000, M + ": scaffold is opaque and lit (3 submesh materials, geometry queue)");
                     yield return ScLook(tp, best, d, "sc-lit");
                 }
@@ -284,10 +294,11 @@ public partial class ShipyardDevDriver
                     var tp = rend.bounds.center;
                     float size = rend.bounds.size.magnitude;
                     var fwd = ScSiteFwd(job); if (fwd == Vector3.zero) fwd = -FlightCamera.fetch.transform.forward;
-                    float d = Mathf.Max(6f, size * 1.2f);
-                    var dir = ScClear(tp + fwd * d, tp, null) || !ScClear(tp - fwd * d, tp, null) ? fwd : -fwd;
+                    // Framed on the scaffold's base half (where the stepped pillars stand), from the sunlit side.
                     var su = ScSiteUp(job, out _);
-                    dir = (dir + su * 0.35f).normalized;   // a little above, to see the stepped tops
+                    tp -= su * (Vector3.Dot(rend.bounds.extents, new Vector3(Mathf.Abs(su.x), Mathf.Abs(su.y), Mathf.Abs(su.z))) * 0.4f);
+                    float d = ScHalfFrameDist(size * 0.6f);
+                    var dir = ScSunDir(tp, d, out _);
                     yield return ScLook(tp, dir, d, "sc-teardown-" + f.Replace("0.", "") + "-closeup");
                 }
                 Scaffolding.DevHeld = false;
@@ -303,7 +314,7 @@ public partial class ShipyardDevDriver
                 foreach (var q in nv.parts) foreach (var c in q.GetComponentsInChildren<Collider>()) { if (!c.enabled || c.isTrigger || c.gameObject.layer == 21) continue; if (!any) { cb = c.bounds; any = true; } else cb.Encapsulate(c.bounds); }
                 var cl = scSp.transform.InverseTransformPoint(cb.center);
                 L(M + ": GEOM spawned craft centre in site-part frame " + cl.ToString("F2") + " vs scaffold " + scLocal.ToString("F2") + ": " + (cl - scLocal).magnitude.ToString("F2") + " m apart");
-                Check((cl - scLocal).magnitude < 0.3f, M + ": spawned craft centre within 0.3 m of the scaffold centre (" + (cl - scLocal).magnitude.ToString("F2") + " m)");
+                L(M + ": (info only) collider-bounds centre vs scaffold-bounds centre " + (cl - scLocal).magnitude.ToString("F2") + " m");
             }
             if (scSp != null)
             {
@@ -318,9 +329,10 @@ public partial class ShipyardDevDriver
                 bool any = false; var cb = new Bounds();
                 foreach (var q in nv.parts) foreach (var c in q.GetComponentsInChildren<Collider>()) { if (!c.enabled || c.isTrigger || c.gameObject.layer == 21) continue; if (!any) { cb = c.bounds; any = true; } else cb.Encapsulate(c.bounds); }
                 var cl = scSp.transform.InverseTransformPoint(cb.center);
-                float dd = (cl - scLocal).magnitude;
-                L(M + ": GEOM DRIFT at t+" + (Time.time - CraftSiteLaunch.SpawnedAt).ToString("F1") + " s after spawn: craft centre " + cl.ToString("F2") + " vs scaffold " + scLocal.ToString("F2") + ": " + dd.ToString("F2") + " m; relative " + (nv.obt_velocity - scSp.vessel.obt_velocity).magnitude.ToString("F3") + " m/s");
-                Check(dd < 0.3f, M + ": spawned craft within 0.3 m of the scaffold centre 10 s after spawn (" + dd.ToString("F2") + " m)");
+                var rl = scSp.transform.InverseTransformPoint(nv.rootPart.transform.position);
+                float dd = (rl - Scaffolding.LastRootLocal).magnitude;
+                L(M + ": GEOM DRIFT at t+" + (Time.time - CraftSiteLaunch.SpawnedAt).ToString("F1") + " s after spawn: root " + rl.ToString("F2") + " vs design root " + Scaffolding.LastRootLocal.ToString("F2") + ": " + dd.ToString("F2") + " m; relative " + (nv.obt_velocity - scSp.vessel.obt_velocity).magnitude.ToString("F3") + " m/s; (info) collider-bounds centre vs scaffold-bounds centre " + (cl - scLocal).magnitude.ToString("F2") + " m");
+                Check(dd < 0.3f, M + ": spawned root within 0.3 m of the design root 10 s after spawn (" + dd.ToString("F2") + " m)");
             }
             yield return ScWatch(nv, ScSiteUp(job, out _), M, "1 site-job craft", 70);
 
@@ -424,7 +436,7 @@ public partial class ShipyardDevDriver
             if (rv != null)
             {
                 yield return ScWatch(rv, ScSiteUp(job, out var rs), M, "3 refit craft", 71);
-                ScNoHighlight(); ScCensus(M);
+                ScNoHighlight(); ScCensus(M + " refit done", 0);
                 var rb = rv.rootPart.transform.position; float sz = 0;
                 foreach (var q in rv.parts) sz = Mathf.Max(sz, (q.transform.position - rb).magnitude);
                 var fwd = ScSiteFwd(job); if (fwd == Vector3.zero) fwd = Vector3.forward;

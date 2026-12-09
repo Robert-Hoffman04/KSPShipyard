@@ -241,11 +241,13 @@ namespace KSPShipyard
             {
                 var m = new Material(sh) { renderQueue = (int)RenderQueue.Geometry };
                 m.SetColor("_Color", new Color(c.R / 255f, c.G / 255f, c.B / 255f, 1f));
+                if (m.HasProperty("_MainTex")) m.SetTexture("_MainTex", Texture2D.whiteTexture);   // no texture: KSP shaders would sample black
+                if (m.HasProperty("_BumpMap")) m.SetTexture("_BumpMap", null);
                 if (m.HasProperty("_Shininess")) m.SetFloat("_Shininess", 0.25f);
                 if (m.HasProperty("_SpecColor")) m.SetColor("_SpecColor", new Color(0.25f, 0.25f, 0.25f, 1f));
                 return m;
             }).ToArray();
-            Log($"materials: shader {sh?.name}");
+            Log($"materials: shader {sh?.name}; " + string.Join("; ", mats.Select(m => $"_Color {m.color} props " + string.Join(",", new[] { "_MainTex", "_BumpMap", "_SpecColor", "_Shininess", "_Opacity", "_RimFalloff", "_RimColor", "_TemperatureColor", "_BurnColor" }.Where(m.HasProperty).ToArray())).ToArray()));
         }
 
         /// <summary>Per piece type, its triangle-index count in each colour group.</summary>
@@ -268,7 +270,9 @@ namespace KSPShipyard
             for (int t = 0; t < pm.Triangles.Count; t += 3)
             {
                 var l = subs[GroupOf(pm.Colors[pm.Triangles[t]])];
-                l.Add(pm.Triangles[t]); l.Add(pm.Triangles[t + 1]); l.Add(pm.Triangles[t + 2]);
+                // OBJ faces wind counter-clockwise seen from outside; Unity's front faces are clockwise, so flip the winding
+                // (unflipped, the outer faces were culled and the inner, unlit backs showed: a black scaffold).
+                l.Add(pm.Triangles[t]); l.Add(pm.Triangles[t + 2]); l.Add(pm.Triangles[t + 1]);
             }
             mesh.Clear();
             mesh.indexFormat = pm.Vertices.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
