@@ -621,3 +621,35 @@ Design:
 - **On launch:** the original vessel is consumed into the new craft. Its crew stay aboard in their seats and its resources
   stay. Its already-built parts count toward cost only as a difference, like a refit (§14/§17), so they are free.
 - **Before launch:** leaving the editor without launching leaves the original vessel unchanged (as in §18).
+
+## 20. Construction scaffolding (approved by the user, 2026-12-08)
+
+> "When building at a remote pad, it uses the construction time. During that time nothing renders. Instead I would like to
+> create a system that draws some kind of adaptive scaffolding over the area. Something that can roughly approximate the
+> shape of the desired vehicle."
+
+- **When:** while a remote-site construction job is waiting for its construction time to pass, scaffolding stands where the
+  craft will appear, in the craft's final pose. It is drawn whenever the site is loaded in flight.
+- **Shape (voxel shell):** the design's part colliders are split into cubic cells of about 1–2 m. Every occupied cell gets
+  scaffold. The result is a blocky outline of the vehicle: stack, side boosters, wings.
+- **Look (frame lattice):** thin metal tubes on the cell edges, with diagonal braces, in construction grey/yellow. It is
+  see-through so the site stays readable. Shared edges are drawn once.
+- **Progress:** static. The full scaffold appears when the job starts and stays unchanged until completion.
+- **Completion:** when the craft actually loads in, the scaffold is taken down from the top downward in a short animation,
+  revealing the craft.
+- **Visual only:** it has no colliders, mass or physics effect, and is not saved as parts. It is rebuilt from the job's
+  design whenever the site loads, and removed when the job is cancelled.
+
+### 20.1 Construction time at craft sites (approved by the user, 2026-12-08)
+
+> "Craft-sites SHOULD have been using the built time to start with. Also this version should disable port building in
+> general. Stock Kerbin sites should not use the build-time though"
+
+- **Craft-site launches take construction time:** launching at a §16 craft site charges the cost as now, then runs a §9.3
+  job (work-hours, engineers at the site's vessel). The scaffold stands while it runs; the craft spawns at the site when
+  the work is done, then the scaffold comes down.
+- **Refits at craft sites:** take construction time only for the added work (parts added or changed). The original vessel
+  is taken away when the refit launches (it is being rebuilt); only the scaffold, covering the new shape, stands while the
+  work runs. Cancelling the job brings the original back unchanged. (User correction, 2026-12-08.)
+- **Stock Kerbin sites stay instant:** the stock launch pad, runway and other stock launch sites launch straight away.
+- **Port building is removed:** the §10 docking-port route (Design craft here / Begin on a build port) is no longer offered.

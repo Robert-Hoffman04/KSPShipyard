@@ -1,0 +1,302 @@
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using KSPShipyard;
+using UnityEngine;
+
+// Flag "shipyard-dev-scaffold" (PLAN §20/§20.1) on a fresh copy of saves/ManualTest: stock pad launch is instant; at the dock
+// a site launch becomes a job with a scaffold; cancel removes it and refunds; a second launch is completed and its teardown
+// frozen at 50 % for a shot; then the new craft is refitted at the dock through the altimeter's nearest-site route (a leaf
+// part removed, so a refund), and that refit is cancelled: the refund is taken back and the original stays.
+public partial class ShipyardDevDriver
+{
+    partial class Runner
+    {
+        static ShipyardJob ScJob() => ShipyardScenario.Instance?.Jobs.FirstOrDefault(j => j.SiteJob);
+        static bool ScBaseline() => typeof(SiteRefit).GetField("Baseline", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null) != null;
+
+        IEnumerator ScUntil(System.Func<bool> c, float max, string what)
+        {
+            for (float t = Time.realtimeSinceStartup; !c() && Time.realtimeSinceStartup - t < max;) yield return new WaitForSeconds(0.25f);
+            if (!c()) L("SC: timed out waiting for " + what);
+        }
+
+        // A still shot from a fixed pose: the flight camera's own update is paused so it cannot pull back to its target.
+        IEnumerator ScLook(Vector3 target, Vector3 fromDir, float dist, string shot)
+        {
+            var fc = FlightCamera.fetch;
+            fc.DeactivateUpdate();
+            for (int i = 0; i < 30; i++)
+            {
+                fc.transform.position = target + fromDir.normalized * dist;
+                fc.transform.LookAt(target, FlightGlobals.getUpAxis(target));
+                yield return null;
+            }
+            Shot(shot); yield return Wait(1.5f, "shot");
+            fc.ActivateUpdate();
+        }
+
+        // The site frame's up (the craft's editor up) of the job's site part.
+        static Vector3 ScSiteUp(ShipyardJob job, out Vessel site)
+        {
+            Locate(job, out site);
+            var sp = site?.parts.FirstOrDefault(x => x.persistentId == job.PortPartPersistentId);
+            if (sp == null) return Vector3.zero;
+            ModuleBuildPad.SiteFrameOf(sp, out _, out var fr);
+            return (sp.transform.rotation * fr) * Vector3.up;
+        }
+
+        // The site frame's forward: the dock's open axis.
+        static Vector3 ScSiteFwd(ShipyardJob job)
+        {
+            Locate(job, out var site);
+            var sp = site?.parts.FirstOrDefault(x => x.persistentId == job.PortPartPersistentId);
+            if (sp == null) return Vector3.zero;
+            ModuleBuildPad.SiteFrameOf(sp, out _, out var fr);
+            return (sp.transform.rotation * fr) * Vector3.forward;
+        }
+
+        static void ScNoHighlight()
+        {
+            foreach (var v in FlightGlobals.VesselsLoaded) foreach (var p in v.parts) { p.SetHighlight(false, false); p.SetHighlightDefault(); p.SetHighlightType(global::Part.HighlightType.Disabled); }
+        }
+
+        // Is the line of sight from cam to target clear of colliders other than those of the given vessel?
+        static bool ScClear(Vector3 cam, Vector3 target, Vessel except)
+        {
+            var d = target - cam;
+            foreach (var h in Physics.RaycastAll(cam, d.normalized, d.magnitude * 0.85f, ~0, QueryTriggerInteraction.Ignore))
+            {
+                var hp = h.collider.GetComponentInParent<global::Part>();
+                if (hp != null && (except == null || hp.vessel != except)) return false;
+            }
+            return true;
+        }
+
+        IEnumerator ScWatch(Vessel v, Vector3 up, string M, string what, int parts)
+        {
+            int pc0 = v.parts.Count;
+            for (float t = 0; t < 10; t += 1f) yield return Wait(1, "watch 10 s");
+            float ang = Vector3.Angle(v.rootPart.transform.up, up);
+            var br = CraftSiteLaunch.Events.Where(e => e.Contains("joint broke")).ToList();
+            L(M + ": " + what + " after 10 s: parts " + pc0 + " -> " + v.parts.Count + ", root up vs site frame up " + ang.ToString("F1") + ", joints broke " + br.Count + "; autostrut releases " + CraftSiteLaunch.Events.Count(e => e.Contains("autostrut released")));
+            Check(pc0 == parts && v.parts.Count == parts && ang < 20 && br.Count == 0, M + ": " + what + " intact (" + parts + " parts, upright in the site frame, no broken joints in 10 s)");
+        }
+
+        IEnumerator ScDockLaunch(string M, string tag)
+        {
+            var dock = CraftSites.All().FirstOrDefault(x => x.Display.StartsWith("Kerbin Ship Yard") && x.Editor == "VAB");
+            yield return StOpen(Object.FindObjectOfType<VehicleAssemblyBuilding>(), M + " VAB dock");
+            if (aiTimedOut) yield break;
+            dock = CraftSites.All().FirstOrDefault(x => x.Display.StartsWith("Kerbin Ship Yard") && x.Editor == "VAB");
+            yield return StPick(M, dock.Name, tag + "-site");
+            yield return LtLoadDialog(M, tag + "-load", "Kerbal X");
+            yield return Wait(3, "craft");
+            yield return AiCloseDialogs(M);
+            yield return SlLaunchClick(M);
+            yield return StWaitScene(GameScenes.FLIGHT, tag + " launch");
+            yield return ScUntil(() => ScJob() != null && Scaffolding.Events.Any(e => e.Contains("collider(s) ->")), 40, "job + scaffold");
+        }
+
+        IEnumerator ScaffoldTest()
+        {
+            const string M = "SC";
+            yield return new WaitForSeconds(5);
+            string root = KSPUtil.ApplicationRootPath, src = Path.Combine(root, "saves/ManualTest"), dst = Path.Combine(root, "saves/" + StSave);
+            if (Directory.Exists(dst)) Directory.Delete(dst, true);
+            foreach (var f in Directory.GetFiles(src, "*", SearchOption.AllDirectories)) { var d = Path.Combine(dst, f.Substring(src.Length + 1)); Directory.CreateDirectory(Path.GetDirectoryName(d)); File.Copy(f, d); }
+            var sfsPath = Path.Combine(dst, "persistent.sfs");
+            var sfs = ConfigNode.Load(sfsPath);
+            var game = sfs.GetNode("GAME");
+            var fs = game.GetNode("FLIGHTSTATE");
+            foreach (var vn in fs.GetNodes("VESSEL"))
+            {
+                if (vn.GetValue("name") == "Kerbin Ship Yard - Alpha") SlFill(vn.GetNodes("PART")[0]);
+                if (vn.GetValue("landedAt") == "LaunchPad") { fs.RemoveNode(vn); L(M + ": removed '" + vn.GetValue("name") + "' from the LaunchPad in the copy"); }
+            }
+            sfs.Save(sfsPath);
+            var g = GamePersistence.LoadGame("persistent", StSave, true, false);
+            HighLogic.SaveFolder = StSave; HighLogic.CurrentGame = g; g.Start();
+            { var nk = g.CrewRoster.GetNewKerbal(ProtoCrewMember.KerbalType.Crew); nk.rosterStatus = ProtoCrewMember.RosterStatus.Available; L(M + ": added available kerbal " + nk.name + " to the roster"); }
+            yield return StWaitScene(GameScenes.SPACECENTER, "start");
+            if (aiTimedOut) yield break;
+            ImmersiveEditor.Enabled = true; stockEditorVisit = true;
+            yield return Wait(3, "ksc");
+
+            // ---- 4. stock pad: instant, no job.
+            Step(M + " stock");
+            yield return StOpen(Object.FindObjectOfType<VehicleAssemblyBuilding>(), M + " VAB stock");
+            if (aiTimedOut) yield break;
+            if (CraftSites.IsSite(EditorLogic.fetch.launchSiteName)) { var ls = typeof(EditorLogic).GetMethod("setLaunchSite", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null, new[] { typeof(string) }, null); ls?.Invoke(EditorLogic.fetch, new object[] { "LaunchPad" }); }
+            yield return LtLoadDialog(M, "sc-stock-load");
+            yield return Wait(2, "craft"); yield return AiCloseDialogs(M);
+            float t0 = Time.realtimeSinceStartup;
+            yield return SlLaunchClick(M);
+            yield return StWaitScene(GameScenes.FLIGHT, "stock");
+            yield return ScUntil(() => FlightGlobals.ActiveVessel != null && !FlightGlobals.ActiveVessel.packed, 30, "stock vessel");
+            var sv = FlightGlobals.ActiveVessel;
+            L(M + ": stock launch '" + sv?.vesselName + "' at '" + sv?.landedAt + "' in " + (Time.realtimeSinceStartup - t0).ToString("F1") + " s; site jobs " + (ScJob() != null));
+            Check(sv != null && sv.landedAt.Contains("LaunchPad") && ScJob() == null && CraftSiteLaunch.Events.Count == 0, M + ": 4 stock pad launch is instant (no job)");
+            Shot("sc-stock"); yield return Wait(1, "shot");
+            sv.Die(); yield return Wait(1, "die");
+            yield return StToKsc();
+
+            // ---- 2. dock launch -> job + scaffold; cancel.
+            Step(M + " cancel");
+            yield return ScDockLaunch(M, "sc-c1");
+            var job = ScJob();
+            Check(job != null, M + ": dock launch made a site job (" + job?.Describe() + ")");
+            if (job == null) yield break;
+            Locate(job, out var site);
+            yield return Wait(3, "scaffold shows");
+            var before = SlHave(site);
+            Shot("sc-cancel-before"); yield return Wait(1, "shot");
+            ShipyardScenario.Instance.DoCancel(job);
+            yield return ScUntil(() => Scaffolding.Events.Any(e => e.Contains("cancelled")), 10, "scaffold removed");
+            var after = SlHave(site);
+            L(M + ": cancel: site before " + SlStr(before) + " after " + SlStr(after) + "; scaffold events " + string.Join(" | ", Scaffolding.Events.ToArray()));
+            Check(ScJob() == null && Scaffolding.Events.Any(e => e.Contains("cancelled")) && after.TryGetValue("Ore", out double oa) && oa > before["Ore"] + 1, M + ": 2 cancel removed the scaffold and refunded Ore");
+            Shot("sc-cancel-after"); yield return Wait(1, "shot");
+            yield return StToKsc();
+
+            // ---- 1. launch again, complete; teardown frozen at 50 %.
+            Step(M + " teardown");
+            Scaffolding.Events.Clear(); CraftSiteLaunch.Events.Clear(); CraftSiteLaunch.Spawned = null;
+            yield return ScDockLaunch(M, "sc-t1");
+            job = ScJob();
+            if (job == null) { Check(false, M + ": second job"); yield break; }
+            yield return Wait(3, "scaffold");
+            Scaffolding.DevFreezeHalf = true;
+            job.WorkDone = job.WorkRequired;
+            yield return ScUntil(() => Scaffolding.Events.Contains("frozen"), 40, "frozen");
+            Check(Scaffolding.Events.Contains("frozen"), M + ": 1 teardown frozen at 50 %");
+            Shot("sc-teardown-50"); yield return Wait(1.5f, "shot");
+            // Close-up of the half-removed lattice: the scaffold's craft root (its transform), seen from outside the station
+            // (from the site's CoM through the scaffold, and a little above in the site frame) at 1.5x the scaffold's size.
+            var rend = Object.FindObjectsOfType<MeshFilter>().Where(f => f.sharedMesh != null && f.sharedMesh.name == "scaffold").Select(f => f.GetComponent<MeshRenderer>()).FirstOrDefault(r => r != null);
+            if (rend != null)
+            {
+                // Pivot on the shell's world bounds centre, along the dock's open axis (site frame forward) at 1.2x its size.
+                ScNoHighlight();
+                var tp = rend.bounds.center;
+                float size = rend.bounds.size.magnitude;
+                var fwd = ScSiteFwd(job); if (fwd == Vector3.zero) fwd = -FlightCamera.fetch.transform.forward;
+                float d = Mathf.Max(6f, size * 1.2f);
+                var dir = ScClear(tp + fwd * d, tp, null) || !ScClear(tp - fwd * d, tp, null) ? fwd : -fwd;
+                L(M + ": close-up of shell bounds centre " + tp + " size " + size.ToString("F1") + " m from " + d.ToString("F1") + " m along " + (dir == fwd ? "+" : "-") + "site forward; clear +" + ScClear(tp + fwd * d, tp, null) + " -" + ScClear(tp - fwd * d, tp, null));
+                yield return ScLook(tp, dir, d, "sc-teardown-50-closeup");
+            }
+            else L(M + ": no shell renderer for the close-up");
+            Scaffolding.DevFreezeHalf = false;
+            yield return ScUntil(() => Scaffolding.Events.Contains("teardown done") && CraftSiteLaunch.Spawned != null, 30, "teardown done");
+            var nv = CraftSiteLaunch.Spawned;
+            Check(nv != null && Scaffolding.Events.Contains("teardown done"), M + ": 1 craft spawned, teardown done");
+            if (nv == null) yield break;
+            yield return ScWatch(nv, ScSiteUp(job, out _), M, "1 site-job craft", 70);
+
+            // ---- 3. refit at the dock through the nearest-site route.
+            Step(M + " refit");
+            FlightGlobals.SetActiveVessel(nv); yield return Wait(2, "active");
+            // The site has no kerbals, so the new craft spawned empty: seat one so the refit has crew to carry over.
+            if (nv.GetCrewCount() == 0)
+            {
+                var cap = nv.parts.FirstOrDefault(p => p.CrewCapacity > 0);
+                var k = HighLogic.CurrentGame.CrewRoster.Crew.FirstOrDefault(c => c.rosterStatus == ProtoCrewMember.RosterStatus.Available);
+                if (k == null) { k = HighLogic.CurrentGame.CrewRoster.GetNewKerbal(ProtoCrewMember.KerbalType.Crew); k.rosterStatus = ProtoCrewMember.RosterStatus.Available; L(M + ": roster had no available kerbal; hired " + k.name); }
+                if (cap != null && k != null) { cap.AddCrewmember(k); k.rosterStatus = ProtoCrewMember.RosterStatus.Assigned; nv.CrewListSetDirty(); GameEvents.onVesselCrewWasModified.Fire(nv); }
+                L(M + ": seated " + k?.name + " in " + cap?.partInfo.name);
+                yield return Wait(1, "seated");
+            }
+            var crew0 = nv.GetVesselCrew().Select(c => c.name).ToList(); uint pid0 = nv.persistentId;
+            var nr = typeof(ShipyardScenario).Assembly.GetType("KSPShipyard.NearestRefit");
+            var target = nr.GetMethod("Find", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new object[] { nv });
+            Check(target != null, M + ": nearest site found for the refit");
+            if (target == null) yield break;
+            nr.GetMethod("Go", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new[] { target });
+            yield return StWaitScene(GameScenes.EDITOR, "refit editor");
+            yield return ScUntil(() => EditorLogic.fetch != null && EditorLogic.fetch.ship != null && EditorLogic.fetch.ship.parts.Count > 0 && ScBaseline(), 60, "refit editor loaded + baseline");
+            Check(ScBaseline(), M + ": refit editor loaded and cost baseline taken");
+            if (!ScBaseline()) yield break;
+            yield return Wait(1, "settle");
+            var el = EditorLogic.fetch;
+            // Any free stack node on the ship takes the battery.
+            Part host = null; string hostNode = null;
+            foreach (var p in el.ship.parts) { var fn = p.attachNodes.FirstOrDefault(n => n.attachedPart == null && n.nodeType == AttachNode.NodeType.Stack); if (fn != null) { host = p; hostNode = fn.id; break; } }
+            L(M + ": refit in editor: " + el.ship.parts.Count + " parts; adding a battery on " + host?.partInfo.name + " node " + hostNode);
+            int n0 = el.ship.parts.Count;
+            if (host != null) AttachStack(host, "batteryBankMini", hostNode);
+            yield return Wait(2, "modified");
+            Check(el.ship.parts.Count == n0 + 1, M + ": battery added in the refit editor");
+            Shot("sc-refit-editor"); yield return Wait(1, "shot");
+            CraftSiteLaunch.Events.Clear(); CraftSiteLaunch.Spawned = null; Scaffolding.Events.Clear();
+            yield return SlLaunchClick(M);
+            yield return StWaitScene(GameScenes.FLIGHT, "refit launch");
+            yield return ScUntil(() => ScJob() != null || CraftSiteLaunch.Spawned != null, 40, "refit job");
+            L(M + ": refit events " + string.Join(" | ", CraftSiteLaunch.Events.ToArray()));
+            job = ScJob();
+            Check(CraftSiteLaunch.Events.Any(e => e.Contains("(1 of ")) && job != null && job.WorkRequired > 0, M + ": 3 refit work counts only the added part (1 of N, work " + job?.WorkRequired.ToString("F2") + " h)");
+            if (job == null) yield break;
+            yield return ScUntil(() => FlightGlobals.ready && !FlightGlobals.Vessels.Any(v => v.persistentId == pid0), 30, "original held");
+            Check(!FlightGlobals.Vessels.Any(v => v.persistentId == pid0) && job.SiteData.HasNode("HELD_ORIGINAL"), M + ": 3 original gone (held in the job) while the refit job runs; scaffold " + Scaffolding.Events.Count + " event(s)");
+            Shot("sc-refit-running"); yield return Wait(1, "shot");
+            string jobId = job.Id;
+            GamePersistence.SaveGame("sc-precancel", HighLogic.SaveFolder, SaveMode.OVERWRITE);
+            yield return Wait(1, "saved");
+            Locate(job, out site);
+            var b2 = SlHave(site);
+            var refunded = new Dictionary<string, double>(job.Refunded);
+            L(M + ": refit job refunded [" + SlStr(refunded) + "]");
+            ShipyardScenario.Instance.DoCancel(job);
+            yield return ScUntil(() => ScJob() == null, 10, "cancel");
+            yield return Wait(1, "cancel settles");
+            Locate(job, out site);
+            var a2 = SlHave(site ?? FlightGlobals.Vessels.FirstOrDefault(v => v.persistentId == job.VesselPersistentId));
+            L(M + ": refit cancel: site before " + SlStr(b2) + " after " + SlStr(a2));
+            bool tookBack = refunded.All(kv => (b2.TryGetValue(kv.Key, out double bb) ? bb : 0) - (a2.TryGetValue(kv.Key, out double aa) ? aa : 0) > kv.Value - 1e-3);
+            yield return ScUntil(() => FlightGlobals.Vessels.Any(v => v.persistentId == pid0 && v.loaded && !v.packed), 30, "original restored");
+            var origAfter = FlightGlobals.Vessels.FirstOrDefault(v => v.persistentId == pid0);
+            if (origAfter != null) { var bu = (origAfter.rootPart.transform.position - origAfter.mainBody.position).normalized; L(M + ": restored original crew " + string.Join(", ", origAfter.GetVesselCrew().Select(c => c.name).ToArray()) + " root up angle " + Vector3.Angle(origAfter.rootPart.transform.up, bu).ToString("F1") + " situation " + origAfter.situation); }
+            Check(origAfter != null && crew0.All(c => origAfter.GetVesselCrew().Any(x => x.name == c)), M + ": 3 cancel restores the original's crew");
+            Check(ScJob() == null && origAfter != null && origAfter.parts.Count == nv.parts.Count && tookBack, M + ": 3 refit cancel: job gone, refund taken back (" + refunded.Count + " res), original intact (" + origAfter?.parts.Count + " parts)");
+            Shot("sc-refit-cancel"); yield return Wait(1, "shot");
+
+            // Back to the save before the cancel; complete the job there.
+            var g2 = GamePersistence.LoadGame("sc-precancel", HighLogic.SaveFolder, true, false);
+            int ai = g2.flightState.protoVessels.FindIndex(pv => pv.persistentId == job.VesselPersistentId);   // the site: the original is held in the job
+            FlightDriver.StartAndFocusVessel(g2, ai < 0 ? 0 : ai);
+            yield return ScUntil(() => HighLogic.LoadedScene == GameScenes.FLIGHT && FlightGlobals.ready && ScJob() != null && ScJob().Id == jobId, 60, "reloaded with the job");
+            job = ScJob();
+            Check(job != null, M + ": quickload to the pre-cancel save restores the refit job");
+            if (job == null) yield break;
+            yield return Wait(3, "settle");
+            CraftSiteLaunch.Spawned = null;
+            job.WorkDone = job.WorkRequired;
+            yield return ScUntil(() => CraftSiteLaunch.Spawned != null && !FlightGlobals.Vessels.Any(v => v.persistentId == pid0), 60, "refit spawn");
+            yield return Wait(3, "crew moves");
+            var rv = CraftSiteLaunch.Spawned;
+            var crew1 = rv != null ? rv.GetVesselCrew().Select(c => c.name).ToList() : new List<string>();
+            if (rv != null) { FlightGlobals.SetActiveVessel(rv); yield return ScUntil(() => rv.loaded && !rv.packed, 20, "new craft unpacked"); crew1 = rv.GetVesselCrew().Select(c => c.name).ToList(); }
+            L(M + ": refit completed; parts " + rv?.parts.Count + "; crew " + string.Join(", ", crew0.ToArray()) + " -> " + string.Join(", ", crew1.ToArray()) + "; original present " + FlightGlobals.Vessels.Any(v => v.persistentId == pid0));
+            Check(rv != null && crew0.Count > 0 && crew0.All(crew1.Contains) && !FlightGlobals.Vessels.Any(v => v.persistentId == pid0), M + ": 3 refit replaced the original, crew in the new craft (" + string.Join(", ", crew1.ToArray()) + ")");
+            if (rv != null)
+            {
+                yield return ScWatch(rv, ScSiteUp(job, out var rs), M, "3 refit craft", 71);
+                ScNoHighlight();
+                var rb = rv.rootPart.transform.position; float sz = 0;
+                foreach (var q in rv.parts) sz = Mathf.Max(sz, (q.transform.position - rb).magnitude);
+                var fwd = ScSiteFwd(job); if (fwd == Vector3.zero) fwd = Vector3.forward;
+                float d = Mathf.Max(10f, sz * 3f);
+                bool cp = ScClear(rv.CoM + fwd * d, rv.CoM, rv), cm = ScClear(rv.CoM - fwd * d, rv.CoM, rv);
+                var dir = cp || !cm ? fwd : -fwd;
+                L(M + ": refit-done shot along " + (dir == fwd ? "+" : "-") + "site forward from " + d.ToString("F1") + " m; clear +" + cp + " -" + cm);
+                yield return ScLook(rv.CoM, dir, d, "sc-refit-done");
+            }
+            else { Shot("sc-refit-done"); yield return Wait(1, "shot"); }
+            L("SC: end");
+        }
+
+        static void Locate(ShipyardJob job, out Vessel v) => ShipyardScenario.Locate(job, out v, out _, out _);
+    }
+}

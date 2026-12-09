@@ -37,6 +37,27 @@ namespace KSPShipyard
         private GameObject arrow;
         private float nextCheck, nextLabel;
 
+        /// <summary>PLAN §20.1: a craft-site launch under construction here: its status, and Cancel (refunds as §9.2).</summary>
+        [KSPField(guiActive = false, guiActiveUnfocused = true, unfocusedRange = 200f, guiName = "#KSPShipyard_Construction")]
+        public string jobStatus = "";
+
+        public ShipyardJob Job => ShipyardScenario.Instance?.Jobs.FirstOrDefault(j => j.SiteJob && j.PortPartPersistentId == part.persistentId);
+
+        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiActiveUnfocused = true, externalToEVAOnly = false, unfocusedRange = 200f, guiName = "#KSPShipyard_CancelConstruction", active = false)]
+        public void CancelConstruction()
+        {
+            var j = Job;
+            if (j != null) ShipyardScenario.Instance.RequestCancel(j);
+        }
+
+        private void UpdateJob()
+        {
+            var j = HighLogic.LoadedSceneIsFlight ? Job : null;
+            Fields[nameof(jobStatus)].guiActive = j != null;
+            if (j != null) jobStatus = j.ShipName + ": " + ShipyardScenario.ProgressText(j) + ", " + ShipyardScenario.TimeLeftText(j);
+            Events[nameof(CancelConstruction)].active = j != null && j.State != JobState.Ready;
+        }
+
         public string SiteName => CraftSites.Prefix + vessel.persistentId + ":" + part.persistentId;
 
         [KSPEvent(guiActive = true, guiActiveUncommand = true, guiActiveUnfocused = true, externalToEVAOnly = false, unfocusedRange = 200f, guiActiveEditor = true, guiName = "#KSPShipyard_SiteEnabled")]
@@ -134,7 +155,7 @@ namespace KSPShipyard
         private void Update()
         {
             UpdateArrow();
-            if (HighLogic.LoadedSceneIsFlight && Time.time >= nextLabel) { nextLabel = Time.time + 0.5f; UpdateEditorLabel(); }
+            if (HighLogic.LoadedSceneIsFlight && Time.time >= nextLabel) { nextLabel = Time.time + 0.5f; UpdateEditorLabel(); UpdateJob(); }
             if (!HighLogic.LoadedSceneIsFlight || vessel == null || !vessel.loaded || Time.time < nextCheck) return;
             nextCheck = Time.time + 3f;
             Check();

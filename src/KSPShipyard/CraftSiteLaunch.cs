@@ -31,6 +31,80 @@ namespace KSPShipyard
             /// <summary>PLAN §18: the refit vessel's own crew, seated in the new craft (not taken from the site).</summary>
             internal List<DesignCrew.Seat> OwnSeats = new List<DesignCrew.Seat>();
             internal List<DesignCrew.Seat> Seats = new List<DesignCrew.Seat>();
+            /// <summary>PLAN §20.1: the work of this launch, and the refitted vessel replaced at completion (0: none).</summary>
+            public double Work, DryMass;
+            public int PartCount;
+            public uint RefitPid;
+            /// <summary>Set when spawning a completed job (already charged).</summary>
+            public ShipyardJob Job;
+
+            public ConfigNode ToNode()
+            {
+                var n = new ConfigNode("SITE_LAUNCH");
+                n.AddValue("site", Site); n.AddValue("siteDisplay", SiteDisplay);
+                n.AddValue("floorY", FloorY.ToString("R", CultureInfo.InvariantCulture));
+                n.AddValue("landed", Landed); n.AddValue("refitPid", RefitPid);
+                void S(string name, List<DesignCrew.Seat> l) { foreach (var x in l) { var c = n.AddNode(name); c.AddValue("craftId", x.CraftId); c.AddValue("index", x.Index); c.AddValue("name", x.Name); } }
+                S("SEAT", Seats); S("OWN_SEAT", OwnSeats);
+                return n;
+            }
+
+            public static Pending FromJob(ShipyardJob j)
+            {
+                var n = j.SiteData;
+                var p = new Pending { Job = j, Site = n.GetValue("site"), SiteDisplay = n.GetValue("siteDisplay") ?? "", ShipName = j.ShipName,
+                    VesselPid = j.VesselPersistentId, PartPid = j.PortPartPersistentId, Craft = j.Design };
+                float.TryParse(n.GetValue("floorY"), NumberStyles.Float, CultureInfo.InvariantCulture, out p.FloorY);
+                bool.TryParse(n.GetValue("landed"), out p.Landed);
+                uint.TryParse(n.GetValue("refitPid"), out p.RefitPid);
+                List<DesignCrew.Seat> S(string name) => n.GetNodes(name).Select(c =>
+                {
+                    uint.TryParse(c.GetValue("craftId"), out uint id); int.TryParse(c.GetValue("index"), out int i);
+                    return new DesignCrew.Seat { CraftId = id, Index = i, Name = c.GetValue("name") };
+                }).ToList();
+                p.Seats = S("SEAT"); p.OwnSeats = S("OWN_SEAT");
+                return p;
+            }
+        }
+
+        public static bool Busy { get; private set; }
+
+        /// <summary>A cancelled refit job: its held original goes back into the world as it was (pose, orbit, crew, resources).</summary>
+        internal static void RestoreHeld(ShipyardJob job)
+        {
+            var n = job.SiteData?.GetNode("HELD_ORIGINAL");
+            if (n == null) return;
+            var fs = HighLogic.CurrentGame.flightState;
+            var pv = new ProtoVessel(n, HighLogic.CurrentGame);
+            fs.protoVessels.Add(pv);
+            if (HighLogic.LoadedSceneIsFlight) pv.Load(fs);
+            job.SiteData.RemoveNode("HELD_ORIGINAL");
+            Log($"refit cancelled: '{pv.vesselName}' restored ({pv.protoPartSnapshots.Count} parts, crew {string.Join(", ", pv.GetVesselCrew().Select(c => c.name).ToArray())})");
+        }
+
+        /// <summary>PLAN §20.1: a completed site job's craft spawns at the site (the job was charged at launch).</summary>
+        internal static IEnumerator SpawnJob(ShipyardJob job)
+        {
+            Busy = true;
+            var p = Pending.FromJob(job);
+            var e = Spawn(p);
+            while (true)
+            {
+                bool more;
+                try { more = e.MoveNext(); }
+                catch (System.Exception ex) { Debug.LogError($"[{ShipyardVersion.Name}] site job spawn failed: {ex}"); more = false; }
+                if (!more) break;
+                yield return e.Current;
+            }
+            Busy = false;
+            var sc = ShipyardScenario.Instance;
+            if (Spawned != null && sc != null)
+            {
+                sc.Jobs.Remove(job);
+                Scaffolding.OnSpawned(job);
+                Log($"site job {job.Id} done: '{job.ShipName}' spawned");
+            }
+            else { job.Held = true; Log($"site job {job.Id}: not spawned; retried the next time the site loads"); }
         }
 
         public static Pending Current;
@@ -158,7 +232,14 @@ namespace KSPShipyard
                 FloorY = EditorStockFloor.Y,
                 Landed = landed, Cost = cost.Total, Seats = seats, OwnSeats = ownSeats, Refund = refund,
             };
-            SiteRefit.BeforeCraftSiteLaunch(site.Name);
+            // PLAN §20.1: the launch becomes a construction job. A refit's work counts only the added or changed parts; the
+            // original vessel stays as it is until the job completes (then it is replaced, see Spawn).
+            var changed = refit ? parts.Where(q => !SiteRefit.BaselineMass.TryGetValue(q.craftID, out float m0) || System.Math.Abs(q.mass - DesignSession.CrewMass(q) - m0) > 1e-5f).ToList() : parts;
+            var workCost = refit ? DesignSession.ComputeCost(changed, new ConstructionContext()) : cost;
+            Current.Work = changed.Count == 0 ? 0 : workCost.WorkHours;
+            Current.DryMass = cost.DryMass; Current.PartCount = parts.Count;
+            if (refit && SiteRefit.Nearest) { Current.RefitPid = SiteRefit.VesselPid; SiteRefit.Clear(); }
+            Log($"work {Current.Work:F1} h ({changed.Count} of {parts.Count} part(s) to build){(Current.RefitPid != 0 ? $", replaces vessel {Current.RefitPid} at completion" : "")}");
             NearbyCraft.BeforeCraftSiteLaunch(el);
             int idx = HighLogic.CurrentGame.flightState.protoVessels.IndexOf(site.Vessel);
             Log($"flight on '{site.Display}' (vessel {idx}), floor y {Current.FloorY:F2}, {(Current.Landed ? "landed" : "orbital")}");
@@ -195,12 +276,15 @@ namespace KSPShipyard
             var sitePart = site.parts.FirstOrDefault(x => x.persistentId == p.PartPid);
             if (sitePart == null) { Fail(p, "the site part is gone"); yield break; }
 
+            Dictionary<string, double> taken = null;
+            if (p.Job == null)
+            {
             // The cost, vessel-wide and all or nothing (as a shipyard job is charged, PLAN §9.2).
             var have = new Dictionary<string, double>();
             foreach (var q in site.parts) foreach (var r in q.Resources) { have.TryGetValue(r.resourceName, out double h); have[r.resourceName] = h + r.amount; }
             var shortBy = p.Cost.Where(kv => kv.Value > (have.TryGetValue(kv.Key, out double h) ? h : 0) + JobRules.AmountEpsilon).Select(kv => kv.Key).ToList();
             if (shortBy.Count > 0) { Fail(p, "not enough " + string.Join(", ", shortBy.Select(ShipyardApp.ResName).ToArray())); yield break; }
-            var taken = new Dictionary<string, double>();
+            taken = new Dictionary<string, double>();
             foreach (var kv in p.Cost)
             {
                 double left = kv.Value;
@@ -228,6 +312,61 @@ namespace KSPShipyard
             }
             if (p.Refund.Count > 0) Log($"refunded to '{site.vesselName}': {Amounts(refunded)}; no room for {Amounts(lost)}");
             if (lost.Count > 0) Msg(Loc.T("#KSPShipyard_LostNoStorage", Amounts(lost)));
+
+            // PLAN §20.1: charged; the craft is built over the construction time (§9.3) and spawns when the job completes.
+            double ut = Planetarium.GetUniversalTime();
+            var job = new ShipyardJob
+            {
+                State = JobState.Running, SiteJob = true, SiteData = p.ToNode(),
+                VesselPersistentId = site.persistentId, PortPartPersistentId = sitePart.persistentId, PortNodeId = "",
+                ShipName = p.ShipName, Design = p.Craft, Cost = new Dictionary<string, double>(p.Cost), Ledger = taken,
+                WorkRequired = p.Work, DryMass = p.DryMass, PartCount = p.PartCount, CreatedUT = ut, LastUT = ut,
+                Refunded = refunded, // a refit's refund paid now; Cancel takes it back (the original stays)
+            };
+            ShipyardScenario.Instance.AddJob(job);
+            Log($"construction job {job.Id} started at '{p.SiteDisplay}': {p.Work:F1} work-hours");
+            // A refit's original is being rebuilt: it leaves the world now and is held, crew aboard, in the job (saved with it);
+            // Cancel puts it back (HeldOriginal), completion spawns the new craft and seats its own crew.
+            if (p.RefitPid != 0)
+            {
+                var orig = FlightGlobals.Vessels.FirstOrDefault(v => v != null && v.persistentId == p.RefitPid);
+                if (orig != null)
+                {
+                    if (FlightGlobals.ActiveVessel == orig) { FlightGlobals.ForceSetActiveVessel(site); yield return null; yield return new WaitForFixedUpdate(); }
+                    var held = job.SiteData.AddNode("HELD_ORIGINAL");
+                    orig.BackupVessel().Save(held);
+                    var crew = new List<ProtoCrewMember>();
+                    if (orig.loaded) foreach (var q in orig.parts.ToList()) foreach (var c in q.protoModuleCrew.ToList()) { q.RemoveCrewmember(c); crew.Add(c); }
+                    else foreach (var pp in orig.protoVessel.protoPartSnapshots) foreach (var c in pp.protoModuleCrew.ToList()) { pp.RemoveCrew(c); crew.Add(c); }
+                    foreach (var c in crew) c.rosterStatus = ProtoCrewMember.RosterStatus.Assigned;   // held with the vessel, not hireable
+                    Log($"refit: '{orig.vesselName}' held in job {job.Id} while it is rebuilt (crew {string.Join(", ", crew.Select(c => c.name).ToArray())})");
+                    orig.Die();
+                }
+            }
+            ScreenMessages.PostScreenMessage(Loc.T("#KSPShipyard_SiteLaunchCharged", p.SiteDisplay, Amounts(taken)), 6f, ScreenMessageStyle.UPPER_CENTER);
+            yield break;
+            }
+
+            // An old save's refit job without a held original: the original is still in the world and is replaced now
+            // (the original being the active vessel made KSP switch vessels mid-assembly and flip the craft: switch first).: its own crew come out first and are seated in the new craft.
+            if (p.RefitPid != 0)
+            {
+                var orig = FlightGlobals.Vessels.FirstOrDefault(v => v != null && v.persistentId == p.RefitPid);
+                if (orig != null)
+                {
+                    if (orig.loaded)
+                        foreach (var q in orig.parts.ToList()) foreach (var c in q.protoModuleCrew.ToList()) { q.RemoveCrewmember(c); c.rosterStatus = ProtoCrewMember.RosterStatus.Available; }
+                    else
+                        foreach (var pp in orig.protoVessel.protoPartSnapshots) foreach (var c in pp.protoModuleCrew.ToList()) { pp.RemoveCrew(c); c.rosterStatus = ProtoCrewMember.RosterStatus.Available; }
+                    Log($"replacing '{orig.vesselName}' (refit)");
+                    if (FlightGlobals.ActiveVessel == orig) { FlightGlobals.ForceSetActiveVessel(site); yield return null; yield return new WaitForFixedUpdate(); }
+                    orig.Die();
+                    for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+                    yield return null;
+                    yield return new WaitForFixedUpdate();
+                }
+                else Log($"refit original {p.RefitPid} already gone");
+            }
 
             // The craft, posed with its editor floor on the site frame. This follows Extraplanetary Launchpads' build-and-launch
             // (ELBuildControl.BuildAndLaunchCraft / CaptureCraft): the root is posed and given an orbit driver with the site's
@@ -426,11 +565,21 @@ namespace KSPShipyard
                 if (ok) { c.rosterStatus = ProtoCrewMember.RosterStatus.Assigned; own++; Log($"{s.Name} (refit vessel's own crew) seated in {target.partInfo.title} seat {c.seatIdx}"); }
                 else Log($"{s.Name}: no free seat in {target.partInfo.title}");
             }
+            // A held refit original's crew not in the seat plan: any free seat (they stay with their rebuilt vessel).
+            var heldCrew = p.Job?.SiteData?.GetNode("HELD_ORIGINAL")?.GetNodes("PART").SelectMany(pn => pn.GetValues("crew")).ToList() ?? new List<string>();
+            foreach (var name in heldCrew)
+            {
+                var c = HighLogic.CurrentGame.CrewRoster[name];
+                if (c == null || FlightGlobals.Vessels.Any(v => v != null && v.GetVesselCrew().Contains(c))) continue;
+                var target = nv.parts.FirstOrDefault(q => q != null && q.protoModuleCrew.Count < q.CrewCapacity);
+                if (target == null) { Log($"{name}: no free seat for the held crew; back to the roster"); c.rosterStatus = ProtoCrewMember.RosterStatus.Available; continue; }
+                if (target.AddCrewmember(c)) { c.rosterStatus = ProtoCrewMember.RosterStatus.Assigned; own++; Log($"{name} (held with the refit original) seated in {target.partInfo.title} seat {c.seatIdx}"); }
+            }
             if (own > 0) { Vessel.CrewWasModified(nv); nv.DespawnCrew(); yield return null; nv.SpawnCrew(); }
             int moved = DesignCrew.MoveIn(p.Seats, site, nv.parts, p.ShipName);
             if (moved > 0) { Vessel.CrewWasModified(nv); nv.DespawnCrew(); yield return null; nv.SpawnCrew(); }
             Log($"crew moved from '{site.vesselName}': {moved} ({string.Join(", ", nv.GetVesselCrew().Select(c => c.name).ToArray())}); site keeps {string.Join(", ", site.GetVesselCrew().Select(c => c.name).ToArray())}");
-            ScreenMessages.PostScreenMessage(taken == null || taken.Count == 0 ? Loc.T("#KSPShipyard_SiteLaunchFree", p.SiteDisplay) : Loc.T("#KSPShipyard_SiteLaunchCharged", p.SiteDisplay, Amounts(taken)), 6f, ScreenMessageStyle.UPPER_CENTER);
+            ScreenMessages.PostScreenMessage(p.Job != null ? Loc.T("#KSPShipyard_Complete", p.ShipName) : taken == null || taken.Count == 0 ? Loc.T("#KSPShipyard_SiteLaunchFree", p.SiteDisplay) : Loc.T("#KSPShipyard_SiteLaunchCharged", p.SiteDisplay, Amounts(taken)), 6f, ScreenMessageStyle.UPPER_CENTER);
         }
 
         public static bool DevStripClamps;
@@ -476,11 +625,25 @@ namespace KSPShipyard
         {
             int n = 0; float t0 = WatchStart = Time.time;
             var craft = new HashSet<Part>(nv.parts);
+            bool leaving = false; EventData<GameScenes>.OnEvent scene = null;
+            scene = g => { leaving = true; GameEvents.onGameSceneLoadRequested.Remove(scene); };
+            GameEvents.onGameSceneLoadRequested.Add(scene);
+            foreach (var q in nv.parts) foreach (var m in q.Modules.OfType<ModuleWheels.ModuleWheelDeployment>())
+                Log($"dev: leg {q.partInfo.name}: deploy state {m.stateString}, position {m.position:F2}, autostrut {q.autoStrutMode}");
             EventData<Part>.OnEvent die = null; EventData<PartJoint, float>.OnEvent brk = null; EventData<EventReport>.OnEvent col = null;
             void Done() { GameEvents.onPartDie.Remove(die); GameEvents.onPartJointBreak.Remove(brk); GameEvents.onCollision.Remove(col); GameEvents.onCrash.Remove(col); GameEvents.onOverheat.Remove(col); }
             bool Count() { if (++n > 25 || Time.time - t0 > 30) { Done(); return false; } return true; }
             die = q => { if (craft.Contains(q) && Count()) Log($"dev: t+{Time.time - t0:F2} part died {q.partInfo?.name} ({q.vessel?.vesselName})"); };
-            brk = (j, f) => { if (j != null && (craft.Contains(j.Child) || craft.Contains(j.Parent)) && Count()) Log($"dev: t+{Time.time - t0:F2} joint broke {j.Child?.partInfo?.name} - {j.Parent?.partInfo?.name} force {f:F0}"); };
+            // PartJoint.DestroyJoint fires onPartJointBreak with force 0 for joints that are only released, not broken: the
+            // autostruts KSP rebuilds when the craft goes off rails (a leg to the heaviest part / grandparent) and every joint
+            // as the scene unloads. Those are not breaks: only a part's own attach joint that leaves its part attached is.
+            brk = (j, f) =>
+            {
+                if (j == null || !(craft.Contains(j.Child) || craft.Contains(j.Parent)) || leaving) return;
+                bool attach = j.Child != null && j.Child.attachJoint == j;
+                if (Count()) Log(attach ? $"dev: t+{Time.time - t0:F2} joint broke {j.Child?.partInfo?.name} - {j.Parent?.partInfo?.name} force {f:F0}"
+                                        : $"dev: t+{Time.time - t0:F2} autostrut released {j.Child?.partInfo?.name} - {j.Parent?.partInfo?.name} (not a break)");
+            };
             col = r => { if (r != null && r.origin != null && craft.Contains(r.origin) && Count()) Log($"dev: t+{Time.time - t0:F2} {r.eventType} {r.origin.partInfo?.name} with {r.other} {r.msg}"); };
             GameEvents.onPartDie.Add(die); GameEvents.onPartJointBreak.Add(brk); GameEvents.onCollision.Add(col); GameEvents.onCrash.Add(col); GameEvents.onOverheat.Add(col);
         }

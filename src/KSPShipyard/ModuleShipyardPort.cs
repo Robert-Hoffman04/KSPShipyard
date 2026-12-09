@@ -205,8 +205,8 @@ namespace KSPShipyard
             bool where = HighLogic.LoadedSceneIsFlight || StockEditor;
             Events[nameof(ShowBuildArea)].active = where && !shown;
             Events[nameof(HideBuildArea)].active = where && shown;
-            Events[nameof(DesignCraftHere)].active = HighLogic.LoadedSceneIsFlight && designAvailable;
-            Events[nameof(RefitDockedShip)].active = HighLogic.LoadedSceneIsFlight && refitAvailable && !EditorHost.Hosting;
+            Events[nameof(DesignCraftHere)].active = false;   // PLAN §20.1: port building is no longer offered
+            Events[nameof(RefitDockedShip)].active = false;
             var job = HighLogic.LoadedSceneIsFlight ? Job : null;
             Fields[nameof(jobStatus)].guiActive = job != null;
             Fields[nameof(jobTimeLeft)].guiActive = job != null;

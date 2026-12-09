@@ -57,6 +57,10 @@ namespace KSPShipyard
         public Dictionary<string, int> RefundedParts = new Dictionary<string, int>();
         /// <summary>The cancelled refit's original ship, waiting to be put back on the port (a Ready job placing <see cref="Design"/>).</summary>
         public bool Restoring;
+        /// <summary>PLAN §20.1: a craft-site launch waiting for its construction time (Design is the craft, no proxy root;
+        /// PortPartPersistentId is the site part). <see cref="SiteData"/> holds the launch's site, floor and seats.</summary>
+        public bool SiteJob;
+        public ConfigNode SiteData;
 
         public double Fraction => JobRules.Fraction(WorkDone, WorkRequired);
 
@@ -89,7 +93,7 @@ namespace KSPShipyard
                 foreach (var kv in CostParts) cp.AddValue(kv.Key, kv.Value);
             }
             foreach (var t in LedgerParts) t.Save(n.AddNode("LEDGER_PART"));
-            if (Refit || Restoring)
+            if (Refit || Restoring || Refunded.Count + RefundedParts.Count > 0)
             {
                 var r = n.AddNode("REFIT");
                 r.AddValue("refit", Refit);
@@ -100,6 +104,7 @@ namespace KSPShipyard
                 Dict("REFUND", Refund); Dict("REFUNDED", Refunded); Ints("REFUND_PARTS", RefundParts); Ints("REFUNDED_PARTS", RefundedParts);
                 if (Original != null) Original.CopyTo(r.AddNode("ORIGINAL"));
             }
+            if (SiteJob && SiteData != null) SiteData.CopyTo(n.AddNode("SITE_LAUNCH"));
             if (Design != null)
             {
                 var d = n.AddNode("DESIGN");
@@ -130,6 +135,8 @@ namespace KSPShipyard
             if (cp != null) foreach (ConfigNode.Value v in cp.values) if (int.TryParse(v.value, out int count) && count > 0) j.CostParts[v.name] = count;
             foreach (var t in n.GetNodes("LEDGER_PART").Select(TakenPart.Load)) if (t.Quantity > 0) j.LedgerParts.Add(t);
             j.Design = n.GetNode("DESIGN");
+            j.SiteData = n.GetNode("SITE_LAUNCH");
+            j.SiteJob = j.SiteData != null;
             var rf = n.GetNode("REFIT");
             if (rf != null)
             {
@@ -472,7 +479,13 @@ namespace KSPShipyard
             if (!HighLogic.LoadedSceneIsFlight || part == null || v == null || !v.loaded) { job.Held = false; job.UnpackedSince = -1; return; }
             if (v.packed || TimeWarp.CurrentRateIndex > 0) { job.UnpackedSince = -1; return; }
             if (job.UnpackedSince < 0) { job.UnpackedSince = Time.unscaledTime; return; }
-            if (job.Held || ShipyardSpawner.Busy || Time.unscaledTime - job.UnpackedSince < 2f) return;
+            if (job.Held || ShipyardSpawner.Busy || CraftSiteLaunch.Busy || Time.unscaledTime - job.UnpackedSince < 2f) return;
+            if (job.SiteJob)
+            {
+                Debug.Log($"[{ShipyardVersion.Name}] job {job.Id}: site job Ready; spawning the craft at the site");
+                StartCoroutine(CraftSiteLaunch.SpawnJob(job));
+                return;
+            }
             if (ShipyardSpawner.CanSpawn(job, out _, out string why))
             {
                 Debug.Log($"[{ShipyardVersion.Name}] job {job.Id}: Ready on load; placing the craft on the build port");
@@ -619,7 +632,7 @@ namespace KSPShipyard
         public void RequestCancel(ShipyardJob job)
         {
             if (!CanCancel(job, out string why)) { Note(Loc.T("#KSPShipyard_CantCancel", why)); return; }
-            if (job.Refit && !CanTakeBack(job, out string missing)) { Note(Loc.T("#KSPShipyard_CantCancel", Loc.T("#KSPShipyard_WhyRefundUsed", missing))); return; }
+            if ((job.Refit || job.SiteJob) && !CanTakeBack(job, out string missing)) { Note(Loc.T("#KSPShipyard_CantCancel", Loc.T("#KSPShipyard_WhyRefundUsed", missing))); return; }
             Locate(job, out var v, out _, out _);
             var plan = PlanRefund(job, v);
             LastRefundPlan = plan;
@@ -646,7 +659,7 @@ namespace KSPShipyard
         /// <summary>The player accepted the dialog's losses: cancel, unless more would be lost by now (then ask again).</summary>
         private void ConfirmCancel(ShipyardJob job, RefundPlan accepted)
         {
-            if (Jobs.Contains(job) && CanCancel(job, out _) && Locate(job, out var v, out _, out _) && (!PlanRefund(job, v).NoWorseThan(accepted) || (job.Refit && !CanTakeBack(job, out _)))) RequestCancel(job);
+            if (Jobs.Contains(job) && CanCancel(job, out _) && Locate(job, out var v, out _, out _) && (!PlanRefund(job, v).NoWorseThan(accepted) || ((job.Refit || job.SiteJob) && !CanTakeBack(job, out _)))) RequestCancel(job);
             else DoCancel(job);
         }
 
@@ -669,7 +682,7 @@ namespace KSPShipyard
             var partsBack = job.LedgerParts.Count > 0 ? CargoStore.Store(v, job.LedgerParts) : new Dictionary<string, int>();
             var partsLost = CountParts(job.LedgerParts);
             if (job.Refit) { TakeBack(job, v); Restore(job, "cancelled"); }
-            else Jobs.Remove(job);
+            else { if (job.SiteJob && job.Refunded.Count > 0) TakeBack(job, v); if (job.SiteJob) CraftSiteLaunch.RestoreHeld(job); Jobs.Remove(job); }
             Note(refunded.Count + partsBack.Count > 0 ? Loc.T("#KSPShipyard_CancelledReturned", Join(FormatAmounts(refunded.OrderBy(k => k.Key)), FormatParts(partsBack))) : Loc.T("#KSPShipyard_CancelledNothing"));
             if (lost.Count + partsLost.Count > 0) Note(Loc.T("#KSPShipyard_LostNoStorage", Join(FormatAmounts(lost.OrderBy(k => k.Key)), FormatParts(partsLost))), false);
             Debug.Log($"[{ShipyardVersion.Name}] job cancelled: refunded [{string.Join(", ", refunded.Select(k => k.Key + " " + k.Value.ToString("R", CultureInfo.InvariantCulture)).ToArray())}] lost [{string.Join(", ", lost.Select(k => k.Key + " " + k.Value.ToString("R", CultureInfo.InvariantCulture)).ToArray())}]: {job.Describe()}");
