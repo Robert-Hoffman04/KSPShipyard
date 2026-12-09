@@ -52,8 +52,55 @@ namespace KSPShipyard
             Open(ed, pv, site, false);
         }
 
-        /// <summary>Opens a saved vessel in the editor as the refit for a site.</summary>
+        /// <summary>Opens a saved vessel in the editor as the refit for a site. Loading needs the editor's state machine
+        /// started (ShipToLoadSelected runs StartEditor, which switches states): EditorLogic.Start starts it, so until then
+        /// the open waits. Returns false only when the vessel cannot be made into a craft.</summary>
         internal static bool Open(EditorLogic ed, ProtoVessel pv, string site, bool nearest)
+        {
+            if (ed.FSMStarted) return OpenNow(ed, pv, site, nearest);
+            SiteRefitEvents.Instance.StartCoroutine(OpenWhenReady(ed, pv, site, nearest));
+            return true;
+        }
+
+        private static readonly FieldInfo FsmField = AccessTools.Field(typeof(EditorLogic), "fsm");
+        private static readonly FieldInfo PodSelectField = AccessTools.Field(typeof(EditorLogic), "st_podSelect");
+        private static readonly FieldInfo FsmStartedField = AccessTools.Field(typeof(KerbalFSM), "fsmStarted");
+
+        private static System.Collections.IEnumerator OpenWhenReady(EditorLogic ed, ProtoVessel pv, string site, bool nearest)
+        {
+            Log("waiting for the editor to start");
+            float until = Time.realtimeSinceStartup + 20f;
+            while (ed != null && !ed.FSMStarted && Time.realtimeSinceStartup < until) yield return null;
+            if (ed == null || EditorLogic.fetch != ed) { Log("editor gone before it started"); yield break; }
+            // EditorLogic.Start starts its state machine in the first state's OnEnter, which refreshes the part list; another
+            // mod throwing there (seen: VABOrganizer's AssignIconToCategory) leaves the machine never started and every load,
+            // stock's included, failing. Finish what that OnEnter had left and mark the machine started.
+            if (!ed.FSMStarted) RecoverFsm(ed);
+            if (ed.FSMStarted) OpenNow(ed, pv, site, nearest);
+        }
+
+        private static void RecoverFsm(EditorLogic ed)
+        {
+            try
+            {
+                var fsm = (KerbalFSM)FsmField.GetValue(ed);
+                var st = (KFSMState)PodSelectField.GetValue(ed);
+                if (fsm == null || st == null) { Log("editor state machine missing; cannot open"); return; }
+                InputLockManager.SetControlLock(~(ControlTypes.UI | ControlTypes.EDITOR_ICON_HOVER | ControlTypes.EDITOR_ICON_PICK
+                    | ControlTypes.EDITOR_TAB_SWITCH | ControlTypes.EDITOR_LOAD | ControlTypes.EDITOR_EXIT | ControlTypes.EDITOR_UNDO_REDO
+                    | ControlTypes.GUI), "EditorLogic_rootPartMode");
+                Traverse.Create(fsm).Field("currentState").SetValue(st);
+                fsm.currentStateName = st.name;
+                st.TimeAtStateEnter = Time.time;
+                st.FrameCountAtStateEnter = Time.frameCount;
+                FsmStartedField.SetValue(fsm, true);
+                ed.editorCamera?.SendMessage("ResetCamera", SendMessageOptions.DontRequireReceiver);
+                Log("editor state machine never started (its start threw); started it in " + st.name);
+            }
+            catch (System.Exception e) { Debug.LogException(e); }
+        }
+
+        private static bool OpenNow(EditorLogic ed, ProtoVessel pv, string site, bool nearest)
         {
             ConfigNode craft;
             Dictionary<uint, List<ProtoCrewMember>> crew;
@@ -400,5 +447,24 @@ namespace KSPShipyard
     internal static class SiteRefitLaunch
     {
         private static void Prefix(string siteName) => SiteRefit.BeforeLaunch(siteName);
+    }
+}
+
+namespace KSPShipyard
+{
+    /// <summary>One part icon that another mod fails to sort must not break the whole part list. VABOrganizer's
+    /// AssignIconToCategory (patched onto UpdatePartIcon) throws an index error in some installs; uncaught, it escapes
+    /// EditorPartList.Refresh into the editor state machine's OnEnter/OnLeave, so EditorLogic.Start never starts the machine
+    /// and every craft load (a site refit's included) fails with "Cannot switch states before starting".</summary>
+    [HarmonyLib.HarmonyPatch(typeof(KSP.UI.Screens.EditorPartList), "UpdatePartIcon")]
+    internal static class PartIconGuard
+    {
+        private static bool logged;
+        private static System.Exception Finalizer(System.Exception __exception, AvailablePart availablePart)
+        {
+            if (__exception == null) return null;
+            if (!logged) { logged = true; UnityEngine.Debug.LogWarning($"[{ShipyardVersion.Name}] part list: icon update for {availablePart?.name} threw (kept the list going): {__exception}"); }
+            return null;
+        }
     }
 }
