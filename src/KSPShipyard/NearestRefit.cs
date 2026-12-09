@@ -93,6 +93,7 @@ namespace KSPShipyard
             if (facility == EditorFacility.SPH) HighLogic.CurrentGame.defaultSPHLaunchSite = site;
             else HighLogic.CurrentGame.defaultVABLaunchSite = site;
             GamePersistence.SaveGame("persistent", HighLogic.SaveFolder, SaveMode.OVERWRITE);
+            EditorReturn.Arm();
             EditorDriver.StartupBehaviour = EditorDriver.StartupBehaviours.START_CLEAN;
             EditorDriver.StartEditor(facility);
         }
@@ -387,6 +388,65 @@ namespace KSPShipyard
             var pv = HighLogic.CurrentGame.flightState.protoVessels.FirstOrDefault(v => v.persistentId == pid);
             if (pv == null) { NearestRefit.Log("vessel " + pid + " not in the save"); yield break; }
             if (SiteRefit.Open(ed, pv, t.Site, nearest: true)) NearestRefit.Log($"'{pv.vesselName}' open at {t.Site}");
+        }
+    }
+
+    /// <summary>
+    /// Leaving flight for an editor (Edit Here, Refit at nearest pad) and exiting it without launching returns to the flight as
+    /// it was, as if it was never left: the flight is saved before the editor opens (as Space Center does) and the editor's
+    /// exit to the Space Center loads that save instead, focused on the same vessel, with the flight camera put back.
+    /// </summary>
+    internal static class EditorReturn
+    {
+        public const string Save = "shipyard-before-edit";
+        private static bool armed;
+        private static int vesselIdx;
+        private static float pitch, hdg, dist;
+        private static bool restoreCamera;
+
+        internal static void Arm()
+        {
+            var v = FlightGlobals.ActiveVessel;
+            vesselIdx = v != null ? HighLogic.CurrentGame.flightState.protoVessels.FindIndex(pv => pv.vesselID == v.id) : -1;
+            if (vesselIdx < 0) { armed = false; return; }
+            GamePersistence.SaveGame(Save, HighLogic.SaveFolder, SaveMode.OVERWRITE);
+            var c = FlightCamera.fetch;
+            if (c != null) { pitch = c.camPitch; hdg = c.camHdg; dist = c.Distance; }
+            armed = true;
+            NearestRefit.Log($"editor return armed: vessel {vesselIdx} '{v.vesselName}', camera pitch {pitch:F2} hdg {hdg:F2} dist {dist:F1}");
+        }
+
+        [HarmonyPatch(typeof(HighLogic), nameof(HighLogic.LoadScene))]
+        private static class ExitToFlight
+        {
+            private static bool Prefix(GameScenes scene)
+            {
+                if (!armed) return true;
+                if (HighLogic.LoadedScene != GameScenes.EDITOR) return true;
+                armed = false;
+                if (scene != GameScenes.SPACECENTER) return true; // launched, main menu, ...: no return
+                NearestRefit.Log($"editor exit: back to the flight on vessel {vesselIdx} ({Save})");
+                restoreCamera = true;
+                FlightDriver.StartAndFocusVessel(Save, vesselIdx);
+                return false;
+            }
+        }
+
+        /// <summary>Any other way out of the editor (a launch) disarms the return.</summary>
+        [KSPAddon(KSPAddon.Startup.Flight, false)]
+        private class CameraBack : MonoBehaviour
+        {
+            private IEnumerator Start()
+            {
+                armed = false;
+                if (!restoreCamera) yield break;
+                restoreCamera = false;
+                while (!FlightGlobals.ready || FlightCamera.fetch == null || FlightGlobals.ActiveVessel == null) yield return null;
+                for (int i = 0; i < 5; i++) yield return null;
+                var c = FlightCamera.fetch;
+                c.camPitch = pitch; c.camHdg = hdg; c.SetDistanceImmediate(dist);
+                NearestRefit.Log($"editor return: camera restored (pitch {pitch:F2} hdg {hdg:F2} dist {dist:F1}) on '{FlightGlobals.ActiveVessel.vesselName}'");
+            }
         }
     }
 }

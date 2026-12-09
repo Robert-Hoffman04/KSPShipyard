@@ -103,11 +103,49 @@ namespace KSPShipyard
                 sc.Jobs.Remove(job);
                 Scaffolding.OnSpawned(job);
                 Log($"site job {job.Id} done: '{job.ShipName}' spawned");
+                SetRevertStates(p, Spawned);
             }
             else { job.Held = true; Log($"site job {job.Id}: not spawned; retried the next time the site loads"); }
         }
 
         public static Pending Current;
+        private static GameBackup PreLaunch;
+        private static string PreLaunchSite;
+        private static ConfigNode RevertShip;
+        private static GameBackup OurPostInit, OurPreLaunch;
+        private static ConfigNode OurShip;
+
+        /// <summary>After Revert to Launch into a site craft: stock FlightDriver only keeps the reverts for a PRELAUNCH vessel
+        /// it launched itself (an orbital site craft is ORBITING), so they are put back as they were at the spawn.</summary>
+        internal static void OnFlightReady()
+        {
+            if (OurPostInit == null || FlightDriver.PostInitState != OurPostInit || FlightGlobals.ActiveVessel == null
+                || FlightGlobals.ActiveVessel.id != OurPostInit.ActiveVesselID) return;
+            ShipConstruction.ShipConfig = OurShip;
+            FlightDriver.CanRevertToPostInit = true;
+            if (OurPreLaunch != null) { FlightDriver.PreLaunchState = OurPreLaunch; FlightDriver.CanRevertToPrelaunch = true; }
+            Log($"revert: reverts kept after Revert to Launch (to editor {OurPreLaunch != null})");
+        }
+
+        /// <summary>The spawned craft is a fresh launch, as stock's FlightDriver sets it up after a pad launch: PRELAUNCH on the
+        /// ground, PostInitState (Revert to Launch) taken now with the craft active and saved as "persistent", and the
+        /// pre-launch state from the site's editor (Revert to VAB/SPH) when this session launched it.</summary>
+        private static void SetRevertStates(Pending p, Vessel nv)
+        {
+            if (nv == null || FlightGlobals.ActiveVessel != nv) { Log("revert: craft not active; reverts not set"); return; }
+            if (p.Landed && nv.LandedOrSplashed) nv.situation = Vessel.Situations.PRELAUNCH;
+            bool pre = PreLaunch != null && PreLaunchSite == p.Site && RevertShip != null;
+            ShipConstruction.ShipConfig = pre ? RevertShip : p.Craft;
+            FlightDriver.PostInitState = new GameBackup(HighLogic.CurrentGame.Updated());
+            FlightDriver.CanRevertToPostInit = true;
+            if (pre) FlightDriver.PreLaunchState = PreLaunch;
+            FlightDriver.CanRevertToPrelaunch = pre;
+            if (FlightGlobals.ClearToSave() == ClearToSaveStatus.CLEAR)
+                GamePersistence.SaveGame(FlightDriver.PostInitState, "persistent", HighLogic.SaveFolder, SaveMode.OVERWRITE);
+            OurPostInit = FlightDriver.PostInitState; OurShip = ShipConstruction.ShipConfig; OurPreLaunch = pre ? PreLaunch : null;
+            PreLaunch = null; PreLaunchSite = null; RevertShip = null;
+            Log($"revert: post-init state set ({nv.situation}), revert to editor {(pre ? "set" : "not available (launched in another session)")}");
+        }
         /// <summary>The dev driver's view of the last launch.</summary>
         public static readonly List<string> Events = new List<string>();
 
@@ -288,6 +326,13 @@ namespace KSPShipyard
             NearbyCraft.BeforeCraftSiteLaunch(el);
             int idx = HighLogic.CurrentGame.flightState.protoVessels.IndexOf(site.Vessel);
             Log($"flight on '{site.Display}' (vessel {idx}), floor y {Current.FloorY:F2}, {(Current.Landed ? "landed" : "orbital")}");
+            // Stock reverts (FlightDriver.StartWithNewLaunch): the pre-launch state, with the editor's site and craft, is what
+            // Revert to VAB/SPH restores; it is taken before the job is created and charged, so reverting undoes both.
+            if (el.ship.shipFacility == EditorFacility.SPH) HighLogic.CurrentGame.defaultSPHLaunchSite = site.Name;
+            else HighLogic.CurrentGame.defaultVABLaunchSite = site.Name;
+            RevertShip = el.ship.SaveShip();
+            PreLaunch = new GameBackup(HighLogic.CurrentGame.Updated());
+            PreLaunchSite = site.Name;
             GamePersistence.SaveGame("persistent", HighLogic.SaveFolder, SaveMode.OVERWRITE);
             FlightDriver.StartAndFocusVessel("persistent", idx);
             return true;
@@ -703,8 +748,12 @@ namespace KSPShipyard
     [KSPAddon(KSPAddon.Startup.Flight, false)]
     internal class CraftSiteLaunchFlight : MonoBehaviour
     {
+        private void Ready() => CraftSiteLaunch.OnFlightReady();   // KSP events need an instance target
+        private void OnDestroy() => GameEvents.onFlightReady.Remove(Ready);
+
         private IEnumerator Start()
         {
+            GameEvents.onFlightReady.Add(Ready);
             var p = CraftSiteLaunch.Current;
             CraftSiteLaunch.Current = null;
             if (p == null) yield break;
