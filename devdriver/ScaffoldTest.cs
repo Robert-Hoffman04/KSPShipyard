@@ -76,7 +76,9 @@ public partial class ShipyardDevDriver
             }
             var gos = Resources.FindObjectsOfTypeAll<GameObject>().Count(g => g.scene.IsValid() && g.name.StartsWith("KSPShipyard scaffold"));
             L(M + ": CENSUS " + hits.Count + " scaffold-related renderer(s), " + gos + " scaffold GameObject(s): " + string.Join(" || ", hits.ToArray()));
-            Check(hits.Count == 1 && shells == 1 && gos == 1 && pillarVerts > 0, M + ": census: exactly one scaffold renderer/GameObject, the pillar mesh (" + pillarVerts + " v)");
+            // During the teardown the shell has two children (the sliding tops and the resting top_bottoms).
+            int stray = hits.Count(h => !h.Contains("'KSPShipyard scaffold"));
+            Check(stray == 0 && shells == 1 && gos == 1 && pillarVerts > 0, M + ": census: exactly one scaffold GameObject (with its teardown children), the pillar mesh (" + pillarVerts + " v)");
         }
 
         static void ScNoHighlight()
@@ -248,28 +250,49 @@ public partial class ShipyardDevDriver
                     yield return ScLook(tp, dir, d, "sc-full-closeup");
                 }
             }
-            Scaffolding.DevFreezeHalf = true;
-            job.WorkDone = job.WorkRequired;
-            yield return ScUntil(() => Scaffolding.Events.Contains("frozen"), 40, "frozen");
-            Check(Scaffolding.Events.Contains("frozen"), M + ": 1 teardown frozen at 50 %");
-            Shot("sc-teardown-50"); yield return Wait(1.5f, "shot");
-            // Close-up of the half-removed pillar scaffold: the scaffold's craft root (its transform), seen from outside the station
-            // (from the site's CoM through the scaffold, and a little above in the site frame) at 1.5x the scaffold's size.
-            var rend = Object.FindObjectsOfType<MeshFilter>().Where(f => f.sharedMesh != null && f.sharedMesh.name == "scaffold").Select(f => f.GetComponent<MeshRenderer>()).FirstOrDefault(r => r != null);
-            if (rend != null)
             {
-                // Pivot on the shell's world bounds centre, along the dock's open axis (site frame forward) at 1.2x its size.
-                ScNoHighlight(); ScCensus(M);
-                var tp = rend.bounds.center;
-                float size = rend.bounds.size.magnitude;
-                var fwd = ScSiteFwd(job); if (fwd == Vector3.zero) fwd = -FlightCamera.fetch.transform.forward;
-                float d = Mathf.Max(6f, size * 1.2f);
-                var dir = ScClear(tp + fwd * d, tp, null) || !ScClear(tp - fwd * d, tp, null) ? fwd : -fwd;
-                L(M + ": close-up of shell bounds centre " + tp + " size " + size.ToString("F1") + " m from " + d.ToString("F1") + " m along " + (dir == fwd ? "+" : "-") + "site forward; clear +" + ScClear(tp + fwd * d, tp, null) + " -" + ScClear(tp - fwd * d, tp, null));
-                yield return ScLook(tp, dir, d, "sc-teardown-50-closeup");
+                // Lit scaffold from outside with the sun to one side: shading and occlusion against the station.
+                var fr1 = Object.FindObjectsOfType<MeshFilter>().Where(f => f.sharedMesh != null && f.sharedMesh.name == "scaffold").Select(f => f.GetComponent<MeshRenderer>()).FirstOrDefault(r => r != null);
+                if (fr1 != null)
+                {
+                    var tp = fr1.bounds.center; float d = Mathf.Max(8f, fr1.bounds.size.magnitude * 1.4f);
+                    var sun = (Planetarium.fetch.Sun.transform.position - tp).normalized;
+                    var up = FlightGlobals.getUpAxis(tp);
+                    var side = Vector3.Cross(sun, up); if (side.sqrMagnitude < 1e-4f) side = Vector3.Cross(sun, Vector3.forward);
+                    side.Normalize();
+                    Vector3 best = Vector3.zero;
+                    foreach (var c in new[] { side + sun * 0.4f, -side + sun * 0.4f, side, -side, side - sun * 0.3f, -side - sun * 0.3f })
+                        if (ScClear(tp + c.normalized * d, tp, null)) { best = c.normalized; break; }
+                    if (best == Vector3.zero) best = (side + sun * 0.4f).normalized;
+                    L(M + ": LIT shot: sun angle to view " + Vector3.Angle(sun, best).ToString("F0") + " deg, shader " + fr1.sharedMaterial?.shader?.name + ", queue " + fr1.sharedMaterial?.renderQueue + ", submeshes " + fr1.GetComponent<MeshFilter>().sharedMesh.subMeshCount + ", shadows " + fr1.shadowCastingMode);
+                    Check(fr1.sharedMaterials.Length == 3 && fr1.sharedMaterial.renderQueue == 2000, M + ": scaffold is opaque and lit (3 submesh materials, geometry queue)");
+                    yield return ScLook(tp, best, d, "sc-lit");
+                }
             }
-            else L(M + ": no shell renderer for the close-up");
-            Scaffolding.DevFreezeHalf = false;
+            Scaffolding.DevFreezeAt = new[] { 0.25f, 0.5f, 0.75f };
+            job.WorkDone = job.WorkRequired;
+            foreach (var f in new[] { "0.25", "0.50", "0.75" })
+            {
+                yield return ScUntil(() => Scaffolding.Events.Any(e => e.StartsWith("frozen " + f)), 40, "frozen " + f);
+                bool fz = Scaffolding.Events.Any(e => e.StartsWith("frozen " + f));
+                Check(fz, M + ": 1 teardown frozen at " + f);
+                if (!fz) break;
+                var rend = Object.FindObjectsOfType<MeshFilter>().Where(x => x.sharedMesh != null && x.sharedMesh.name == "scaffold").Select(x => x.GetComponent<MeshRenderer>()).FirstOrDefault(r => r != null);
+                if (rend != null)
+                {
+                    ScNoHighlight(); ScCensus(M + " " + f);
+                    var tp = rend.bounds.center;
+                    float size = rend.bounds.size.magnitude;
+                    var fwd = ScSiteFwd(job); if (fwd == Vector3.zero) fwd = -FlightCamera.fetch.transform.forward;
+                    float d = Mathf.Max(6f, size * 1.2f);
+                    var dir = ScClear(tp + fwd * d, tp, null) || !ScClear(tp - fwd * d, tp, null) ? fwd : -fwd;
+                    var su = ScSiteUp(job, out _);
+                    dir = (dir + su * 0.35f).normalized;   // a little above, to see the stepped tops
+                    yield return ScLook(tp, dir, d, "sc-teardown-" + f.Replace("0.", "") + "-closeup");
+                }
+                Scaffolding.DevHeld = false;
+            }
+            Scaffolding.DevFreezeAt = null; Scaffolding.DevHeld = false;
             yield return ScUntil(() => Scaffolding.Events.Contains("teardown done") && CraftSiteLaunch.Spawned != null, 30, "teardown done");
             var nv = CraftSiteLaunch.Spawned;
             Check(nv != null && Scaffolding.Events.Contains("teardown done"), M + ": 1 craft spawned, teardown done");
@@ -288,6 +311,16 @@ public partial class ShipyardDevDriver
                 float dr = (rl - Scaffolding.LastRootLocal).magnitude;
                 L(M + ": GEOM root: scaffold design " + Scaffolding.LastRootLocal.ToString("F2") + ", spawn design " + CraftSiteLaunch.DesignRootLocal.ToString("F2") + ", spawned " + rl.ToString("F2") + ": " + dr.ToString("F2") + " m");
                 Check(dr < 0.3f, M + ": spawned root within 0.3 m of the scaffold's design root (" + dr.ToString("F2") + " m)");
+            }
+            if (scSp != null)
+            {
+                for (float tw = Time.realtimeSinceStartup; Time.time - CraftSiteLaunch.SpawnedAt < 10.5f && Time.realtimeSinceStartup - tw < 15; ) yield return null;
+                bool any = false; var cb = new Bounds();
+                foreach (var q in nv.parts) foreach (var c in q.GetComponentsInChildren<Collider>()) { if (!c.enabled || c.isTrigger || c.gameObject.layer == 21) continue; if (!any) { cb = c.bounds; any = true; } else cb.Encapsulate(c.bounds); }
+                var cl = scSp.transform.InverseTransformPoint(cb.center);
+                float dd = (cl - scLocal).magnitude;
+                L(M + ": GEOM DRIFT at t+" + (Time.time - CraftSiteLaunch.SpawnedAt).ToString("F1") + " s after spawn: craft centre " + cl.ToString("F2") + " vs scaffold " + scLocal.ToString("F2") + ": " + dd.ToString("F2") + " m; relative " + (nv.obt_velocity - scSp.vessel.obt_velocity).magnitude.ToString("F3") + " m/s");
+                Check(dd < 0.3f, M + ": spawned craft within 0.3 m of the scaffold centre 10 s after spawn (" + dd.ToString("F2") + " m)");
             }
             yield return ScWatch(nv, ScSiteUp(job, out _), M, "1 site-job craft", 70);
 

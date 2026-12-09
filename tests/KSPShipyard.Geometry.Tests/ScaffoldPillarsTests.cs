@@ -107,3 +107,51 @@ public class ScaffoldPillarsTests
         Assert.All(m.Normals, n => Assert.InRange(n.Length, 0.99, 1.01));
     }
 }
+
+public class ScaffoldTeardownTests
+{
+    static string S(PillarPiece?[] r) => string.Join(",", r.Select(p => p?.ToString() ?? "-"));
+
+    [Fact]
+    public void RunOfFourStepsDown()
+    {
+        Assert.Equal("Bottom,Middle,Middle,Top", S(ScaffoldTeardown.Run(4, 0)));
+        Assert.Equal("Bottom,Middle,Top,-", S(ScaffoldTeardown.Run(4, 1)));
+        Assert.Equal(2, ScaffoldTeardown.TopIndex(4, 1));
+        Assert.Equal("Bottom,Top,-,-", S(ScaffoldTeardown.Run(4, 2)));
+        Assert.Equal("TopBottom,-,-,-", S(ScaffoldTeardown.Run(4, 3)));
+        Assert.Equal("-,-,-,-", S(ScaffoldTeardown.Run(4, 4)));
+        Assert.Equal(new[] { 4, 3, 2, 1, 0 }, Enumerable.Range(0, 5).Select(k => ScaffoldTeardown.Run(4, k).Count(p => p != null)));
+    }
+
+    [Fact]
+    public void RunOfOneEvaporates()
+    {
+        Assert.Equal("TopBottom", S(ScaffoldTeardown.Run(1, 0)));
+        Assert.Equal("-", S(ScaffoldTeardown.Run(1, 1)));
+    }
+
+    [Fact]
+    public void StaticPiecesLeaveWhenTopArrives()
+    {
+        for (int n = 2; n < 7; n++)
+            for (int r = 0; r < n - 1; r++)
+                for (int k = 0; k <= n; k++)
+                {
+                    var p = ScaffoldTeardown.Run(n, k)[r];
+                    bool standing = p == PillarPiece.Bottom || p == PillarPiece.Middle;
+                    Assert.Equal(k < ScaffoldTeardown.RemoveStep(n, r), standing);
+                }
+    }
+
+    [Fact]
+    public void PlaceRecordsRuns()
+    {
+        var g = new ScaffoldGrid { Origin = new Vec3(0, 0, 0), Cell = new Vec3(1, 1, 1), Nx = 3, Ny = 9, Nz = 3 };
+        foreach (var y in new[] { 0, 1, 2, 3, 6 }) g.Cells[(1, y, 1)] = new List<(Vec3, Vec3)>();
+        var ps = ScaffoldPillars.Place(g).OrderBy(p => p.Y).ToList();
+        Assert.Equal(new[] { 0, 1, 2, 3, 0 }, ps.Select(p => p.R));
+        Assert.Equal(new[] { 4, 4, 4, 4, 1 }, ps.Select(p => p.N));
+        Assert.Equal(4, ScaffoldTeardown.Steps(ps));
+    }
+}

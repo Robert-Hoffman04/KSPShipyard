@@ -77,8 +77,8 @@ namespace KSPShipyard
 
         public static bool Busy { get; private set; }
 
-        /// <summary>A new part moves rigidly with the site: the site's velocity at the part's position and its spin. (A residual
-        /// 0.062 m/s relative velocity after off rails remains, with or without this; it drifts a new craft ~0.5 m in 8 s.)</summary>
+        /// <summary>A new part moves rigidly with the site: the site's velocity at the part's position and its spin. Applied every physics step for the first
+        /// seconds after off rails (see the spawn's match loop).</summary>
         static void MatchSite(Part q, Vessel site)
         {
             var srb = site.rootPart.Rigidbody;
@@ -88,6 +88,8 @@ namespace KSPShipyard
         }
         /// <summary>Dev check: the last spawned root's position from the design mapping, in the site part's space.</summary>
         public static Vector3 DesignRootLocal;
+        /// <summary>Dev check: game time when <see cref="Spawned"/> was set.</summary>
+        public static float SpawnedAt;
 
         /// <summary>A cancelled refit job: its held original goes back into the world as it was (pose, orbit, crew, resources).</summary>
         internal static void RestoreHeld(ShipyardJob job)
@@ -708,16 +710,27 @@ namespace KSPShipyard
                     }
                     yield return new WaitForFixedUpdate();
                 }
-                for (int i = 0; i < 5; i++)
+                // Keep the craft locked to the site's motion for the first seconds: a one-step velocity kick (about one physics
+                // step of gravity, 0.062 m/s) arrived after the earlier 5-step match, as the new vessel's integration started,
+                // and drifted the craft ~0.5 m off its scaffold in 8 s. Each kick seen is logged.
+                int kicks = 0; float maxKick = 0;
+                for (float t5 = Time.time; Time.time - t5 < 3f && nv != null && site != null; )
                 {
+                    var srb = site.rootPart?.Rigidbody; var rrb = nv.rootPart?.Rigidbody;
+                    if (srb != null && rrb != null)
+                    {
+                        float rel = (rrb.velocity - srb.GetPointVelocity(rrb.worldCenterOfMass)).magnitude;
+                        if (rel > 0.005f) { kicks++; maxKick = Mathf.Max(maxKick, rel); if (kicks <= 6) Log($"match: {rel:F3} m/s relative at t+{Time.time - WatchStart:F2} (fi {(nv.GetComponent<FlightIntegrator>()?.enabled == true ? "on" : "off")}); re-matched"); }
+                    }
                     foreach (var q in nv.parts) if (q.Rigidbody != null) { MatchSite(q, site); }
                     yield return new WaitForFixedUpdate();
                 }
+                Log($"match: {kicks} kick(s) over 3 s, max {maxKick:F3} m/s");
                 Log($"off rails: packed {nv.packed}, {nv.situation}, relative {(nv.obt_velocity - site.obt_velocity).magnitude:F3} m/s");
             }
             if (nv.parts.Any(q => q == null || !q.started)) { Fail(p, "the new parts did not start"); yield break; }
             yield return new WaitForFixedUpdate();
-            Spawned = nv;
+            Spawned = nv; SpawnedAt = Time.time;
             Log($"spawned '{nv.vesselName}' ({nv.parts.Count} parts) {(nv.packed ? "packed" : "unpacked")} {nv.situation}, {(nv.transform.position - site.transform.position).magnitude:F1} m from the site, relative {(nv.obt_velocity - site.obt_velocity).magnitude:F3} m/s; site '{site.vesselName}' {site.situation}");
 
             yield return new WaitForSeconds(1);

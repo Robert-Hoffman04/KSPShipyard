@@ -13,6 +13,36 @@ namespace KSPShipyard.Geometry
         public PillarPiece Piece;
         /// <summary>The cell's bottom centre (grid frame).</summary>
         public Vec3 Base;
+        /// <summary>Index of this cell in its vertical run (0 = lowest) and the run's length.</summary>
+        public int R, N;
+    }
+
+    /// <summary>
+    /// PLAN §20 completion: each pillar (vertical run of n cells) comes down in steps, all pillars together. At step k the top
+    /// piece sits at run cell n-1-k (each middle it lands on disappears); when it reaches cell 0 that cell becomes a top_bottom
+    /// (step n-1), and at step n the run is gone (the top_bottom evaporates).
+    /// </summary>
+    public static class ScaffoldTeardown
+    {
+        /// <summary>Steps until the whole scaffold is gone (the longest run).</summary>
+        public static int Steps(IEnumerable<PillarPlacement> ps) => ps.Select(p => p.N).DefaultIfEmpty(0).Max();
+
+        /// <summary>The step at which a non-top piece at run index r (r &lt; n-1) is replaced by the arriving top.</summary>
+        public static int RemoveStep(int n, int r) => n - 1 - r;
+
+        /// <summary>The run's top cell index at step k, or -1 when the run is gone.</summary>
+        public static int TopIndex(int n, int k) => k >= n ? -1 : n - 1 - k;
+
+        /// <summary>The pieces of a run of n cells at step k, by run index (null = empty cell).</summary>
+        public static PillarPiece?[] Run(int n, int k)
+        {
+            var res = new PillarPiece?[n];
+            int top = TopIndex(n, k);
+            if (top < 0) return res;
+            for (int r = 0; r < top; r++) res[r] = r == 0 ? PillarPiece.Bottom : PillarPiece.Middle;
+            res[top] = top == 0 ? PillarPiece.TopBottom : PillarPiece.Top;
+            return res;
+        }
     }
 
     /// <summary>A combined pillar mesh: unwelded vertices with normals and colours; 32-bit indices may be needed.</summary>
@@ -51,6 +81,7 @@ namespace KSPShipyard.Geometry
                         {
                             X = col.Key.Item1, Y = ys[k], Z = col.Key.Item2, Piece = piece,
                             Base = new Vec3(c.X + g.Cell.X * 0.5, c.Y, c.Z + g.Cell.Z * 0.5),
+                            R = k - i, N = j - i + 1,
                         });
                     }
                     i = j + 1;
