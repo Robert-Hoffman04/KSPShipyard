@@ -1,0 +1,75 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using KSPShipyard.Geometry;
+using Xunit;
+
+public class ScaffoldGridTests
+{
+    private const double TubeRadius = 0.06;
+
+    private static ObbBox Aligned(double cx, double cy, double cz, double hx, double hy, double hz) =>
+        new ObbBox(new Vec3(cx, cy, cz), Vec3.UnitX, Vec3.UnitY, Vec3.UnitZ, new Vec3(hx, hy, hz));
+
+    private static ScaffoldGrid Check(List<ObbBox> boxes, int maxCells)
+    {
+        var g = ScaffoldGrid.Build(boxes);
+        var segs = g.Lattice();
+        Assert.NotEmpty(g.Cells);
+        Assert.NotEmpty(segs);
+        Assert.True(g.Cells.Count <= maxCells, $"{g.Cells.Count} cells");
+        Assert.True(g.Nx <= ScaffoldGrid.MaxCellsPerAxis && g.Ny <= ScaffoldGrid.MaxCellsPerAxis && g.Nz <= ScaffoldGrid.MaxCellsPerAxis);
+        foreach (var s in segs)
+            foreach (var p in new[] { s.A, s.B })
+                Assert.True(boxes.Any(b =>
+                {
+                    var e = b.AabbExtent;
+                    return Math.Abs(p.X - b.C.X) <= e.X + TubeRadius && Math.Abs(p.Y - b.C.Y) <= e.Y + TubeRadius && Math.Abs(p.Z - b.C.Z) <= e.Z + TubeRadius;
+                }), $"vertex {p} outside the colliders");
+        return g;
+    }
+
+    [Fact]
+    public void CylinderStack_StaysInside()
+    {
+        // tanks of shrinking radius stacked along Y, offset off the global grid
+        var boxes = new List<ObbBox>
+        {
+            Aligned(0.13, 1.6, -0.21, 1.25, 1.6, 1.25),
+            Aligned(0.13, 4.7, -0.21, 0.94, 1.5, 0.94),
+            Aligned(0.13, 7.0, -0.21, 0.625, 0.8, 0.625),
+        };
+        var g = Check(boxes, 2000);
+        Assert.InRange(g.Cells.Count, 20, 2000);
+    }
+
+    [Fact]
+    public void RotatedBox45_StaysInside()
+    {
+        double r = Math.Sqrt(0.5);
+        var x = new Vec3(r, 0, r); var z = new Vec3(-r, 0, r);
+        var boxes = new List<ObbBox> { new ObbBox(new Vec3(0.4, 2, 0.3), x, Vec3.UnitY, z, new Vec3(2, 2, 0.5)) };
+        var g = Check(boxes, 2000);
+        // the full SAT drops the corner cells of the bounds that the rotated box doesn't reach
+        Assert.True(g.Cells.Count < g.Nx * g.Ny * g.Nz, "corner cells should be empty");
+    }
+
+    [Fact]
+    public void KerbalXLayout_StaysInside()
+    {
+        var boxes = new List<ObbBox> { Aligned(0, 8, 0, 1.25, 8, 1.25), Aligned(0, 17.5, 0, 0.625, 1.5, 0.625) };
+        foreach (var (dx, dz) in new[] { (2.6, 0.0), (-2.6, 0.0), (0.0, 2.6), (0.0, -2.6) })
+            boxes.Add(Aligned(dx, 5, dz, 0.625, 5, 0.625));
+        var g = Check(boxes, 8000);
+        // the gaps between core and boosters' corners must not be filled: fewer cells than the full bounds
+        Assert.True(g.Cells.Count < g.Nx * g.Ny * g.Nz);
+    }
+
+    [Fact]
+    public void HugeCraft_CellCountBounded()
+    {
+        var boxes = new List<ObbBox> { Aligned(0, 50, 0, 3, 50, 3), Aligned(0, 50, 0, 40, 0.5, 40) };
+        var g = Check(boxes, 40 * 40 * 40);
+        Assert.True(g.Cell.Y >= 100.0 / 40 - 1e-9);
+    }
+}
