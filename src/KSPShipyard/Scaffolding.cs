@@ -26,13 +26,14 @@ namespace KSPShipyard
 
         public const float TeardownSeconds = 3f;
 
-        /// <summary>Dev hook (set by the dev driver only): hold the teardown at half way until cleared, logging "scaffold: frozen".</summary>
-        public static bool DevFreezeHalf;
+        /// <summary>Dev hook (set by the dev driver only): teardown fractions (e.g. 0.25, 0.5, 0.75) to hold at; at each the
+        /// teardown logs "frozen &lt;fraction&gt;", sets <see cref="DevHeld"/> and waits until the driver clears it.</summary>
+        public static float[] DevFreezeAt;
+        public static bool DevHeld;
         /// <summary>Dev hook: overrides scaffoldFillPercent when set.</summary>
         public static double? DevFillPercent;
         /// <summary>Dev hook: set to rebuild every standing scaffold on the next update (cleared when done).</summary>
         public static bool DevRebuild;
-        private static Material mat;
 
         private sealed class Shell
         {
@@ -220,35 +221,76 @@ namespace KSPShipyard
 
         // ---------------- mesh
 
-        private static void EnsureMaterial()
+        private static Material[] mats;
+        /// <summary>The pieces' colour groups, one submesh / material each (OBJ groups: posts/braces/rings grey, jacks yellow, plates dark).</summary>
+        private static readonly Rgba[] GroupColors = { ObjMesh.Grey, ObjMesh.Yellow, ObjMesh.Dark };
+
+        private static int GroupOf(Rgba c)
         {
-            if (mat != null) return;
-            Shader sh = null;
-            foreach (var n in new[] { "KSP/Particles/Alpha Blended", "Legacy Shaders/Particles/Alpha Blended", "Sprites/Default", "Unlit/Color" }) { sh = Shader.Find(n); if (sh != null) break; }
-            mat = new Material(sh) { renderQueue = 3050 };
-            if (mat.HasProperty("_TintColor")) mat.SetColor("_TintColor", new Color(0.5f, 0.5f, 0.5f, 0.5f));
+            for (int i = 1; i < GroupColors.Length; i++) if (GroupColors[i].R == c.R && GroupColors[i].G == c.G && GroupColors[i].B == c.B) return i;
+            return 0;
         }
 
-        private static readonly Vector3 LightDir = new Vector3(0.4f, 0.8f, 0.45f).normalized;
-
-        /// <summary>The pillar pieces (those passing <paramref name="keep"/>) in one mesh. The material is unlit, so a simple
-        /// fixed-light shade from the piece normals is baked into the vertex colours.</summary>
-        private static List<int> Fill(Mesh mesh, List<PillarPlacement> pillars, Vec3 cell, System.Func<PillarPlacement, bool> keep)
+        /// <summary>Opaque, lit materials (KSP's own diffuse shader: scene lights and shadows, normal geometry queue with depth write).</summary>
+        private static void EnsureMaterial()
         {
-            var pm = ScaffoldPillars.Combine(pillars, cell, Pieces(), keep);
-            var vs = pm.Vertices.Select(F).ToList();
-            var cs = new List<Color32>(pm.Colors.Count);
-            for (int i = 0; i < pm.Colors.Count; i++)
+            if (mats != null && mats.All(m => m != null)) return;
+            Shader sh = null;
+            foreach (var n in new[] { "KSP/Specular", "KSP/Diffuse", "Legacy Shaders/Diffuse", "Standard" }) { sh = Shader.Find(n); if (sh != null) break; }
+            mats = GroupColors.Select(c =>
             {
-                var c = pm.Colors[i];
-                float k = 0.55f + 0.45f * Mathf.Max(0f, Vector3.Dot(F(pm.Normals[i]), LightDir));
-                cs.Add(new Color32((byte)(c.R * k), (byte)(c.G * k), (byte)(c.B * k), 235));
+                var m = new Material(sh) { renderQueue = (int)RenderQueue.Geometry };
+                m.SetColor("_Color", new Color(c.R / 255f, c.G / 255f, c.B / 255f, 1f));
+                if (m.HasProperty("_MainTex")) m.SetTexture("_MainTex", Texture2D.whiteTexture);   // no texture: KSP shaders would sample black
+                if (m.HasProperty("_BumpMap")) m.SetTexture("_BumpMap", null);
+                if (m.HasProperty("_Shininess")) m.SetFloat("_Shininess", 0.25f);
+                if (m.HasProperty("_SpecColor")) m.SetColor("_SpecColor", new Color(0.25f, 0.25f, 0.25f, 1f));
+                return m;
+            }).ToArray();
+            Log($"materials: shader {sh?.name}; " + string.Join("; ", mats.Select(m => $"_Color {m.color} props " + string.Join(",", new[] { "_MainTex", "_BumpMap", "_SpecColor", "_Shininess", "_Opacity", "_RimFalloff", "_RimColor", "_TemperatureColor", "_BurnColor" }.Where(m.HasProperty).ToArray())).ToArray()));
+        }
+
+        /// <summary>Per piece type, its triangle-index count in each colour group.</summary>
+        private static int[][] PieceGroupTris()
+        {
+            return Pieces().Select(o =>
+            {
+                var c = new int[GroupColors.Length];
+                for (int t = 0; t < o.Triangles.Count; t += 3) c[GroupOf(o.Colors[o.Triangles[t]])] += 3;
+                return c;
+            }).ToArray();
+        }
+
+        /// <summary>The pillar pieces in one mesh, one submesh per colour group, each submesh in placement order (so any prefix
+        /// of the placements is a prefix of every submesh). Returns the submeshes' index lists.</summary>
+        private static List<int>[] Fill(Mesh mesh, List<PillarPlacement> pillars, Vec3 cell)
+        {
+            var pm = ScaffoldPillars.Combine(pillars, cell, Pieces());
+            var subs = GroupColors.Select(_ => new List<int>()).ToArray();
+            for (int t = 0; t < pm.Triangles.Count; t += 3)
+            {
+                var l = subs[GroupOf(pm.Colors[pm.Triangles[t]])];
+                // OBJ faces wind counter-clockwise seen from outside; Unity's front faces are clockwise, so flip the winding
+                // (unflipped, the outer faces were culled and the inner, unlit backs showed: a black scaffold).
+                l.Add(pm.Triangles[t]); l.Add(pm.Triangles[t + 2]); l.Add(pm.Triangles[t + 1]);
             }
             mesh.Clear();
-            mesh.indexFormat = vs.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
-            mesh.SetVertices(vs); mesh.SetNormals(pm.Normals.Select(F).ToList()); mesh.SetColors(cs); mesh.SetTriangles(pm.Triangles, 0);
+            mesh.indexFormat = pm.Vertices.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+            mesh.SetVertices(pm.Vertices.Select(F).ToList()); mesh.SetNormals(pm.Normals.Select(F).ToList());
+            mesh.subMeshCount = subs.Length;
+            for (int i = 0; i < subs.Length; i++) mesh.SetTriangles(subs[i], i, false);
             mesh.RecalculateBounds();
-            return pm.Triangles;
+            return subs;
+        }
+
+        private static MeshRenderer AddRenderer(GameObject go, Mesh mesh)
+        {
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterials = mats;
+            mr.shadowCastingMode = ShadowCastingMode.On;
+            mr.receiveShadows = true;
+            return mr;
         }
 
         /// <summary>Dev log: the kept cells' 6-connected clusters with the parts whose colliders touch each.</summary>
@@ -318,45 +360,71 @@ namespace KSPShipyard
                 }
             }
             var mesh = new Mesh { name = "scaffold" };
-            Fill(mesh, pillars, grid.Cell, null);
-            go.AddComponent<MeshFilter>().sharedMesh = mesh;
-            var mr = go.AddComponent<MeshRenderer>();
-            mr.sharedMaterial = mat;
-            mr.shadowCastingMode = ShadowCastingMode.Off;
-            mr.receiveShadows = false;
+            Fill(mesh, pillars, grid.Cell);
+            AddRenderer(go, mesh);
             Log($"job {job.Id}: scaffold frame at {go.transform.position} area offset {ModuleBuildPad.AreaOffsetOf(sd):F2}, scaffold world centre {go.transform.TransformPoint(mesh.bounds.center)}");
             Shown[job.Id] = grid.Cells.Count;
             Log($"job {job.Id} '{job.ShipName}': {boxes.Count} collider(s) -> {grid.Cells.Count} cell(s) of {cellV.x:F2}x{cellV.y:F2}x{cellV.z:F2} m ({grid.Nx}x{grid.Ny}x{grid.Nz}), {pillars.Count} pillar piece(s), {mesh.vertexCount} vertices, bounds {mesh.bounds.size} in {(Time.realtimeSinceStartup - t0) * 1000:F0} ms");
             return new Shell { JobId = job.Id, PortPid = port.persistentId, Go = go, Mesh = mesh, Cell = cell, Pillars = pillars, CellSize = grid.Cell, Cells = grid.Cells.Count };
         }
 
-        /// <summary>Completion: the scaffold is taken down from the top (world up) in layers of one cell over a few seconds.</summary>
+        /// <summary>Completion (PLAN §20): each pillar comes down in steps, all pillars together (see <see cref="ScaffoldTeardown"/>):
+        /// the top slides down one cell per step replacing the middle below it, becomes a top_bottom on the bottom cell, then
+        /// evaporates. The standing middles/bottoms are one static mesh ordered by removal step (each step a submesh prefix cut);
+        /// the tops are a small mesh rebuilt once per step and slid down during it.</summary>
         private IEnumerator Teardown(Shell s)
         {
-            // Layers along the site frame's up (the shell's local Y, the pillars' axis), not the body's radial up: at an
-            // orbital site the two differ and a radial cut left stray pillar groups standing beside the craft.
-            float H(PillarPlacement g) => (float)g.Base.Y + s.Cell * 0.5f;
-            float top = s.Pillars.Max(H), bottom = s.Pillars.Min(H);
-            int layers = Mathf.Max(1, Mathf.CeilToInt((top - bottom) / s.Cell));
-            // One rebuild, pieces ordered bottom up: each layer is then a prefix of the triangle list (no per-layer mesh rebuild).
             var t0 = Time.realtimeSinceStartup;
-            var order = s.Pillars.OrderBy(H).ToList();
-            var tris = Fill(s.Mesh, order, s.CellSize, null);
-            var prefix = new int[order.Count + 1];
-            { var pcs = Pieces(); for (int k = 0; k < order.Count; k++) prefix[k + 1] = prefix[k] + pcs[(int)order[k].Piece].Triangles.Count; }
-            var hs = order.Select(H).ToList();
-            Log($"teardown: {layers} layer(s) over {TeardownSeconds:F1} s; ordered mesh in {(Time.realtimeSinceStartup - t0) * 1000:F0} ms");
-            for (int i = 1; i <= layers && s.Go != null; i++)
+            int steps = Mathf.Max(1, ScaffoldTeardown.Steps(s.Pillars));
+            float dt = TeardownSeconds / steps;
+            var standing = s.Pillars.Where(p => p.R < p.N - 1).OrderByDescending(p => ScaffoldTeardown.RemoveStep(p.N, p.R)).ToList();
+            var subs = Fill(s.Mesh, standing, s.CellSize);
+            var gt = PieceGroupTris();
+            // prefix[g][i]: indices of the first i standing pieces in submesh g.
+            var prefix = gt[0].Select((_, g) => { var a = new int[standing.Count + 1]; for (int i = 0; i < standing.Count; i++) a[i + 1] = a[i] + gt[(int)standing[i].Piece][g]; return a; }).ToArray();
+            // One cell per run: its top cell and the run's base, to place the top piece at each step.
+            var runs = s.Pillars.Where(p => p.R == p.N - 1).ToList();
+            var tops = new GameObject("tops"); tops.layer = s.Go.layer; tops.transform.SetParent(s.Go.transform, false);
+            var rest = new GameObject("rest"); rest.layer = s.Go.layer; rest.transform.SetParent(s.Go.transform, false);
+            var topMesh = new Mesh { name = "scaffold tops" }; var restMesh = new Mesh { name = "scaffold top_bottoms" };
+            AddRenderer(tops, topMesh); AddRenderer(rest, restMesh);
+            Log($"teardown: {steps} step(s) of {dt:F2} s, {standing.Count} standing + {runs.Count} top piece(s); setup {(Time.realtimeSinceStartup - t0) * 1000:F0} ms");
+            float cy = (float)s.CellSize.Y;
+            for (int k = 0; k <= steps && s.Go != null; k++)
             {
-                float cut = top - i * (top - bottom) / layers + 0.001f;
-                int keepN = 0; while (keepN < hs.Count && hs[keepN] < cut) keepN++;
                 var t1 = Time.realtimeSinceStartup;
-                s.Mesh.SetTriangles(tris.GetRange(0, prefix[keepN]), 0, false);
-                if (i == 1) Log($"teardown: layer cut in {(Time.realtimeSinceStartup - t1) * 1000:F1} ms");
-                yield return new WaitForSecondsRealtime(TeardownSeconds / layers);   // real time: unaffected by time warp
-                if (DevFreezeHalf && i == (layers + 1) / 2) { Log("frozen"); while (DevFreezeHalf && s.Go != null) yield return null; }
+                int keep = 0; while (keep < standing.Count && ScaffoldTeardown.RemoveStep(standing[keep].N, standing[keep].R) > k) keep++;
+                for (int g = 0; g < subs.Length; g++) s.Mesh.SetTriangles(subs[g].GetRange(0, prefix[g][keep]), g, false);
+                var moving = new List<PillarPlacement>(); var resting = new List<PillarPlacement>();
+                foreach (var p in runs)
+                {
+                    int ti = ScaffoldTeardown.TopIndex(p.N, k);
+                    if (ti < 0) continue;
+                    var q = p; q.R = ti; q.Y = p.Y - (p.N - 1 - ti);
+                    q.Base = new Vec3(p.Base.X, p.Base.Y - (p.N - 1 - ti) * s.CellSize.Y, p.Base.Z);
+                    q.Piece = ti == 0 ? PillarPiece.TopBottom : PillarPiece.Top;
+                    (ti == 0 ? resting : moving).Add(q);
+                }
+                Fill(topMesh, moving, s.CellSize); Fill(restMesh, resting, s.CellSize);
+                tops.transform.localPosition = Vector3.zero;
+                if (k == 0 || k == steps / 2) Log($"teardown: step {k}/{steps}: {keep} standing, {moving.Count} moving top(s), {resting.Count} top_bottom(s); cut+tops in {(Time.realtimeSinceStartup - t1) * 1000:F1} ms");
+                if (k == steps) break;
+                if (DevFreezeAt != null)
+                    foreach (var f in DevFreezeAt)
+                        if (k == Mathf.RoundToInt(f * steps))
+                        {
+                            DevHeld = true; Log("frozen " + f.ToString("F2", CultureInfo.InvariantCulture) + $" (step {k}/{steps})");
+                            while (DevHeld && s.Go != null) yield return null;
+                        }
+                // Slide the moving tops one cell down over the step (real time: unaffected by time warp).
+                for (float e = 0; e < dt && s.Go != null; e += Time.unscaledDeltaTime)
+                {
+                    tops.transform.localPosition = Vector3.down * (cy * Mathf.SmoothStep(0, 1, e / dt));
+                    yield return null;
+                }
             }
             Log("teardown done");
+            Destroy(topMesh); Destroy(restMesh);
             Kill(s);
         }
     }

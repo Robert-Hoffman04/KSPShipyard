@@ -457,9 +457,9 @@ namespace KSPShipyard
                     kv.Key.localPosition = kv.Value.position;
                     kv.Key.localRotation = kv.Value.rotation;
                     var q = kv.Key.GetComponent<Part>();
-                    if (q != null) MakeScenery(q);
+                    if (q != null) { MakeScenery(q); SiteModelNoStageIcon.Strip(q); }
                 }
-                ImmersiveEditor.Log($"craft site vessel: parts started; {VesselModelModuleStart.Started} module Start() call(s); {moved} part pose(s) moved by their modules' start put back");
+                ImmersiveEditor.Log($"craft site vessel: parts started; {VesselModelModuleStart.Started} module Start() call(s); {moved} part pose(s) moved by their modules' start put back; {SiteModelNoStageIcon.Skipped} stage icon(s) kept out of staging");
                 CraftSiteArea.Apply(modelFor, anchor != null ? anchor.transform : null, modelParts);
             }
         }
