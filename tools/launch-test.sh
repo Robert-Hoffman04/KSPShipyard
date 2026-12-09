@@ -15,7 +15,8 @@
 set -u
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 R=$(dirname "$REPO")/KSPLauncher/graphical-launcher-test-v2
-I=$R/data/instances/shipyard-dev
+INST=${INSTANCE:-shipyard-dev}   # INSTANCE=drydock-dev etc. runs another dev instance
+I=$R/data/instances/$INST
 L=$I/state/root-upper/KSP.log
 RUN=$REPO/runs/$(date +%Y%m%d-%H%M%S)
 SHOTS=$I/state/root-upper/shipyard-shots
@@ -30,7 +31,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 # Closes only this instance's KSP (its Proton prefix is in its environment), never a game another instance runs.
-close_ksp() { [ $KEEP = 1 ] || { host sh -c 'ours() { for p in $(pgrep -f "[K]SP_x64.exe"); do tr "\\0" "\\n" < /proc/$p/environ 2>/dev/null | grep -q "instances/shipyard-dev/" && echo $p; done; }; for p in $(ours); do kill $p; done; sleep 5; for p in $(ours); do kill -9 $p; done; true'; echo "closed KSP"; }; }
+close_ksp() { [ $KEEP = 1 ] || { host sh -c 'ours() { for p in $(pgrep -f "[K]SP_x64.exe"); do tr "\\0" "\\n" < /proc/$p/environ 2>/dev/null | grep -q "instances/'$INST'/" && echo $p; done; }; for p in $(ours); do kill $p; done; sleep 5; for p in $(ours); do kill -9 $p; done; true'; echo "closed KSP"; }; }
 # Stall check: none of KSP.log, Player.log and the dev driver's devdriver-marker.txt changing for 60 s means the game
 # or the driver hung (KSP.log alone can pause while Player.log and the driver carry on).
 LASTSIZE=-1; LASTGROW=$(date +%s)

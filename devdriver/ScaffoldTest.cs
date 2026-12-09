@@ -68,8 +68,8 @@ public partial class ShipyardDevDriver
                 if (!r.gameObject.scene.IsValid()) continue;
                 var mf = r.GetComponent<MeshFilter>(); var mn = mf != null && mf.sharedMesh != null ? mf.sharedMesh.name : "";
                 string path = r.gameObject.name; for (var t = r.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
-                var low = (path + " " + mn).ToLowerInvariant();
-                if (!low.Contains("scaffold") && !low.Contains("lattice") && !low.Contains("tube")) continue;
+                var low = (path + " " + mn).ToLowerInvariant().Replace("scaffold kerman", "");   // the test's Engineer, not a mesh
+                if (!r.gameObject.activeInHierarchy || (!low.Contains("scaffold") && !low.Contains("lattice"))) continue;   // live renderers only ("tube" matched stock tuberia/test tubes)
                 int vc = mf != null && mf.sharedMesh != null ? mf.sharedMesh.vertexCount : -1;
                 hits.Add(r.GetType().Name + " '" + path + "' mesh '" + mn + "' " + vc + " v active " + r.gameObject.activeInHierarchy + " enabled " + r.enabled);
                 if (r.gameObject.name.StartsWith("KSPShipyard scaffold")) { shells++; pillarVerts = vc; }
@@ -224,6 +224,29 @@ public partial class ShipyardDevDriver
                 ScSiteUp(job, out var scV); scSp = scV?.parts.FirstOrDefault(x => x.persistentId == job.PortPartPersistentId);
                 var sr = Object.FindObjectsOfType<MeshFilter>().Where(f => f.sharedMesh != null && f.sharedMesh.name == "scaffold").Select(f => f.GetComponent<MeshRenderer>()).FirstOrDefault(r => r != null);
                 if (scSp != null && sr != null) { scLocal = scSp.transform.InverseTransformPoint(sr.bounds.center); L(M + ": GEOM scaffold centre in site-part frame " + scLocal.ToString("F2")); }
+            }
+            {
+                // The FULL scaffold before the teardown, framed from outside with highlighting off; frame time with it standing.
+                var fr0 = Object.FindObjectsOfType<MeshFilter>().Where(f => f.sharedMesh != null && f.sharedMesh.name == "scaffold").Select(f => f.GetComponent<MeshRenderer>()).FirstOrDefault(r => r != null);
+                if (fr0 != null)
+                {
+                    ScNoHighlight(); ScCensus(M + " full");
+                    var tp = fr0.bounds.center; float size = fr0.bounds.size.magnitude;
+                    var fwd = ScSiteFwd(job); if (fwd == Vector3.zero) fwd = -FlightCamera.fetch.transform.forward;
+                    float d = Mathf.Max(6f, size * 1.2f);
+                    var dir = ScClear(tp + fwd * d, tp, null) || !ScClear(tp - fwd * d, tp, null) ? fwd : -fwd;
+                    var fc = FlightCamera.fetch; fc.DeactivateUpdate();
+                    float sum = 0; int nf = 0;
+                    for (float t = Time.realtimeSinceStartup; Time.realtimeSinceStartup - t < 3; nf++) { fc.transform.position = tp + dir * d; fc.transform.LookAt(tp, FlightGlobals.getUpAxis(tp)); yield return null; if (nf > 5) sum += Time.unscaledDeltaTime; }
+                    float withMs = sum / Mathf.Max(1, nf - 6) * 1000;
+                    fr0.enabled = false; sum = 0; nf = 0;
+                    for (float t = Time.realtimeSinceStartup; Time.realtimeSinceStartup - t < 3; nf++) { yield return null; if (nf > 5) sum += Time.unscaledDeltaTime; }
+                    float withoutMs = sum / Mathf.Max(1, nf - 6) * 1000;
+                    fr0.enabled = true;
+                    L(M + ": PERF frame time (same view) scaffold shown " + withMs.ToString("F2") + " ms, hidden " + withoutMs.ToString("F2") + " ms; " + fr0.GetComponent<MeshFilter>().sharedMesh.vertexCount + " v");
+                    fc.ActivateUpdate();
+                    yield return ScLook(tp, dir, d, "sc-full-closeup");
+                }
             }
             Scaffolding.DevFreezeHalf = true;
             job.WorkDone = job.WorkRequired;

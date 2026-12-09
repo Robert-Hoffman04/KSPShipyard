@@ -137,6 +137,8 @@ public partial class ShipyardDevDriver
             GameObject areaGo = null;
             try { areaGo = SfGeom(job); } catch (System.Exception ex) { L(M + ": GEOM failed: " + ex); }
             Vector3 tp = Vector3.zero, dir = Vector3.zero; float d = 0;
+            GameEvents.onHideUI.Fire();   // F2: closes Kerbal Engineer's flight windows (and the HUD) for the pillar shots
+            L(M + ": UI hidden (F2) for the shots");
             foreach (var pct in new[] { 25.0, 10.0 })
             {
                 Step(M + " " + pct);
@@ -177,6 +179,7 @@ public partial class ShipyardDevDriver
                 yield return ScLook(tp, right2 + up2 * 0.15f, 70f, "sf-axis-side");
                 yield return ScLook(tp, up2, 90f, "sf-axis-up");
             }
+            GameEvents.onShowUI.Fire();
             SfMark("finished");
         }
     }

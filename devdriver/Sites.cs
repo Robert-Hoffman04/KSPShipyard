@@ -134,8 +134,13 @@ public partial class ShipyardDevDriver
             }
             Check(found, M + ": a visible point on the launch-site tab (" + at + ")");
             if (!found) yield break;
-            MoveCursor(at);
-            for (float t = Time.realtimeSinceStartup; (c.panel.anchoredPosition - c.positionHovered).sqrMagnitude > 1 && Time.realtimeSinceStartup - t < 5;) yield return null;
+            // The panel slides only on a real hover enter: retry (cursor off and back on, a little lower each time) if it stays put.
+            for (int tr = 0; tr < 4 && (c.panel.anchoredPosition - c.positionHovered).sqrMagnitude > 1; tr++)
+            {
+                if (tr > 0) { L(M + ": launch-site panel did not slide; hover retry " + tr); MoveCursor(new Vector2(Screen.width * 0.5f, Screen.height * 0.5f)); yield return new WaitForSeconds(0.5f); }
+                MoveCursor(at + new Vector2(0, -6 * tr));
+                for (float t = Time.realtimeSinceStartup; (c.panel.anchoredPosition - c.positionHovered).sqrMagnitude > 1 && Time.realtimeSinceStartup - t < 4;) yield return null;
+            }
             Check((c.panel.anchoredPosition - c.positionHovered).sqrMagnitude <= 1, M + ": launch-site panel slid out under the real mouse (at " + c.panel.anchoredPosition + ")");
             yield return Wait(1, "panel open");
         }

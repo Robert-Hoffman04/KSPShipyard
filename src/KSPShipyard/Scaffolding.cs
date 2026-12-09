@@ -106,7 +106,7 @@ namespace KSPShipyard
         // ---------------- shape
 
         /// <summary>One collider of a design part as an oriented box in the design (port) frame.</summary>
-        internal struct Box { public Vector3 C, X, Y, Z, H; }
+        internal struct Box { public Vector3 C, X, Y, Z, H; public string Part; }
 
         private static readonly Dictionary<string, List<KeyValuePair<Matrix4x4, Bounds>>> prefabBoxes = new Dictionary<string, List<KeyValuePair<Matrix4x4, Bounds>>>();
 
@@ -143,6 +143,12 @@ namespace KSPShipyard
             return l;
         }
 
+        private static bool IsClamp(string name)
+        {
+            var info = PartLoader.getPartInfoByName(name.Replace('_', '.')) ?? PartLoader.getPartInfoByName(name);
+            return info?.partPrefab != null && info.partPrefab.FindModuleImplementing<LaunchClamp>() != null;
+        }
+
         private static Vector3 V3(string s)
         {
             var p = (s ?? "").Split(',');
@@ -158,7 +164,7 @@ namespace KSPShipyard
         }
 
         /// <summary>The design's colliders in the port frame (the proxy root, the design's first part, sits on the port).</summary>
-        private static List<Box> DesignBoxes(ConfigNode design, Matrix4x4 frame)
+        private static List<Box> DesignBoxes(ConfigNode design, Matrix4x4 frame, bool landed = true)
         {
             var parts = design.GetNodes("PART");
             var res = new List<Box>();
@@ -168,6 +174,7 @@ namespace KSPShipyard
                 string id = pn.GetValue("part") ?? "";
                 int u = id.LastIndexOf('_');
                 string name = u > 0 ? id.Substring(0, u) : id;
+                if (!landed && IsClamp(name)) continue;   // off the ground the launch clamps are left out of the craft (CraftSiteLaunch.ClampSubtrees)
                 var m = proxy * Matrix4x4.TRS(V3(pn.GetValue("pos")), Q(pn.GetValue("rot")), Vector3.one);
                 foreach (var kv in PrefabBoxes(name))
                 {
@@ -179,6 +186,7 @@ namespace KSPShipyard
                         C = w.MultiplyPoint3x4(b.center),
                         X = ax.normalized, Y = ay.normalized, Z = az.normalized,
                         H = new Vector3(b.extents.x * ax.magnitude, b.extents.y * ay.magnitude, b.extents.z * az.magnitude),
+                        Part = name,
                     });
                 }
             }
@@ -225,7 +233,7 @@ namespace KSPShipyard
 
         /// <summary>The pillar pieces (those passing <paramref name="keep"/>) in one mesh. The material is unlit, so a simple
         /// fixed-light shade from the piece normals is baked into the vertex colours.</summary>
-        private static void Fill(Mesh mesh, List<PillarPlacement> pillars, Vec3 cell, System.Func<PillarPlacement, bool> keep)
+        private static List<int> Fill(Mesh mesh, List<PillarPlacement> pillars, Vec3 cell, System.Func<PillarPlacement, bool> keep)
         {
             var pm = ScaffoldPillars.Combine(pillars, cell, Pieces(), keep);
             var vs = pm.Vertices.Select(F).ToList();
@@ -240,6 +248,36 @@ namespace KSPShipyard
             mesh.indexFormat = vs.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
             mesh.SetVertices(vs); mesh.SetNormals(pm.Normals.Select(F).ToList()); mesh.SetColors(cs); mesh.SetTriangles(pm.Triangles, 0);
             mesh.RecalculateBounds();
+            return pm.Triangles;
+        }
+
+        /// <summary>Dev log: the kept cells' 6-connected clusters with the parts whose colliders touch each.</summary>
+        private static void LogClusters(string jobId, ScaffoldGrid g, List<Box> boxes)
+        {
+            var obbs = boxes.Select(b => new ObbBox(D(b.C), D(b.X), D(b.Y), D(b.Z), D(b.H))).ToList();
+            var seen = new HashSet<(int, int, int)>();
+            var half = new Vec3(g.Cell.X * 0.5, g.Cell.Y * 0.5, g.Cell.Z * 0.5);
+            int n = 0;
+            foreach (var start in g.Cells.Keys)
+            {
+                if (!seen.Add(start)) continue;
+                var comp = new List<(int, int, int)> { start };
+                for (int i = 0; i < comp.Count; i++)
+                {
+                    var (x, y, z) = comp[i];
+                    foreach (var nb in new[] { (x + 1, y, z), (x - 1, y, z), (x, y + 1, z), (x, y - 1, z), (x, y, z + 1), (x, y, z - 1) })
+                        if (g.Cells.ContainsKey(nb) && seen.Add(nb)) comp.Add(nb);
+                }
+                var names = new Dictionary<string, int>();
+                foreach (var (x, y, z) in comp)
+                {
+                    var c = g.Corner(x, y, z); var cc = new Vec3(c.X + half.X, c.Y + half.Y, c.Z + half.Z);
+                    for (int b = 0; b < obbs.Count; b++) if (ScaffoldGrid.Overlaps(obbs[b], cc, half)) { names.TryGetValue(boxes[b].Part, out int k); names[boxes[b].Part] = k + 1; }
+                }
+                var lo = comp.Aggregate((a, b) => (System.Math.Min(a.Item1, b.Item1), System.Math.Min(a.Item2, b.Item2), System.Math.Min(a.Item3, b.Item3)));
+                var hi = comp.Aggregate((a, b) => (System.Math.Max(a.Item1, b.Item1), System.Math.Max(a.Item2, b.Item2), System.Math.Max(a.Item3, b.Item3)));
+                Log($"job {jobId}: cluster {n++}: {comp.Count} cell(s) {lo}..{hi}; parts {string.Join(", ", names.OrderByDescending(kv => kv.Value).Select(kv => kv.Key + " x" + kv.Value).ToArray())}");
+            }
         }
 
         /// <summary>Dev check: the last scaffold's design root position in the site part's space.</summary>
@@ -253,7 +291,7 @@ namespace KSPShipyard
             var sd = job.SiteData;
             float.TryParse(sd?.GetValue("floorY"), NumberStyles.Float, CultureInfo.InvariantCulture, out float floorY);
             bool.TryParse(sd?.GetValue("landed"), out bool landed);
-            var boxes = DesignBoxes(job.Design, Matrix4x4.Translate(Vector3.up * CraftSiteLaunch.DesignLift(floorY, CraftSiteLaunch.LowestOf(sd), landed)));   // the rest of CraftSiteLaunch.DesignToSitePart is the shell's transform below
+            var boxes = DesignBoxes(job.Design, Matrix4x4.Translate(Vector3.up * CraftSiteLaunch.DesignLift(floorY, CraftSiteLaunch.LowestOf(sd), landed)), landed);   // the rest of CraftSiteLaunch.DesignToSitePart is the shell's transform below
             if (boxes.Count == 0) { Log($"job {job.Id}: no colliders in the design; no scaffold"); return null; }
             double fillPct = DevFillPercent ?? ShipyardConfig.Settings.ScaffoldFillPercent;
             if (Pieces() == null) return null;
@@ -261,6 +299,7 @@ namespace KSPShipyard
             var hg = grid.Histogram;
             Log($"job {job.Id}: cell fills % [{string.Join(" ", grid.Fill.Values.OrderBy(f => f).Select(f => (f * 100).ToString("F1", CultureInfo.InvariantCulture)).ToArray())}]");
             Log($"job {job.Id}: cell fill 0-10% {hg[0]}, 10-25% {hg[1]}, 25-50% {hg[2]}, 50-100% {hg[3]}; thin-part cells max fill {(grid.ThinMaxFill < 0 ? "none" : (grid.ThinMaxFill * 100).ToString("F1") + "%")}; threshold {fillPct:F0}% keeps {grid.Cells.Count} of {grid.Fill.Count}");
+            LogClusters(job.Id, grid, boxes);
             var cellV = F(grid.Cell);
             float cell = cellV.y;   // teardown layers: one cell high along the site's up
             EnsureMaterial();
@@ -294,16 +333,26 @@ namespace KSPShipyard
         /// <summary>Completion: the scaffold is taken down from the top (world up) in layers of one cell over a few seconds.</summary>
         private IEnumerator Teardown(Shell s)
         {
-            var tr = s.Go.transform;
-            var up = (tr.position - FlightGlobals.getMainBody(tr.position).position).normalized;
-            float H(PillarPlacement g) => Vector3.Dot(tr.TransformVector(F(g.Base) + Vector3.up * (s.Cell * 0.5f)), (Vector3)up);
+            // Layers along the site frame's up (the shell's local Y, the pillars' axis), not the body's radial up: at an
+            // orbital site the two differ and a radial cut left stray pillar groups standing beside the craft.
+            float H(PillarPlacement g) => (float)g.Base.Y + s.Cell * 0.5f;
             float top = s.Pillars.Max(H), bottom = s.Pillars.Min(H);
             int layers = Mathf.Max(1, Mathf.CeilToInt((top - bottom) / s.Cell));
-            Log($"teardown: {layers} layer(s) over {TeardownSeconds:F1} s");
+            // One rebuild, pieces ordered bottom up: each layer is then a prefix of the triangle list (no per-layer mesh rebuild).
+            var t0 = Time.realtimeSinceStartup;
+            var order = s.Pillars.OrderBy(H).ToList();
+            var tris = Fill(s.Mesh, order, s.CellSize, null);
+            var prefix = new int[order.Count + 1];
+            { var pcs = Pieces(); for (int k = 0; k < order.Count; k++) prefix[k + 1] = prefix[k] + pcs[(int)order[k].Piece].Triangles.Count; }
+            var hs = order.Select(H).ToList();
+            Log($"teardown: {layers} layer(s) over {TeardownSeconds:F1} s; ordered mesh in {(Time.realtimeSinceStartup - t0) * 1000:F0} ms");
             for (int i = 1; i <= layers && s.Go != null; i++)
             {
                 float cut = top - i * (top - bottom) / layers + 0.001f;
-                Fill(s.Mesh, s.Pillars, s.CellSize, g => H(g) < cut);
+                int keepN = 0; while (keepN < hs.Count && hs[keepN] < cut) keepN++;
+                var t1 = Time.realtimeSinceStartup;
+                s.Mesh.SetTriangles(tris.GetRange(0, prefix[keepN]), 0, false);
+                if (i == 1) Log($"teardown: layer cut in {(Time.realtimeSinceStartup - t1) * 1000:F1} ms");
                 yield return new WaitForSecondsRealtime(TeardownSeconds / layers);   // real time: unaffected by time warp
                 if (DevFreezeHalf && i == (layers + 1) / 2) { Log("frozen"); while (DevFreezeHalf && s.Go != null) yield return null; }
             }
