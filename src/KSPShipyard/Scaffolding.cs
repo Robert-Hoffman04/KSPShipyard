@@ -11,8 +11,9 @@ namespace KSPShipyard
     /// <summary>
     /// PLAN §20: construction scaffolding. While a build job waits for its construction time, a visual-only voxel shell of the
     /// design stands where the craft will appear (in the port frame, the craft's final pose): the design's part colliders (from
-    /// the part prefabs, posed by the design's part poses) are split into cubic cells of 1-2 m, every occupied cell is scaffold,
-    /// and the outer faces of the occupied cells are drawn as a frame lattice (edge tubes and one diagonal brace per face, shared
+    /// the part prefabs, posed by the design's part poses) are split into cells of a grid fitted to their bounds (about 0.75 m, at most 40 per axis), every cell overlapping a
+    /// collider is scaffold,
+    /// and the outer faces of the occupied cells, clamped to the colliders in each cell, are drawn as a frame lattice (edge tubes and one diagonal brace per face, shared
     /// edges once) in one combined mesh without colliders. When the craft is placed the scaffold comes down from the top.
     /// </summary>
     [KSPAddon(KSPAddon.Startup.Flight, false)]
@@ -27,6 +28,10 @@ namespace KSPShipyard
 
         /// <summary>Dev hook (set by the dev driver only): hold the teardown at half way until cleared, logging "scaffold: frozen".</summary>
         public static bool DevFreezeHalf;
+        /// <summary>Dev hook: overrides scaffoldFillPercent when set.</summary>
+        public static double? DevFillPercent;
+        /// <summary>Dev hook: set to rebuild every standing scaffold on the next update (cleared when done).</summary>
+        public static bool DevRebuild;
         private const float EdgeRadius = 0.06f, BraceRadius = 0.04f;
         private static readonly Color EdgeColor = new Color(1f, 0.78f, 0.1f, 0.9f);
         private static readonly Color BraceColor = new Color(0.62f, 0.62f, 0.6f, 0.75f);
@@ -66,6 +71,13 @@ namespace KSPShipyard
             next = Time.unscaledTime + 0.5f;
             var sc = ShipyardScenario.Instance;
             if (sc == null || !HighLogic.LoadedSceneIsFlight || !FlightGlobals.ready) return;
+            if (DevRebuild)
+            {
+                DevRebuild = false;
+                foreach (var sh in shells.Values) Kill(sh);
+                shells.Clear();
+                Log("rebuild requested");
+            }
             var live = new HashSet<string>();
             foreach (var job in sc.Jobs)
             {
@@ -176,76 +188,16 @@ namespace KSPShipyard
             return res;
         }
 
-        /// <summary>
-        /// Occupied cells: a cell counts when the separating-axis test on the box's three axes can't separate it from the
-        /// collider box (the cell's own axes are left out, so where rounding decides the cell is inside: never undersized).
-        /// </summary>
-        internal static HashSet<Vector3Int> Voxelize(List<Box> boxes, float cell)
-        {
-            var occ = new HashSet<Vector3Int>();
-            float h = cell / 2;
-            foreach (var b in boxes)
-            {
-                var ext = new Vector3(
-                    Mathf.Abs(b.X.x) * b.H.x + Mathf.Abs(b.Y.x) * b.H.y + Mathf.Abs(b.Z.x) * b.H.z,
-                    Mathf.Abs(b.X.y) * b.H.x + Mathf.Abs(b.Y.y) * b.H.y + Mathf.Abs(b.Z.y) * b.H.z,
-                    Mathf.Abs(b.X.z) * b.H.x + Mathf.Abs(b.Y.z) * b.H.y + Mathf.Abs(b.Z.z) * b.H.z);
-                var lo = Vector3Int.FloorToInt((b.C - ext) / cell);
-                var hi = Vector3Int.FloorToInt((b.C + ext) / cell);
-                float rx = h * (Mathf.Abs(b.X.x) + Mathf.Abs(b.X.y) + Mathf.Abs(b.X.z));
-                float ry = h * (Mathf.Abs(b.Y.x) + Mathf.Abs(b.Y.y) + Mathf.Abs(b.Y.z));
-                float rz = h * (Mathf.Abs(b.Z.x) + Mathf.Abs(b.Z.y) + Mathf.Abs(b.Z.z));
-                for (int x = lo.x; x <= hi.x; x++)
-                    for (int y = lo.y; y <= hi.y; y++)
-                        for (int z = lo.z; z <= hi.z; z++)
-                        {
-                            var d = (new Vector3(x + 0.5f, y + 0.5f, z + 0.5f) * cell) - b.C;
-                            if (Mathf.Abs(Vector3.Dot(d, b.X)) > b.H.x + rx) continue;
-                            if (Mathf.Abs(Vector3.Dot(d, b.Y)) > b.H.y + ry) continue;
-                            if (Mathf.Abs(Vector3.Dot(d, b.Z)) > b.H.z + rz) continue;
-                            occ.Add(new Vector3Int(x, y, z));
-                        }
-            }
-            return occ;
-        }
+        private static Vec3 D(Vector3 v) => new Vec3(v.x, v.y, v.z);
+        private static Vector3 F(Vec3 v) => new Vector3((float)v.X, (float)v.Y, (float)v.Z);
 
-        /// <summary>Cell size by craft size: about 24 cells along the longest side, between 1 and 2 m.</summary>
-        internal static float CellSize(List<Box> boxes)
+        /// <summary>The scaffold shape (PLAN §20): a grid fitted to the colliders' bounds, full-SAT occupancy, outer faces
+        /// clamped to the colliders in each cell (see <see cref="ScaffoldGrid"/>).</summary>
+        internal static ScaffoldGrid Shape(List<Box> boxes, double fillPercent, out List<Seg> segs)
         {
-            if (boxes.Count == 0) return 1;
-            var b = new Bounds(boxes[0].C, Vector3.zero);
-            foreach (var x in boxes) b.Encapsulate(new Bounds(x.C, x.H * 2));   // rough: axis lengths as if aligned
-            float m = Mathf.Max(b.size.x, b.size.y, b.size.z);
-            return Mathf.Clamp(m / 24f, 1f, 2f);
-        }
-
-        private static readonly Vector3Int[] Dirs = { Vector3Int.right, Vector3Int.left, Vector3Int.up, Vector3Int.down, new Vector3Int(0, 0, 1), new Vector3Int(0, 0, -1) };
-
-        /// <summary>The lattice: every outer face of the occupied cells, its four edges (each edge once) and one diagonal brace.</summary>
-        internal static List<Seg> Lattice(HashSet<Vector3Int> occ, float cell)
-        {
-            var edges = new HashSet<long>();
-            var segs = new List<Seg>();
-            long Key(Vector3Int a, int axis) => ((((long)(a.x + 100000) * 200003L) + (a.y + 100000)) * 200003L + (a.z + 100000)) * 3 + axis;
-            void Edge(Vector3Int a, int axis)
-            {
-                if (!edges.Add(Key(a, axis))) return;
-                var b = a; b[axis] += 1;
-                segs.Add(new Seg { A = (Vector3)a * cell, B = (Vector3)b * cell });
-            }
-            foreach (var c in occ)
-                for (int d = 0; d < 6; d++)
-                {
-                    if (occ.Contains(c + Dirs[d])) continue;
-                    int axis = d / 2;
-                    var o = c; if (d % 2 == 0) o[axis] += 1;   // the face's corner on the plane
-                    int u = (axis + 1) % 3, v = (axis + 2) % 3;
-                    var ou = o; ou[u] += 1; var ov = o; ov[v] += 1; var ouv = ou; ouv[v] += 1;
-                    Edge(o, u); Edge(o, v); Edge(ou, v); Edge(ov, u);
-                    bool flip = ((c.x + c.y + c.z) & 1) == 0;
-                    segs.Add(flip ? new Seg { A = (Vector3)o * cell, B = (Vector3)ouv * cell, Brace = true } : new Seg { A = (Vector3)ou * cell, B = (Vector3)ov * cell, Brace = true });
-                }
-            return segs;
+            var g = ScaffoldGrid.Build(boxes.Select(b => new ObbBox(D(b.C), D(b.X), D(b.Y), D(b.Z), D(b.H))).ToList(), fillPercent / 100.0);
+            segs = g.Lattice().Select(x => new Seg { A = F(x.A), B = F(x.B), Brace = x.Brace }).ToList();
+            return g;
         }
 
         // ---------------- mesh
@@ -302,9 +254,13 @@ namespace KSPShipyard
             float lift = landed ? CraftSiteLaunch.GroundClearance : 0;
             var boxes = DesignBoxes(job.Design, Matrix4x4.Translate(Vector3.up * (lift - floorY)));
             if (boxes.Count == 0) { Log($"job {job.Id}: no colliders in the design; no scaffold"); return null; }
-            float cell = CellSize(boxes);
-            var occ = Voxelize(boxes, cell);
-            var segs = Lattice(occ, cell);
+            double fillPct = DevFillPercent ?? ShipyardConfig.Settings.ScaffoldFillPercent;
+            var grid = Shape(boxes, fillPct, out var segs);
+            var hg = grid.Histogram;
+            Log($"job {job.Id}: cell fills % [{string.Join(" ", grid.Fill.Values.OrderBy(f => f).Select(f => (f * 100).ToString("F1", CultureInfo.InvariantCulture)).ToArray())}]");
+            Log($"job {job.Id}: cell fill 0-10% {hg[0]}, 10-25% {hg[1]}, 25-50% {hg[2]}, 50-100% {hg[3]}; thin-part cells max fill {(grid.ThinMaxFill < 0 ? "none" : (grid.ThinMaxFill * 100).ToString("F1") + "%")}; threshold {fillPct:F0}% keeps {grid.Cells.Count} of {grid.Fill.Count}");
+            var cellV = F(grid.Cell);
+            float cell = cellV.y;   // teardown layers: one cell high along the site's up
             EnsureMaterial();
             var go = new GameObject("KSPShipyard scaffold " + job.ShipName);
             go.layer = 0;
@@ -319,9 +275,9 @@ namespace KSPShipyard
             mr.sharedMaterial = mat;
             mr.shadowCastingMode = ShadowCastingMode.Off;
             mr.receiveShadows = false;
-            Shown[job.Id] = occ.Count;
-            Log($"job {job.Id} '{job.ShipName}': {boxes.Count} collider(s) -> {occ.Count} cell(s) of {cell:F2} m, {segs.Count} tube(s), {mesh.vertexCount} vertices, bounds {mesh.bounds.size} in {(Time.realtimeSinceStartup - t0) * 1000:F0} ms");
-            return new Shell { JobId = job.Id, PortPid = port.persistentId, Go = go, Mesh = mesh, Cell = cell, Segs = segs, Cells = occ.Count };
+            Shown[job.Id] = grid.Cells.Count;
+            Log($"job {job.Id} '{job.ShipName}': {boxes.Count} collider(s) -> {grid.Cells.Count} cell(s) of {cellV.x:F2}x{cellV.y:F2}x{cellV.z:F2} m ({grid.Nx}x{grid.Ny}x{grid.Nz}), {segs.Count} tube(s), {mesh.vertexCount} vertices, bounds {mesh.bounds.size} in {(Time.realtimeSinceStartup - t0) * 1000:F0} ms");
+            return new Shell { JobId = job.Id, PortPid = port.persistentId, Go = go, Mesh = mesh, Cell = cell, Segs = segs, Cells = grid.Cells.Count };
         }
 
         /// <summary>Completion: the scaffold is taken down from the top (world up) in layers of one cell over a few seconds.</summary>

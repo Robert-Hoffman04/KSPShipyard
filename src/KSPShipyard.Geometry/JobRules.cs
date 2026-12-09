@@ -43,6 +43,8 @@ namespace KSPShipyard.Geometry
         public double FloodGapClose = 0.05;
         /// <summary>Flood marker: containment tolerance (m) of design parts against the filled space.</summary>
         public double FloodTolerance = 0.3;
+        /// <summary>PLAN §20: a scaffold cell is drawn only when at least this percentage of it is inside the colliders.</summary>
+        public double ScaffoldFillPercent = 25;
         public List<MaterialSpec> Materials = new List<MaterialSpec>
         {
             new MaterialSpec { Resource = "Ore", TonnesPerTonne = 1 },

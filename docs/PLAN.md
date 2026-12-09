@@ -632,6 +632,8 @@ Design:
   craft will appear, in the craft's final pose. It is drawn whenever the site is loaded in flight.
 - **Shape (voxel shell):** the design's part colliders are split into cubic cells of about 1–2 m. Every occupied cell gets
   scaffold. The result is a blocky outline of the vehicle: stack, side boosters, wings.
+- **Fill threshold (user, 2026-12-08):** a cell gets scaffold only when at least `scaffoldFillPercent` of its volume is
+  inside the craft's colliders (setting in `KSPShipyard.cfg`), so thin parts such as radiator fins are not boxed in.
 - **Look (frame lattice):** thin metal tubes on the cell edges, with diagonal braces, in construction grey/yellow. It is
   see-through so the site stays readable. Shared edges are drawn once.
 - **Progress:** static. The full scaffold appears when the job starts and stays unchanged until completion.
