@@ -69,6 +69,7 @@ namespace KSPShipyard
             try { LoadNode.Invoke(ed, new object[] { craft, CraftBrowserDialog.LoadType.Normal }); }
             finally { loading = false; }
             StandOnFloor(ed);
+            SiteRefitEvents.Instance.StartCoroutine(RestorePoses(ed, pv));
             Site = site;
             VesselPid = pv.persistentId;
             Nearest = nearest;
@@ -82,6 +83,46 @@ namespace KSPShipyard
             // refit taken straight after the load showed a false refund.
             if (nearest && CraftSites.IsSite(site)) SiteRefitEvents.Instance.StartCoroutine(TakeBaseline(ed, site));
             return true;
+        }
+
+        /// <summary>Puts every part back where the vessel has it (relative to the root) once the parts have started. The snapshot
+        /// keeps no attach-node positions, so in the editor TweakScale and ModulePartVariants/B9PartSwitch re-apply their node
+        /// offsets from the prefab's in OnStart and shift the attached parts (seen: J-10s on a scaled NFLV cluster mount 0.45 m
+        /// off, a docking port 0.14 m, a scaled core's subtree 0.08 m). The craft site vessel model puts its poses back the
+        /// same way (ConstructionSite.VesselModelSettle). Parents first, so a child is placed after the parent it rides on.</summary>
+        private static System.Collections.IEnumerator RestorePoses(EditorLogic ed, ProtoVessel pv)
+        {
+            var parts = ed?.ship?.parts;
+            var snaps = pv.protoPartSnapshots;
+            if (parts == null || parts.Count != snaps.Count) { Log($"poses: {parts?.Count ?? -1} of {snaps.Count} parts loaded; not restored"); yield break; }
+            yield return null;
+            for (int f = 0; f < 120 && parts.Any(q => q != null && !q.editorStarted); f++) yield return null;
+            yield return new WaitForEndOfFrame();
+            if (ed == null || ed.ship == null || ed.ship.parts != parts && !ed.ship.parts.SequenceEqual(parts)) { Log("poses: refit gone before its parts started"); yield break; }
+            var rootT = parts[0].transform;
+            Quaternion frame = rootT.rotation * Quaternion.Inverse(snaps[0].rotation);
+            Vector3 origin = rootT.position - frame * snaps[0].position;
+            int Depth(Part q) { int d = 0; for (var x = q.parent; x != null; x = x.parent) d++; return d; }
+            int moved = 0; float worst = 0;
+            foreach (int i in Enumerable.Range(0, parts.Count).OrderBy(i => Depth(parts[i])))
+            {
+                var q = parts[i];
+                if (q == null || i == 0) continue;
+                Vector3 pos = origin + frame * snaps[i].position;
+                Quaternion rot = frame * snaps[i].rotation;
+                float d = (q.transform.position - pos).magnitude;
+                if (d > 1e-3f || Quaternion.Angle(q.transform.rotation, rot) > 0.05f) { moved++; worst = Mathf.Max(worst, d); }
+                q.transform.SetPositionAndRotation(pos, rot);
+                if (q.parent != null)
+                {
+                    q.attPos = Vector3.zero;
+                    q.attPos0 = q.transform.localPosition;
+                    q.attRotation = Quaternion.identity;
+                    q.attRotation0 = q.transform.localRotation;
+                }
+            }
+            Log($"poses: {moved} part(s) moved by their modules' start put back (worst {worst:F3} m)");
+            if (moved > 0) { StandOnFloor(ed); GameEvents.onEditorShipModified.Fire(ed.ship); }
         }
 
         private static System.Collections.IEnumerator TakeBaseline(EditorLogic ed, string site)
