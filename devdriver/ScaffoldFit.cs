@@ -56,6 +56,38 @@ public partial class ShipyardDevDriver
             foreach (var s in perPart) L("SF " + pct + "%: " + s);
         }
 
+        static Vector3 sfEditorCentre; static float sfEditorFloor;
+
+        // The three centres in world space: the site area (as Show build area computes it), the scaffold mesh, the editor craft.
+        // Also draws the area (returned) for the shots.
+        static GameObject SfGeom(ShipyardJob job)
+        {
+            ScSiteUp(job, out var site);
+            var sp = site.parts.First(x => x.persistentId == job.PortPartPersistentId);
+            ModuleBuildPad.SiteFrameOf(sp, out var lp, out var lr);
+            var fpos = sp.transform.position + sp.transform.rotation * lp; var frot = sp.transform.rotation * lr;
+            var body = site.mainBody;
+            var markers = site.parts.SelectMany(p => p.FindModulesImplementing<ModuleBuildMarker>()).ToList();
+            var mode = markers.Any(m => m.Type == MarkerType.Flood) ? BuildMode.Flood : site.LandedOrSplashed ? BuildMode.Ground : BuildMode.Orbital;
+            var r = BuildAreaCollector.CollectParts(fpos, frot, (fpos - body.position).normalized, site.parts, mode, ShipyardConfig.Settings);
+            bool any = false; Vector3 lo = Vector3.zero, hi = Vector3.zero;
+            foreach (var v in r.Result.Volume.GetMesh(BuildAreaVisual.GroundDisplayHeight).Vertices)
+            { var w = fpos + frot * BuildAreaCollector.ToVector3(v); if (!any) { lo = hi = w; any = true; } lo = Vector3.Min(lo, w); hi = Vector3.Max(hi, w); }
+            var areaC = (lo + hi) * 0.5f;
+            var go = Object.FindObjectsOfType<MeshFilter>().First(f => f.sharedMesh != null && f.sharedMesh.name == "scaffold");
+            var scC = go.GetComponent<MeshRenderer>().bounds.center;
+            float.TryParse(job.SiteData?.GetValue("floorY"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out sfEditorFloor); var edC = go.transform.TransformPoint(sfEditorCentre - new Vector3(0, sfEditorFloor, 0));
+            var inv = Quaternion.Inverse(frot);
+            string S(Vector3 w) => w.ToString("F2") + " site-frame " + (inv * (w - fpos)).ToString("F2");
+            L("SF: GEOM area world AABB " + lo.ToString("F2") + ".." + hi.ToString("F2") + " centre " + S(areaC));
+            L("SF: GEOM scaffold world centre " + S(scC) + " (scaffold frame origin " + S(go.transform.position) + ")");
+            L("SF: GEOM editor craft centre mapped to world " + S(edC));
+            L("SF: GEOM scaffold-area " + (scC - areaC).magnitude.ToString("F2") + " m, editor-scaffold " + (edC - scC).magnitude.ToString("F2") + " m");
+            var vis = BuildAreaVisual.Create("SF area", r.Mode, r.LampPoints, r.Result.Volume);
+            vis.transform.SetPositionAndRotation(fpos, frot); vis.transform.SetParent(sp.transform, true);
+            return vis;
+        }
+
         IEnumerator ScaffoldFit(string spec)
         {
             const string M = "SF";
@@ -87,6 +119,12 @@ public partial class ShipyardDevDriver
             yield return Wait(3, "craft");
             yield return AiCloseDialogs(M);
             SfMark("loaded");
+            {
+                bool any = false; var eb = new Bounds();
+                foreach (var q in EditorLogic.fetch.ship.parts) foreach (var c in q.GetComponentsInChildren<Collider>()) { if (!c.enabled || c.isTrigger) continue; if (!any) { eb = c.bounds; any = true; } else eb.Encapsulate(c.bounds); }
+                sfEditorCentre = eb.center; sfEditorFloor = 0;
+                L(M + ": GEOM editor craft bounds centre " + eb.center.ToString("F2") + " size " + eb.size.ToString("F2") + " floorY " + sfEditorFloor.ToString("F2") + " (editor space; area centre is the origin)");
+            }
             Step(M + " launch");
             yield return SlLaunchClick(M);
             yield return StWaitScene(GameScenes.FLIGHT, "launch");
@@ -96,6 +134,8 @@ public partial class ShipyardDevDriver
             SfMark("scaffold");
             yield return Wait(4, "settle");
 
+            GameObject areaGo = null;
+            try { areaGo = SfGeom(job); } catch (System.Exception ex) { L(M + ": GEOM failed: " + ex); }
             Vector3 tp = Vector3.zero, dir = Vector3.zero; float d = 0;
             foreach (var pct in new[] { 25.0, 10.0 })
             {
@@ -128,6 +168,15 @@ public partial class ShipyardDevDriver
                 SfMark("shot " + pct);
             }
             Scaffolding.DevFillPercent = null;
+            if (areaGo != null)
+            {
+                // Two perpendicular views from outside the dock, build area hidden.
+                BuildAreaVisual.Destroy(areaGo);
+                var fwd2 = ScSiteFwd(job); var up2 = ScSiteUp(job, out _); var right2 = Vector3.Cross(up2, fwd2).normalized;
+                yield return ScLook(tp, fwd2 + up2 * 0.15f, 130f, "sf-axis-fwd");
+                yield return ScLook(tp, right2 + up2 * 0.15f, 70f, "sf-axis-side");
+                yield return ScLook(tp, up2, 90f, "sf-axis-up");
+            }
             SfMark("finished");
         }
     }

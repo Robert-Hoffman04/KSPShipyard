@@ -744,4 +744,45 @@ namespace KSPShipyard
             savedVab = savedSph = null;
         }
     }
+
+    /// <summary>A craft loaded into a craft-site editor keeps the position it was saved at in its stock building, which is
+    /// nowhere in particular relative to the site's build area (the editor origin is the area's centre, CraftSiteArea): the
+    /// Dry Dock's Discovery Drive came in 10 m up and 12.5 m forward, so its scaffold and spawn hugged the dock's side. On a
+    /// normal load the craft is moved to the area: centred horizontally; in orbital/flood areas also vertically (on the
+    /// ground the floor keeps it).</summary>
+    [KSPAddon(KSPAddon.Startup.EditorAny, false)]
+    public class CraftSiteLoadCentre : MonoBehaviour
+    {
+        private void Start() => GameEvents.onEditorLoad.Add(OnLoad);
+        private void OnDestroy() => GameEvents.onEditorLoad.Remove(OnLoad);
+
+        private void OnLoad(ShipConstruct ship, KSP.UI.Screens.CraftBrowserDialog.LoadType type)
+        {
+            if (type != KSP.UI.Screens.CraftBrowserDialog.LoadType.Normal) return;
+            StopAllCoroutines(); StartCoroutine(Centre());
+        }
+
+        private System.Collections.IEnumerator Centre()
+        {
+            // A normal load restarts the editor; the site's area is applied once its vessel's parts have started.
+            for (int f = 0; f < 600 && !(CraftSiteArea.Has && EditorLogic.RootPart != null); f++) yield return null;
+            yield return null;
+            var el = EditorLogic.fetch;
+            if (!CraftSiteArea.Has || el == null || EditorLogic.RootPart == null || !CraftSites.IsSite(el.launchSiteName)) yield break;
+            bool any = false; var b = new Bounds();
+            foreach (var p in el.ship.parts)
+                foreach (var c in p.GetComponentsInChildren<Collider>())
+                {
+                    if (!c.enabled || c.isTrigger) continue;
+                    if (!any) { b = c.bounds; any = true; } else b.Encapsulate(c.bounds);
+                }
+            if (!any) yield break;
+            var d = -b.center;
+            if (CraftSites.Landed(el.launchSiteName)) d.y = 0;
+            if (d.sqrMagnitude < 1e-4f) yield break;
+            EditorLogic.RootPart.transform.position += d;
+            GameEvents.onEditorShipModified.Fire(el.ship);
+            ImmersiveEditor.Log($"craft site load: '{el.ship.shipName}' centred in the build area (moved by {d:F2}; bounds centre was {b.center:F2})");
+        }
+    }
 }
