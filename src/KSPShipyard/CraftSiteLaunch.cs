@@ -167,7 +167,27 @@ namespace KSPShipyard
         public static List<ProtoCrewMember> SiteCrew()
         {
             var s = AtCraftSite ? CraftSites.Find(EditorLogic.fetch.launchSiteName) : null;
-            return s != null ? s.Vessel.GetVesselCrew().Where(c => c != null).ToList() : new List<ProtoCrewMember>();
+            return s != null ? CrewOf(s.Vessel) : new List<ProtoCrewMember>();
+        }
+
+        /// <summary>The kerbals aboard a site's vessel. Loaded: its parts' crew. Unloaded (editor, KSC): read from its part snapshots, which are what the save
+        /// holds; ProtoVessel.GetVesselCrew is a list cached when the vessel was loaded from the save and misses a kerbal
+        /// seated in a part snapshot since.</summary>
+        public static List<ProtoCrewMember> CrewOf(ProtoVessel pv)
+        {
+            if (pv == null) return new List<ProtoCrewMember>();
+            var v = pv.vesselRef;
+            if (v != null && v.loaded) return v.GetVesselCrew().Where(c => c != null).ToList();
+            return pv.protoPartSnapshots.SelectMany(pp => pp.protoModuleCrew).Where(c => c != null).Distinct().ToList();
+        }
+
+        /// <summary>The one design-to-site mapping: editor (design) coordinates to the site part's local space. The build-area
+        /// frame (ModuleBuildPad.AreaFrameOf) with the editor floor on it, plus the ground clearance on the ground. The
+        /// scaffold, the spawned craft (new and refit) all use it, so the craft lands where its scaffold stood.</summary>
+        public static Matrix4x4 DesignToSitePart(Part sitePart, Vector3 areaOffset, float floorY, bool landed)
+        {
+            ModuleBuildPad.AreaFrameOf(sitePart, areaOffset, out var fp, out var fr);
+            return Matrix4x4.TRS(fp, fr, Vector3.one) * Matrix4x4.Translate(Vector3.up * ((landed ? GroundClearance : 0) - floorY));
         }
 
         public static Dictionary<string, double> Have(ProtoVessel pv)
@@ -204,7 +224,7 @@ namespace KSPShipyard
             var site = CraftSites.Find(el.launchSiteName);
             e.Site = site;
             if (site == null) { e.Blockers.Add(Loc.T("#KSPShipyard_SiteAreaInvalid")); return e; }
-            foreach (var c in site.Vessel.GetVesselCrew()) if (c != null && ConstructionContext.IsEngineer(c)) e.EngineerLevels.Add(c.experienceLevel);
+            foreach (var c in CrewOf(site.Vessel)) if (c != null && ConstructionContext.IsEngineer(c)) e.EngineerLevels.Add(c.experienceLevel);
             e.Have = Have(site.Vessel);
             if (el.ship == null || EditorLogic.RootPart == null) return e;
             bool landed = e.Landed = CraftSites.Landed(site.Name);
@@ -276,7 +296,7 @@ namespace KSPShipyard
             }
 
             // Seats: the editor's choice where it names a kerbal at the site; any other filled seat takes the next free site kerbal.
-            var crew = site.Vessel.GetVesselCrew().Where(c => c != null).ToList();
+            var crew = CrewOf(site.Vessel);
             var m = DesignCrew.Current();
             var seats = new List<DesignCrew.Seat>();
             var ownSeats = new List<DesignCrew.Seat>();
@@ -502,23 +522,20 @@ namespace KSPShipyard
                     if (!c.enabled || c.isTrigger || c.gameObject.layer == 21) continue;
                     lowest = Mathf.Min(lowest, c.bounds.min.y);
                 }
-            // The editor pose in the same site frame the editor view used (SiteFrameOf, deck lift included), so the craft
-            // stands where the player saw it; on the ground plus the stock clearance. (Dropping the craft to the frame point
-            // put a craft built on Sterling's deck 5 m inside the pad.)
+            // The editor pose through the one design-to-site mapping (DesignToSitePart), so the craft stands where the player
+            // saw it in the editor and where its scaffold stood.
             float lift = p.Landed ? GroundClearance : 0;
             var root = ship.parts[0].localRoot;
             float editorRootY = root.transform.position.y;
-            var rootLocal = new Pose(root.transform.position + Vector3.up * (lift - p.FloorY), root.transform.rotation);
-            Vector3 RootPos() => sitePart.transform.TransformPoint(fp) + sitePart.transform.rotation * fr * rootLocal.position;
-            Quaternion RootRot() => sitePart.transform.rotation * fr * rootLocal.rotation;
+            var design = DesignToSitePart(sitePart, p.AreaOffset, p.FloorY, p.Landed);
+            var rootLocal = new Pose(design.MultiplyPoint3x4(root.transform.position), design.rotation * root.transform.rotation);   // in the site part's space
+            Vector3 RootPos() => sitePart.transform.TransformPoint(rootLocal.position);
+            Quaternion RootRot() => sitePart.transform.rotation * rootLocal.rotation;
             root.transform.SetPositionAndRotation(RootPos(), RootRot());   // the other parts are its children until assembly
             if (p.Landed)
             {
                 // The ground under the craft: the frame plane, the site's own colliders (deck, rim) and the terrain, straight
-                // beneath sample points of every craft collider. The craft is raised out of anything above its bottom; a craft
-                // without launch clamps is also lowered onto the ground, as stock PutShipToGround puts the lowest point on the
-                // spawn point (an SPH craft floats in the editor: E42 dropped 9.7 m onto its gear, broke them and rolled). With
-                // clamps the editor pose is kept (the clamps reach the ground themselves).
+                // beneath sample points of every craft collider. The craft is only raised out of anything above its bottom.
                 Physics.SyncTransforms();
                 var up = (sitePart.transform.rotation * fr) * Vector3.up;
                 var fpw = sitePart.transform.TransformPoint(fp);
@@ -545,10 +562,11 @@ namespace KSPShipyard
                             minGap = Mathf.Min(minGap, bottom - ground);
                         }
                     }
-                float shift = minGap == float.MaxValue ? 0 : GroundClearance - minGap;
-                if (clamped) shift = Mathf.Max(0, shift);
-                if (shift != 0) { rootLocal.position += Vector3.up * shift; root.transform.SetPositionAndRotation(RootPos(), RootRot()); }
-                Log($"{(shift >= 0 ? "raised" : "lowered")} {Mathf.Abs(shift):F2} m onto the ground under the craft (lowest gap {minGap:F2} m{(clamped ? ", clamps: raise only" : "")})");
+                // Raise only: the craft keeps its editor height (where the scaffold stood) unless it would start inside
+                // the ground; lowering it onto the ground put it 9.9 m below its scaffold at Kerbin Ship Yard.
+                float shift = minGap == float.MaxValue ? 0 : Mathf.Max(0, GroundClearance - minGap);
+                if (shift != 0) { rootLocal.position += fr * Vector3.up * shift; root.transform.SetPositionAndRotation(RootPos(), RootRot()); }
+                Log($"raised {shift:F2} m out of the ground under the craft (lowest gap {minGap:F2} m{(clamped ? ", clamped" : "")})");
             }
             var od = root.gameObject.GetComponent<OrbitDriver>() ?? root.gameObject.AddComponent<OrbitDriver>();
             od.orbit = new Orbit(site.orbit);
@@ -576,6 +594,17 @@ namespace KSPShipyard
             void SetCraftOrbit(OrbitDriver.UpdateMode mode)
             {
                 nv.orbitDriver.SetOrbitMode(mode);
+                // The orbit driver places the root at the orbit position minus localCoM. A new packed vessel has no localCoM
+                // yet (zero until its rigidbodies run), so the first off-rails update moved the craft by its whole CoM
+                // offset (Kerbal X: 9.9 m off its scaffold). The CoM from the parts' masses, as VesselPrecalculate takes it.
+                double ms = 0; Vector3d sum = Vector3d.zero;
+                foreach (var q in nv.parts)
+                {
+                    double pm = q.mass + q.GetResourceMass();
+                    if (pm <= 0) continue;
+                    sum += (Vector3d)q.partTransform.TransformPoint(q.CoMOffset) * pm; ms += pm;
+                }
+                if (ms > 0) nv.localCoM = nv.vesselTransform.InverseTransformPoint(sum / ms);
                 var off = (Vector3d)(nv.rootPart.partTransform.TransformPoint(nv.localCoM) - site.rootPart.partTransform.TransformPoint(site.localCoM));
                 nv.orbit.UpdateFromStateVectors(site.orbit.pos + off.xzy, site.orbit.vel, site.orbit.referenceBody, Planetarium.GetUniversalTime());
             }

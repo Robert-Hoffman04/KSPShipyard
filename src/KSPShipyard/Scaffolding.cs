@@ -252,7 +252,7 @@ namespace KSPShipyard
             float.TryParse(sd?.GetValue("floorY"), NumberStyles.Float, CultureInfo.InvariantCulture, out float floorY);
             bool.TryParse(sd?.GetValue("landed"), out bool landed);
             float lift = landed ? CraftSiteLaunch.GroundClearance : 0;
-            var boxes = DesignBoxes(job.Design, Matrix4x4.Translate(Vector3.up * (lift - floorY)));
+            var boxes = DesignBoxes(job.Design, Matrix4x4.Translate(Vector3.up * (lift - floorY)));   // the rest of CraftSiteLaunch.DesignToSitePart is the shell's transform below
             if (boxes.Count == 0) { Log($"job {job.Id}: no colliders in the design; no scaffold"); return null; }
             double fillPct = DevFillPercent ?? ShipyardConfig.Settings.ScaffoldFillPercent;
             var grid = Shape(boxes, fillPct, out var segs);

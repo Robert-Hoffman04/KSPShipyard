@@ -116,28 +116,31 @@ public partial class ShipyardDevDriver
                 if (vn.GetValue("name") == "Kerbin Ship Yard - Alpha") SlFill(vn.GetNodes("PART")[0]);
                 if (vn.GetValue("landedAt") == "LaunchPad") { fs.RemoveNode(vn); L(M + ": removed '" + vn.GetValue("name") + "' from the LaunchPad in the copy"); }
             }
+            {
+                // The site needs a builder aboard (ManualTest's yard has none): an Engineer seated in the save itself, in the
+                // site part's crew and in the roster as Assigned, as KSP saves crew. (Seating him in the loaded game's part
+                // snapshot was lost: the game is reloaded from the save before the editor, and he never reached it.)
+                var yard = fs.GetNodes("VESSEL").FirstOrDefault(v => v.GetValue("name") == "Kerbin Ship Yard - Alpha");
+                var roster = game.GetNode("ROSTER");
+                var bill = roster?.GetNodes("KERBAL").FirstOrDefault(k => k.GetValue("trait") == "Engineer");
+                if (yard != null && bill != null)
+                {
+                    var k = bill.CreateCopy();
+                    k.SetValue("name", "Scaffold Kerman"); k.SetValue("state", "Assigned"); k.SetValue("idx", "0"); k.SetValue("hero", "False");
+                    roster.AddNode(k);
+                    yard.GetNodes("PART")[0].AddValue("crew", "Scaffold Kerman");
+                    L(M + ": Engineer Scaffold Kerman seated in the save's site part " + yard.GetNodes("PART")[0].GetValue("name"));
+                }
+                else L(M + ": could not seat an Engineer (yard " + (yard != null) + ", engineer template " + (bill != null) + ")");
+            }
             sfs.Save(sfsPath);
             var g = GamePersistence.LoadGame("persistent", StSave, true, false);
             HighLogic.SaveFolder = StSave; HighLogic.CurrentGame = g; g.Start();
             { var nk = g.CrewRoster.GetNewKerbal(ProtoCrewMember.KerbalType.Crew); nk.rosterStatus = ProtoCrewMember.RosterStatus.Available; L(M + ": added available kerbal " + nk.name + " to the roster"); }
-            {
-                // The site needs a builder aboard (ManualTest's yard has none): an Engineer in the copy's site part.
-                var pv = g.flightState.protoVessels.FirstOrDefault(v => v.vesselName == "Kerbin Ship Yard - Alpha");
-                var pp = pv?.protoPartSnapshots.FirstOrDefault(x => x.partInfo != null && x.partInfo.partPrefab.CrewCapacity > x.protoModuleCrew.Count) ?? pv?.protoPartSnapshots[0];
-                if (pp != null)
-                {
-                    var en = g.CrewRoster.GetNewKerbal(ProtoCrewMember.KerbalType.Crew);
-                    KerbalRoster.SetExperienceTrait(en, "Engineer");
-                    en.rosterStatus = ProtoCrewMember.RosterStatus.Assigned; en.seatIdx = pp.protoModuleCrew.Count;
-                    pp.protoModuleCrew.Add(en); pp.protoCrewNames.Add(en.name);
-                    L(M + ": Engineer " + en.name + " added aboard the site part " + pp.partName);
-                }
-            }
             yield return StWaitScene(GameScenes.SPACECENTER, "start");
             if (aiTimedOut) yield break;
             ImmersiveEditor.Enabled = true; stockEditorVisit = true;
-            // The Engineer put aboard above doesn't count at the site (engineers 0): the cheat lifts the requirement.
-            ShipyardCheats.NoBuildingRequirements = true; L(M + ": cheat 'No building requirements' on");
+            ShipyardCheats.NoBuildingRequirements = false; L(M + ": no cheat: the Engineer aboard must count");
             yield return Wait(3, "ksc");
 
             // ---- 4. stock pad: instant, no job.
@@ -162,6 +165,9 @@ public partial class ShipyardDevDriver
             Step(M + " cancel");
             yield return ScDockLaunch(M, "sc-c1");
             var job = ScJob();
+            var engEv = CraftSiteLaunch.Events.LastOrDefault(e => e.Contains("; engineers "));
+            L(M + ": engineer event: " + engEv);
+            Check(engEv != null && !engEv.EndsWith("engineers 0") && !ShipyardCheats.NoBuildingRequirements, M + ": engineer aboard counted without the cheat");
             Check(job != null, M + ": dock launch made a site job (" + job?.Describe() + ")");
             if (job == null) yield break;
             Locate(job, out var site);
@@ -221,6 +227,7 @@ public partial class ShipyardDevDriver
                 foreach (var q in nv.parts) foreach (var c in q.GetComponentsInChildren<Collider>()) { if (!c.enabled || c.isTrigger || c.gameObject.layer == 21) continue; if (!any) { cb = c.bounds; any = true; } else cb.Encapsulate(c.bounds); }
                 var cl = scSp.transform.InverseTransformPoint(cb.center);
                 L(M + ": GEOM spawned craft centre in site-part frame " + cl.ToString("F2") + " vs scaffold " + scLocal.ToString("F2") + ": " + (cl - scLocal).magnitude.ToString("F2") + " m apart");
+                Check((cl - scLocal).magnitude < 0.3f, M + ": spawned craft centre within 0.3 m of the scaffold centre (" + (cl - scLocal).magnitude.ToString("F2") + " m)");
             }
             yield return ScWatch(nv, ScSiteUp(job, out _), M, "1 site-job craft", 70);
 
