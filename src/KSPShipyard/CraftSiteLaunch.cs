@@ -134,19 +134,40 @@ namespace KSPShipyard
         private static string Amounts(Dictionary<string, double> d) =>
             string.Join(", ", d.Select(kv => ShipyardApp.ResName(kv.Key) + " " + kv.Value.ToString("F1", CultureInfo.InvariantCulture)).ToArray());
 
-        /// <summary>Launch pressed at a craft site. Returns false (and says why) if the site can't pay.</summary>
-        public static bool Launch(EditorLogic el)
+        /// <summary>What a launch at the open craft site would cost and take (PLAN §9.3/§20.1), and what blocks it. Shared by
+        /// Launch and the Shipyard app.</summary>
+        public sealed class Estimate
         {
+            public CraftSites.Site Site;
+            public bool Landed, Refit;
+            public List<Part> Parts = new List<Part>();
+            public DesignCost Cost;
+            public Dictionary<string, double> Refund = new Dictionary<string, double>();
+            public Dictionary<string, double> Have = new Dictionary<string, double>();
+            public List<int> EngineerLevels = new List<int>();
+            public double Work, Rate, Hours;
+            public int Changed;
+            public List<string> Blockers = new List<string>();
+            public bool Cheat;
+        }
+
+        public static Estimate Evaluate(EditorLogic el, bool log = false)
+        {
+            var e = new Estimate { Cheat = ShipyardCheats.NoBuildingRequirements };
             var site = CraftSites.Find(el.launchSiteName);
-            if (site == null || el.ship == null || EditorLogic.RootPart == null) { Log("no site or no craft"); return false; }
-            bool landed = CraftSites.Landed(site.Name);
+            e.Site = site;
+            if (site == null) { e.Blockers.Add(Loc.T("#KSPShipyard_SiteAreaInvalid")); return e; }
+            foreach (var c in site.Vessel.GetVesselCrew()) if (c != null && ConstructionContext.IsEngineer(c)) e.EngineerLevels.Add(c.experienceLevel);
+            e.Have = Have(site.Vessel);
+            if (el.ship == null || EditorLogic.RootPart == null) return e;
+            bool landed = e.Landed = CraftSites.Landed(site.Name);
             // Off the ground the launch clamps are left out (see ClampSubtrees), so they cost nothing.
             var dropped = landed ? new HashSet<Part>() : ClampSubtrees(el.ship.parts);
-            var parts = el.ship.parts.Where(q => !dropped.Contains(q)).ToList();
-            var cost = DesignSession.ComputeCost(parts, new ConstructionContext());
-            if (!string.IsNullOrEmpty(cost.MaterialError)) { Msg(Loc.T("#KSPShipyard_SiteLaunchFailed", site.Display, cost.MaterialError)); return false; }
-            bool refit = SiteRefit.Nearest && SiteRefit.Site == site.Name;
-            var refund = new Dictionary<string, double>();
+            var parts = e.Parts = el.ship.parts.Where(q => !dropped.Contains(q)).ToList();
+            var cost = e.Cost = DesignSession.ComputeCost(parts, new ConstructionContext());
+            if (!string.IsNullOrEmpty(cost.MaterialError)) { e.Blockers.Add(Loc.T("#KSPShipyard_SiteLaunchFailed", site.Display, cost.MaterialError)); return e; }
+            bool refit = e.Refit = SiteRefit.Nearest && SiteRefit.Site == site.Name;
+            var refund = e.Refund;
             // PLAN §19: vessels brought in from the Nearby craft tab count as a baseline too (only their difference is paid).
             var baseline = NearbyCraft.Baseline(el);
             if (refit && SiteRefit.Baseline != null)
@@ -162,22 +183,48 @@ namespace KSPShipyard
                     if (d > JobRules.AmountEpsilon) net[k] = d;
                     else if (d < -JobRules.AmountEpsilon && !ShipyardConfig.Ignored(k)) refund[k] = -d;
                 }
-                foreach (var q in parts)
-                    if (!SiteRefit.BaselineMass.TryGetValue(q.craftID, out float m0)) Log($"mass: new part {q.partInfo.name} {q.mass - DesignSession.CrewMass(q):F4} t");
-                    else if (System.Math.Abs(q.mass - DesignSession.CrewMass(q) - m0) > 1e-5f) Log($"mass: {q.partInfo.name} {m0:F4} -> {q.mass - DesignSession.CrewMass(q):F4} t");
-                Log($"refit from flight: dry {cost.DryMass:F4} t; full cost {Amounts(cost.Total)}; charged the difference {Amounts(net)}; refund {Amounts(refund)}");
+                if (log)
+                {
+                    foreach (var q in parts)
+                        if (!SiteRefit.BaselineMass.TryGetValue(q.craftID, out float m0)) Log($"mass: new part {q.partInfo.name} {q.mass - DesignSession.CrewMass(q):F4} t");
+                        else if (System.Math.Abs(q.mass - DesignSession.CrewMass(q) - m0) > 1e-5f) Log($"mass: {q.partInfo.name} {m0:F4} -> {q.mass - DesignSession.CrewMass(q):F4} t");
+                    Log($"refit from flight: dry {cost.DryMass:F4} t; full cost {Amounts(cost.Total)}; charged the difference {Amounts(net)}; refund {Amounts(refund)}");
+                }
                 cost.Total = net;
             }
-            if (ShipyardCheats.NoBuildingRequirements) { Log($"cheat 'No building requirements': nothing charged (cost would be {Amounts(cost.Total)})"); cost.Total = new Dictionary<string, double>(); }
-            var have = Have(site.Vessel);
-            var shortBy = cost.Total.Where(kv => kv.Value > (have.TryGetValue(kv.Key, out double h) ? h : 0) + JobRules.AmountEpsilon).ToList();
-            Log($"'{el.ship.shipName}' at '{site.Display}': cost {Amounts(cost.Total)}; site has {Amounts(have)}");
+            if (e.Cheat) { if (log) Log($"cheat 'No building requirements': nothing charged (cost would be {Amounts(cost.Total)})"); cost.Total = new Dictionary<string, double>(); }
+            // PLAN §20.1: a refit's work counts only the added or changed parts.
+            var changed = refit ? parts.Where(q => !SiteRefit.BaselineMass.TryGetValue(q.craftID, out float m0) || System.Math.Abs(q.mass - DesignSession.CrewMass(q) - m0) > 1e-5f).ToList() : parts;
+            var workCost = refit ? DesignSession.ComputeCost(changed, new ConstructionContext()) : cost;
+            e.Changed = changed.Count;
+            e.Work = changed.Count == 0 ? 0 : workCost.WorkHours;
+            e.Rate = JobRules.Rate(ShipyardConfig.Settings, e.EngineerLevels);
+            e.Hours = JobRules.EstimatedHours(e.Work, 0, e.Rate);
+            // PLAN §9.3: building needs a kerbal who can build aboard the site (the cheat waives it, as it does the cost).
+            if (e.EngineerLevels.Count == 0 && !e.Cheat) e.Blockers.Add(Loc.T("#KSPShipyard_SiteNoEngineer", site.Display));
+            var shortBy = cost.Total.Where(kv => kv.Value > (e.Have.TryGetValue(kv.Key, out double h) ? h : 0) + JobRules.AmountEpsilon).ToList();
             if (shortBy.Count > 0)
             {
                 string what = string.Join(", ", shortBy.Select(kv => ShipyardApp.ResName(kv.Key) + " (" + kv.Value.ToString("F1", CultureInfo.InvariantCulture) + " needed, "
-                    + (have.TryGetValue(kv.Key, out double h) ? h : 0).ToString("F1", CultureInfo.InvariantCulture) + " aboard)").ToArray());
-                Msg(Loc.T("#KSPShipyard_SiteLaunchShort", site.Display, what));
-                Log("refused: short of " + what);
+                    + (e.Have.TryGetValue(kv.Key, out double h) ? h : 0).ToString("F1", CultureInfo.InvariantCulture) + " aboard)").ToArray());
+                e.Blockers.Add(Loc.T("#KSPShipyard_SiteLaunchShort", site.Display, what));
+            }
+            return e;
+        }
+
+        /// <summary>Launch pressed at a craft site. Returns false (and says why) if the site can't pay or has no one to build.</summary>
+        public static bool Launch(EditorLogic el)
+        {
+            var est = Evaluate(el, true);
+            var site = est.Site;
+            if (site == null) { Log("no site"); Msg(est.Blockers.FirstOrDefault() ?? "no site"); return false; }
+            if (el.ship == null || EditorLogic.RootPart == null) { Log("no craft"); return false; }
+            var cost = est.Cost; var parts = est.Parts; bool landed = est.Landed, refit = est.Refit; var refund = est.Refund;
+            Log($"'{el.ship.shipName}' at '{site.Display}': cost {Amounts(cost.Total)}; site has {Amounts(est.Have)}; engineers {est.EngineerLevels.Count}");
+            if (est.Blockers.Count > 0)
+            {
+                foreach (var b in est.Blockers) Msg(b);
+                Log("refused: " + string.Join(" | ", est.Blockers.ToArray()));
                 return false;
             }
 
@@ -232,14 +279,12 @@ namespace KSPShipyard
                 FloorY = EditorStockFloor.Y,
                 Landed = landed, Cost = cost.Total, Seats = seats, OwnSeats = ownSeats, Refund = refund,
             };
-            // PLAN §20.1: the launch becomes a construction job. A refit's work counts only the added or changed parts; the
-            // original vessel stays as it is until the job completes (then it is replaced, see Spawn).
-            var changed = refit ? parts.Where(q => !SiteRefit.BaselineMass.TryGetValue(q.craftID, out float m0) || System.Math.Abs(q.mass - DesignSession.CrewMass(q) - m0) > 1e-5f).ToList() : parts;
-            var workCost = refit ? DesignSession.ComputeCost(changed, new ConstructionContext()) : cost;
-            Current.Work = changed.Count == 0 ? 0 : workCost.WorkHours;
+            // PLAN §20.1: the launch becomes a construction job (Evaluate counted a refit's added or changed parts only); the
+            // original vessel is replaced when the job completes (see Spawn).
+            Current.Work = est.Work;
             Current.DryMass = cost.DryMass; Current.PartCount = parts.Count;
             if (refit && SiteRefit.Nearest) { Current.RefitPid = SiteRefit.VesselPid; SiteRefit.Clear(); }
-            Log($"work {Current.Work:F1} h ({changed.Count} of {parts.Count} part(s) to build){(Current.RefitPid != 0 ? $", replaces vessel {Current.RefitPid} at completion" : "")}");
+            Log($"work {Current.Work:F1} h ({est.Changed} of {parts.Count} part(s) to build){(Current.RefitPid != 0 ? $", replaces vessel {Current.RefitPid} at completion" : "")}");
             NearbyCraft.BeforeCraftSiteLaunch(el);
             int idx = HighLogic.CurrentGame.flightState.protoVessels.IndexOf(site.Vessel);
             Log($"flight on '{site.Display}' (vessel {idx}), floor y {Current.FloorY:F2}, {(Current.Landed ? "landed" : "orbital")}");

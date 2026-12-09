@@ -33,6 +33,10 @@ namespace KSPShipyard
         public string Text { get; private set; } = "";
         public bool PanelShown => appFrame != null && appFrame.gameObject.activeInHierarchy;
         public Toggle OutlineToggle { get; private set; }
+        /// <summary>The immersive editor's app (PLAN §20.1): shown only at a craft site, computed against the site's vessel.</summary>
+        public bool SiteMode { get; private set; }
+        private GameObject outlineRow;
+        public bool ButtonShown => appLauncherButton != null && appLauncherButton.container != null && appLauncherButton.container.gameObject.activeSelf;
 
         private static void Log(string s) => Debug.Log($"[{ShipyardVersion.Name}] shipyard app: {s}");
 
@@ -42,6 +46,15 @@ namespace KSPShipyard
             UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(go, scene);
             var app = go.AddComponent<ShipyardApp>();
             app.appLauncherIcon = MakeIcon();
+            return app;
+        }
+
+        public static ShipyardApp CreateSite(GameObject host)
+        {
+            var app = host.AddComponent<ShipyardApp>();
+            app.SiteMode = true;
+            app.appLauncherIcon = MakeIcon();
+            Log("site app created");
             return app;
         }
 
@@ -85,6 +98,8 @@ namespace KSPShipyard
             if (trText != null) trText.text = "\u00a0\n\u00a0";   // the row keeps a line of height; the toggle fills it
             OutlineToggle = StockAppUI.CreateToggle(tr.transform, Loc.T("#KSPShipyard_ShowBuildArea"), ShipyardScenario.Instance == null || ShipyardScenario.Instance.ShowAreaInEditor, SetOutline);
             bodies.Add(tr);
+            outlineRow = tr.gameObject;
+            if (SiteMode) outlineRow.SetActive(false);
             var st = list.CreateBody("");
             statusText = st.GetComponentInChildren<TextMeshProUGUI>();
             bodies.Add(st);
@@ -133,6 +148,17 @@ namespace KSPShipyard
 
         private void Update()
         {
+            if (SiteMode && appLauncherButton != null && appLauncherButton.container != null)
+            {
+                bool show = CraftSiteLaunch.AtCraftSite;
+                var go = appLauncherButton.container.gameObject;
+                if (go.activeSelf != show)
+                {
+                    if (!show && IsShowing) appLauncherButton.SetFalse();
+                    go.SetActive(show);
+                    Log("launcher button " + (show ? "shown (craft site)" : "hidden (stock site)"));
+                }
+            }
             if (appFrame == null || !appFrame.gameObject.activeInHierarchy || Time.unscaledTime < nextRefresh) return;
             nextRefresh = Time.unscaledTime + 0.25f;
             Refresh();
@@ -157,8 +183,49 @@ namespace KSPShipyard
             return d != null && !string.IsNullOrEmpty(d.displayName) ? d.displayName : resource;
         }
 
+        private void RefreshSite()
+        {
+            var el = EditorLogic.fetch;
+            if (el == null) return;
+            var e = CraftSiteLaunch.Evaluate(el);
+            Set("craft", Loc.T("#KSPShipyard_App_Site"), e.Site != null ? e.Site.Display + "\n" + Grey(e.Landed ? Loc.T("#KSPShipyard_App_GroundArea") : Loc.T("#KSPShipyard_App_OrbitalArea")) : C(Bad, Loc.T("#KSPShipyard_App_NotValid")));
+            var c = e.Cost;
+            Set("parts", Loc.T("#KSPShipyard_App_Parts"), c == null ? "0" : c.PartCount + (e.Refit ? "\n" + Grey(Loc.T("#KSPShipyard_App_RefitParts", c.PartCount - e.Changed, e.Changed, "-")) : ""));
+            Set("mass", Loc.T("#KSPShipyard_App_DryMass"), Loc.T("#KSPShipyard_App_Tonnes", N(c?.DryMass ?? 0, "F3")));
+            Set("work", Loc.T(e.Refit ? "#KSPShipyard_App_SiteWork" : "#KSPShipyard_App_Work"), Loc.T("#KSPShipyard_App_EngineerHours", N(e.Work)));
+            int eng = e.EngineerLevels.Count;
+            Set("engineers", Loc.T("#KSPShipyard_App_Engineers"), eng > 0 ? Loc.T("#KSPShipyard_App_EngineerRate", eng, N(e.Rate)) : C(Bad, Loc.T("#KSPShipyard_App_None")));
+            Set("time", Loc.T("#KSPShipyard_App_Time"), c == null || c.PartCount == 0 ? "-" : e.Work <= 0 ? "0" : double.IsInfinity(e.Hours) ? C(Bad, Loc.T("#KSPShipyard_App_Never")) : KSPUtil.PrintTimeCompact(e.Hours * 3600, false));
+            var keys = new StringBuilder(Loc.T(e.Refit ? "#KSPShipyard_App_CostDiff" : "#KSPShipyard_App_Cost") + "\n" + Grey(Loc.T("#KSPShipyard_App_ReqAvail")));
+            var vals = new StringBuilder("\n");
+            var total = c?.Total ?? new Dictionary<string, double>();
+            if (total.Count == 0) { keys.Append("\n  " + Loc.T("#KSPShipyard_App_None")); vals.Append("\n"); }
+            foreach (var kv in total.OrderBy(k => k.Key))
+            {
+                e.Have.TryGetValue(kv.Key, out double have);
+                string v = N(kv.Value) + "\u00a0/\u00a0" + N(have);
+                keys.Append("\n  " + ResName(kv.Key));
+                vals.Append("\n" + (kv.Value <= have + JobRules.AmountEpsilon ? v : C(Bad, v)));
+            }
+            if (e.Refund.Count > 0)
+            {
+                keys.Append("\n" + Loc.T("#KSPShipyard_App_Returned")); vals.Append("\n");
+                foreach (var kv in e.Refund.OrderBy(k => k.Key)) { keys.Append("\n  " + ResName(kv.Key)); vals.Append("\n" + C(Good, "+" + N(kv.Value))); }
+            }
+            Set("resources", keys.ToString(), vals.ToString());
+            Set("area", Loc.T("#KSPShipyard_App_Area"), e.Site != null ? C(Good, "valid") : C(Bad, Loc.T("#KSPShipyard_App_NotValid")));
+            string status = e.Blockers.Count == 0 ? C(Good, Loc.T("#KSPShipyard_App_SiteReady"))
+                : C(Bad, Loc.T("#KSPShipyard_App_SiteBlocked") + "\n" + string.Join("\n", e.Blockers.Select(r => "• " + r).ToArray()));
+            if (statusText != null) statusText.text = status;
+            var sb = new StringBuilder();
+            foreach (var kv in rows) sb.Append(kv.Value[0]?.text).Append(" = ").Append(kv.Value[1]?.text).Append('\n');
+            sb.Append(status);
+            Text = sb.ToString();
+        }
+
         public void Refresh()
         {
+            if (SiteMode) { if (rows.Count > 0 && CraftSiteLaunch.AtCraftSite) RefreshSite(); return; }
             var s = DesignSession.Instance;
             if (s == null || s.Cost == null || s.Context == null || rows.Count == 0) return;
             var c = s.Cost; var ctx = s.Context;
@@ -246,6 +313,17 @@ namespace KSPShipyard
             t.SetPixels32(px);
             t.Apply();
             return t;
+        }
+    }
+
+    /// <summary>PLAN §20.1: the immersive VAB/SPH gets the Shipyard app; it shows only while the editor is at a craft site.</summary>
+    [KSPAddon(KSPAddon.Startup.EditorAny, false)]
+    internal class ShipyardSiteApp : MonoBehaviour
+    {
+        private void Start()
+        {
+            if (!ImmersiveEditor.Enabled || EditorHost.Hosting || ShipyardApp.Instance != null) return;
+            ShipyardApp.CreateSite(gameObject);
         }
     }
 }
