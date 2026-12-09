@@ -37,7 +37,16 @@ namespace KSPShipyard.Geometry
         /// inside another are dropped. A union bounding box would cover corners outside every box where boxes meet in a cell.</summary>
         public readonly Dictionary<(int, int, int), List<(Vec3 Lo, Vec3 Hi)>> Cells = new Dictionary<(int, int, int), List<(Vec3, Vec3)>>();
 
-        public static ScaffoldGrid Build(IList<ObbBox> boxes)
+        /// <summary>Fill (0..1) of every cell the SAT found overlapping, kept or dropped: the share of a 4x4x4 sample grid
+        /// inside the union of the boxes (each point once).</summary>
+        public readonly Dictionary<(int, int, int), double> Fill = new Dictionary<(int, int, int), double>();
+        /// <summary>Fill histogram of the overlapping cells: 0-10, 10-25, 25-50, 50-100 %.</summary>
+        public readonly int[] Histogram = new int[4];
+        public const int FillSamples = 4;
+
+        /// <param name="minFill">PLAN §20 fill threshold (0..1): a cell is kept only when at least this share of it is inside
+        /// the boxes. 0 keeps every overlapping cell.</param>
+        public static ScaffoldGrid Build(IList<ObbBox> boxes, double minFill = 0)
         {
             var g = new ScaffoldGrid();
             if (boxes.Count == 0) return g;
@@ -72,7 +81,32 @@ namespace KSPShipyard.Geometry
                             l.Add((tl, th));
                         }
             }
+            foreach (var k in g.Cells.Keys.ToList())
+            {
+                double f = g.CellFill(k, boxes);
+                g.Fill[k] = f;
+                g.Histogram[f < 0.1 ? 0 : f < 0.25 ? 1 : f < 0.5 ? 2 : 3]++;
+                if (minFill > 0 && f < minFill - 1e-9) g.Cells.Remove(k);
+            }
             return g;
+        }
+
+        private double CellFill((int, int, int) k, IList<ObbBox> boxes)
+        {
+            var lo = Corner(k.Item1, k.Item2, k.Item3);
+            int n = FillSamples, inside = 0;
+            for (int i = 0; i < n; i++)
+                for (int j = 0; j < n; j++)
+                    for (int l = 0; l < n; l++)
+                    {
+                        var p = new Vec3(lo.X + (i + 0.5) / n * Cell.X, lo.Y + (j + 0.5) / n * Cell.Y, lo.Z + (l + 0.5) / n * Cell.Z);
+                        foreach (var b in boxes)
+                        {
+                            var d = p - b.C;
+                            if (Math.Abs(Vec3.Dot(d, b.X)) <= b.H.X && Math.Abs(Vec3.Dot(d, b.Y)) <= b.H.Y && Math.Abs(Vec3.Dot(d, b.Z)) <= b.H.Z) { inside++; break; }
+                        }
+                    }
+            return inside / (double)(n * n * n);
         }
 
         private int Idx(double v, int axis)

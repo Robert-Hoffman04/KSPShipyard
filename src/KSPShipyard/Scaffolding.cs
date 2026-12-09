@@ -28,6 +28,10 @@ namespace KSPShipyard
 
         /// <summary>Dev hook (set by the dev driver only): hold the teardown at half way until cleared, logging "scaffold: frozen".</summary>
         public static bool DevFreezeHalf;
+        /// <summary>Dev hook: overrides scaffoldFillPercent when set.</summary>
+        public static double? DevFillPercent;
+        /// <summary>Dev hook: set to rebuild every standing scaffold on the next update (cleared when done).</summary>
+        public static bool DevRebuild;
         private const float EdgeRadius = 0.06f, BraceRadius = 0.04f;
         private static readonly Color EdgeColor = new Color(1f, 0.78f, 0.1f, 0.9f);
         private static readonly Color BraceColor = new Color(0.62f, 0.62f, 0.6f, 0.75f);
@@ -67,6 +71,13 @@ namespace KSPShipyard
             next = Time.unscaledTime + 0.5f;
             var sc = ShipyardScenario.Instance;
             if (sc == null || !HighLogic.LoadedSceneIsFlight || !FlightGlobals.ready) return;
+            if (DevRebuild)
+            {
+                DevRebuild = false;
+                foreach (var sh in shells.Values) Kill(sh);
+                shells.Clear();
+                Log("rebuild requested");
+            }
             var live = new HashSet<string>();
             foreach (var job in sc.Jobs)
             {
@@ -182,9 +193,9 @@ namespace KSPShipyard
 
         /// <summary>The scaffold shape (PLAN §20): a grid fitted to the colliders' bounds, full-SAT occupancy, outer faces
         /// clamped to the colliders in each cell (see <see cref="ScaffoldGrid"/>).</summary>
-        internal static ScaffoldGrid Shape(List<Box> boxes, out List<Seg> segs)
+        internal static ScaffoldGrid Shape(List<Box> boxes, double fillPercent, out List<Seg> segs)
         {
-            var g = ScaffoldGrid.Build(boxes.Select(b => new ObbBox(D(b.C), D(b.X), D(b.Y), D(b.Z), D(b.H))).ToList());
+            var g = ScaffoldGrid.Build(boxes.Select(b => new ObbBox(D(b.C), D(b.X), D(b.Y), D(b.Z), D(b.H))).ToList(), fillPercent / 100.0);
             segs = g.Lattice().Select(x => new Seg { A = F(x.A), B = F(x.B), Brace = x.Brace }).ToList();
             return g;
         }
@@ -243,7 +254,10 @@ namespace KSPShipyard
             float lift = landed ? CraftSiteLaunch.GroundClearance : 0;
             var boxes = DesignBoxes(job.Design, Matrix4x4.Translate(Vector3.up * (lift - floorY)));
             if (boxes.Count == 0) { Log($"job {job.Id}: no colliders in the design; no scaffold"); return null; }
-            var grid = Shape(boxes, out var segs);
+            double fillPct = DevFillPercent ?? ShipyardConfig.Settings.ScaffoldFillPercent;
+            var grid = Shape(boxes, fillPct, out var segs);
+            var hg = grid.Histogram;
+            Log($"job {job.Id}: cell fill 0-10% {hg[0]}, 10-25% {hg[1]}, 25-50% {hg[2]}, 50-100% {hg[3]}; threshold {fillPct:F0}% keeps {grid.Cells.Count} of {grid.Fill.Count}");
             var cellV = F(grid.Cell);
             float cell = cellV.y;   // teardown layers: one cell high along the site's up
             EnsureMaterial();

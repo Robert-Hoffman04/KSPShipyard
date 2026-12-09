@@ -73,3 +73,51 @@ public class ScaffoldGridTests
         Assert.True(g.Cell.Y >= 100.0 / 40 - 1e-9);
     }
 }
+
+public class ScaffoldFillTests
+{
+    private static ObbBox Aligned(double cx, double cy, double cz, double hx, double hy, double hz) =>
+        new ObbBox(new Vec3(cx, cy, cz), Vec3.UnitX, Vec3.UnitY, Vec3.UnitZ, new Vec3(hx, hy, hz));
+
+    private static List<ObbBox> TankWithFin() => new List<ObbBox>
+    {
+        Aligned(0, 2, 0, 1.25, 2, 1.25),            // tank
+        Aligned(4.5, 2, 0.3, 3, 1.5, 0.025),         // 0.05 m radiator fin, 6 m wide, off to the side
+    };
+
+    private static bool AnyCellIn(ScaffoldGrid g, double xMin) =>
+        g.Cells.Keys.Any(k => g.Corner(k.Item1, k.Item2, k.Item3).X >= xMin - 1e-6);
+
+    [Theory]
+    [InlineData(0.10)]
+    [InlineData(0.25)]
+    public void ThinFin_Dropped(double minFill)
+    {
+        var g = ScaffoldGrid.Build(TankWithFin(), minFill);
+        Assert.False(AnyCellIn(g, 1.25 + 0.01), "fin cells should be dropped");
+        Assert.True(g.Histogram[0] > 0);
+        // tank kept
+        Assert.Contains(g.Cells.Keys, k => g.Corner(k.Item1, k.Item2, k.Item3).X < 0);
+    }
+
+    [Fact]
+    public void SolidTank_Kept()
+    {
+        var boxes = new List<ObbBox> { Aligned(0.1, 2, -0.2, 1.25, 2, 1.25) };
+        var g0 = ScaffoldGrid.Build(boxes, 0);
+        var g = ScaffoldGrid.Build(boxes, 0.25);
+        Assert.Equal(g0.Cells.Count, g.Cells.Count);
+        Assert.All(g.Fill.Values, f => Assert.Equal(1.0, f, 6));
+    }
+
+    [Fact]
+    public void ThresholdZero_SameAsBefore()
+    {
+        var boxes = TankWithFin();
+        var g = ScaffoldGrid.Build(boxes, 0);
+        var gd = ScaffoldGrid.Build(boxes);
+        Assert.Equal(gd.Cells.Count, g.Cells.Count);
+        Assert.Equal(g.Fill.Count, g.Cells.Count);
+        Assert.True(AnyCellIn(g, 1.26), "fin cells kept at 0");
+    }
+}
