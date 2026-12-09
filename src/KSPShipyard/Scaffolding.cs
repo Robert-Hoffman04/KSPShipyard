@@ -13,8 +13,8 @@ namespace KSPShipyard
     /// design stands where the craft will appear (in the port frame, the craft's final pose): the design's part colliders (from
     /// the part prefabs, posed by the design's part poses) are split into cells of a grid fitted to their bounds (about 0.75 m, at most 40 per axis), every cell overlapping a
     /// collider is scaffold,
-    /// and the outer faces of the occupied cells, clamped to the colliders in each cell, are drawn as a frame lattice (edge tubes and one diagonal brace per face, shared
-    /// edges once) in one combined mesh without colliders. When the craft is placed the scaffold comes down from the top.
+    /// and each vertical run of kept cells is drawn as a pillar of the user's pieces (bottom / middle / top, top_bottom for one
+    /// cell; see <see cref="ScaffoldPillars"/>) in one combined mesh without colliders. When the craft is placed the scaffold comes down from the top.
     /// </summary>
     [KSPAddon(KSPAddon.Startup.Flight, false)]
     public class Scaffolding : MonoBehaviour
@@ -32,9 +32,6 @@ namespace KSPShipyard
         public static double? DevFillPercent;
         /// <summary>Dev hook: set to rebuild every standing scaffold on the next update (cleared when done).</summary>
         public static bool DevRebuild;
-        private const float EdgeRadius = 0.06f, BraceRadius = 0.04f;
-        private static readonly Color EdgeColor = new Color(1f, 0.78f, 0.1f, 0.9f);
-        private static readonly Color BraceColor = new Color(0.62f, 0.62f, 0.6f, 0.75f);
         private static Material mat;
 
         private sealed class Shell
@@ -44,10 +41,10 @@ namespace KSPShipyard
             public GameObject Go;
             public Mesh Mesh;
             public float Cell;
-            public List<Seg> Segs;
+            public List<PillarPlacement> Pillars;
+            public Vec3 CellSize;
             public int Cells;
         }
-        internal struct Seg { public Vector3 A, B; public bool Brace; }
 
         private readonly Dictionary<string, Shell> shells = new Dictionary<string, Shell>();
         private readonly HashSet<string> spawned = new HashSet<string>();
@@ -193,11 +190,24 @@ namespace KSPShipyard
 
         /// <summary>The scaffold shape (PLAN §20): a grid fitted to the colliders' bounds, full-SAT occupancy, outer faces
         /// clamped to the colliders in each cell (see <see cref="ScaffoldGrid"/>).</summary>
-        internal static ScaffoldGrid Shape(List<Box> boxes, double fillPercent, out List<Seg> segs)
+        internal static ScaffoldGrid Shape(List<Box> boxes, double fillPercent, out List<PillarPlacement> pillars)
         {
             var g = ScaffoldGrid.Build(boxes.Select(b => new ObbBox(D(b.C), D(b.X), D(b.Y), D(b.Z), D(b.H))).ToList(), fillPercent / 100.0);
-            segs = g.Lattice().Select(x => new Seg { A = F(x.A), B = F(x.B), Brace = x.Brace }).ToList();
+            pillars = ScaffoldPillars.Place(g);
             return g;
+        }
+
+        private static List<ObjMesh> pieces;
+
+        /// <summary>The user's pillar pieces (PLAN §20 look), loaded once from GameData/KSPShipyard/Scaffold.</summary>
+        private static List<ObjMesh> Pieces()
+        {
+            if (pieces != null) return pieces;
+            string dir = System.IO.Path.Combine(KSPUtil.ApplicationRootPath, "GameData/KSPShipyard/Scaffold");
+            try { pieces = ScaffoldPillars.PieceFiles.Select(f => ObjMesh.Load(System.IO.Path.Combine(dir, f))).ToList(); }
+            catch (System.Exception e) { Log($"pillar pieces failed to load from {dir}: {e.Message}"); return null; }
+            Log($"pillar pieces loaded: {string.Join(", ", pieces.Select(p => p.Positions.Count + " v").ToArray())}");
+            return pieces;
         }
 
         // ---------------- mesh
@@ -211,35 +221,24 @@ namespace KSPShipyard
             if (mat.HasProperty("_TintColor")) mat.SetColor("_TintColor", new Color(0.5f, 0.5f, 0.5f, 0.5f));
         }
 
-        /// <summary>The segments (those passing <paramref name="keep"/>) as square tubes in one mesh.</summary>
-        private static void Fill(Mesh mesh, List<Seg> segs, System.Func<Seg, bool> keep)
+        private static readonly Vector3 LightDir = new Vector3(0.4f, 0.8f, 0.45f).normalized;
+
+        /// <summary>The pillar pieces (those passing <paramref name="keep"/>) in one mesh. The material is unlit, so a simple
+        /// fixed-light shade from the piece normals is baked into the vertex colours.</summary>
+        private static void Fill(Mesh mesh, List<PillarPlacement> pillars, Vec3 cell, System.Func<PillarPlacement, bool> keep)
         {
-            var vs = new List<Vector3>(); var cs = new List<Color32>(); var ts = new List<int>();
-            foreach (var s in segs)
+            var pm = ScaffoldPillars.Combine(pillars, cell, Pieces(), keep);
+            var vs = pm.Vertices.Select(F).ToList();
+            var cs = new List<Color32>(pm.Colors.Count);
+            for (int i = 0; i < pm.Colors.Count; i++)
             {
-                if (keep != null && !keep(s)) continue;
-                var dir = (s.B - s.A).normalized;
-                var p = Vector3.Cross(dir, Mathf.Abs(dir.y) < 0.9f ? Vector3.up : Vector3.right).normalized;
-                var q = Vector3.Cross(dir, p);
-                float r = s.Brace ? BraceRadius : EdgeRadius;
-                Color32 col = s.Brace ? BraceColor : EdgeColor;
-                int b0 = vs.Count;
-                for (int i = 0; i < 4; i++)
-                {
-                    var off = (i == 0 ? p : i == 1 ? q : i == 2 ? -p : -q) * r;
-                    vs.Add(s.A + off); vs.Add(s.B + off);
-                    cs.Add(col); cs.Add(col);
-                }
-                for (int i = 0; i < 4; i++)
-                {
-                    int a = b0 + i * 2, n = b0 + ((i + 1) % 4) * 2;
-                    ts.Add(a); ts.Add(a + 1); ts.Add(n + 1);
-                    ts.Add(a); ts.Add(n + 1); ts.Add(n);
-                }
+                var c = pm.Colors[i];
+                float k = 0.55f + 0.45f * Mathf.Max(0f, Vector3.Dot(F(pm.Normals[i]), LightDir));
+                cs.Add(new Color32((byte)(c.R * k), (byte)(c.G * k), (byte)(c.B * k), 235));
             }
             mesh.Clear();
             mesh.indexFormat = vs.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
-            mesh.SetVertices(vs); mesh.SetColors(cs); mesh.SetTriangles(ts, 0);
+            mesh.SetVertices(vs); mesh.SetNormals(pm.Normals.Select(F).ToList()); mesh.SetColors(cs); mesh.SetTriangles(pm.Triangles, 0);
             mesh.RecalculateBounds();
         }
 
@@ -257,7 +256,8 @@ namespace KSPShipyard
             var boxes = DesignBoxes(job.Design, Matrix4x4.Translate(Vector3.up * CraftSiteLaunch.DesignLift(floorY, CraftSiteLaunch.LowestOf(sd), landed)));   // the rest of CraftSiteLaunch.DesignToSitePart is the shell's transform below
             if (boxes.Count == 0) { Log($"job {job.Id}: no colliders in the design; no scaffold"); return null; }
             double fillPct = DevFillPercent ?? ShipyardConfig.Settings.ScaffoldFillPercent;
-            var grid = Shape(boxes, fillPct, out var segs);
+            if (Pieces() == null) return null;
+            var grid = Shape(boxes, fillPct, out var pillars);
             var hg = grid.Histogram;
             Log($"job {job.Id}: cell fills % [{string.Join(" ", grid.Fill.Values.OrderBy(f => f).Select(f => (f * 100).ToString("F1", CultureInfo.InvariantCulture)).ToArray())}]");
             Log($"job {job.Id}: cell fill 0-10% {hg[0]}, 10-25% {hg[1]}, 25-50% {hg[2]}, 50-100% {hg[3]}; thin-part cells max fill {(grid.ThinMaxFill < 0 ? "none" : (grid.ThinMaxFill * 100).ToString("F1") + "%")}; threshold {fillPct:F0}% keeps {grid.Cells.Count} of {grid.Fill.Count}");
@@ -279,7 +279,7 @@ namespace KSPShipyard
                 }
             }
             var mesh = new Mesh { name = "scaffold" };
-            Fill(mesh, segs, null);
+            Fill(mesh, pillars, grid.Cell, null);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var mr = go.AddComponent<MeshRenderer>();
             mr.sharedMaterial = mat;
@@ -287,8 +287,8 @@ namespace KSPShipyard
             mr.receiveShadows = false;
             Log($"job {job.Id}: scaffold frame at {go.transform.position} area offset {ModuleBuildPad.AreaOffsetOf(sd):F2}, scaffold world centre {go.transform.TransformPoint(mesh.bounds.center)}");
             Shown[job.Id] = grid.Cells.Count;
-            Log($"job {job.Id} '{job.ShipName}': {boxes.Count} collider(s) -> {grid.Cells.Count} cell(s) of {cellV.x:F2}x{cellV.y:F2}x{cellV.z:F2} m ({grid.Nx}x{grid.Ny}x{grid.Nz}), {segs.Count} tube(s), {mesh.vertexCount} vertices, bounds {mesh.bounds.size} in {(Time.realtimeSinceStartup - t0) * 1000:F0} ms");
-            return new Shell { JobId = job.Id, PortPid = port.persistentId, Go = go, Mesh = mesh, Cell = cell, Segs = segs, Cells = grid.Cells.Count };
+            Log($"job {job.Id} '{job.ShipName}': {boxes.Count} collider(s) -> {grid.Cells.Count} cell(s) of {cellV.x:F2}x{cellV.y:F2}x{cellV.z:F2} m ({grid.Nx}x{grid.Ny}x{grid.Nz}), {pillars.Count} pillar piece(s), {mesh.vertexCount} vertices, bounds {mesh.bounds.size} in {(Time.realtimeSinceStartup - t0) * 1000:F0} ms");
+            return new Shell { JobId = job.Id, PortPid = port.persistentId, Go = go, Mesh = mesh, Cell = cell, Pillars = pillars, CellSize = grid.Cell, Cells = grid.Cells.Count };
         }
 
         /// <summary>Completion: the scaffold is taken down from the top (world up) in layers of one cell over a few seconds.</summary>
@@ -296,14 +296,14 @@ namespace KSPShipyard
         {
             var tr = s.Go.transform;
             var up = (tr.position - FlightGlobals.getMainBody(tr.position).position).normalized;
-            float H(Seg g) => Vector3.Dot(tr.TransformVector((g.A + g.B) * 0.5f), (Vector3)up);
-            float top = s.Segs.Max(H), bottom = s.Segs.Min(H);
+            float H(PillarPlacement g) => Vector3.Dot(tr.TransformVector(F(g.Base) + Vector3.up * (s.Cell * 0.5f)), (Vector3)up);
+            float top = s.Pillars.Max(H), bottom = s.Pillars.Min(H);
             int layers = Mathf.Max(1, Mathf.CeilToInt((top - bottom) / s.Cell));
             Log($"teardown: {layers} layer(s) over {TeardownSeconds:F1} s");
             for (int i = 1; i <= layers && s.Go != null; i++)
             {
                 float cut = top - i * (top - bottom) / layers + 0.001f;
-                Fill(s.Mesh, s.Segs, g => H(g) < cut);
+                Fill(s.Mesh, s.Pillars, s.CellSize, g => H(g) < cut);
                 yield return new WaitForSecondsRealtime(TeardownSeconds / layers);   // real time: unaffected by time warp
                 if (DevFreezeHalf && i == (layers + 1) / 2) { Log("frozen"); while (DevFreezeHalf && s.Go != null) yield return null; }
             }
