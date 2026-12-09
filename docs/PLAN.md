@@ -634,8 +634,10 @@ Design:
   scaffold. The result is a blocky outline of the vehicle: stack, side boosters, wings.
 - **Fill threshold (user, 2026-12-08):** a cell gets scaffold only when at least `scaffoldFillPercent` of its volume is
   inside the craft's colliders (setting in `KSPShipyard.cfg`), so thin parts such as radiator fins are not boxed in.
-- **Look (frame lattice):** thin metal tubes on the cell edges, with diagonal braces, in construction grey/yellow. It is
-  see-through so the site stays readable. Shared edges are drawn once.
+- **Look (pillar pieces, user, 2026-12-08):** the scaffold is built from the user's pillar pieces (bottom, middle, top,
+  top+bottom; one cell each, Y-up). Each vertical run of filled cells becomes a pillar: a bottom piece at its lowest cell,
+  a top piece at its highest, middle pieces between, and the top+bottom piece for a single-cell run. Pieces are scaled to
+  the cell size. (Replaces the earlier frame lattice.)
 - **Progress:** static. The full scaffold appears when the job starts and stays unchanged until completion.
 - **Completion:** when the craft actually loads in, the scaffold is taken down from the top downward in a short animation,
   revealing the craft.
