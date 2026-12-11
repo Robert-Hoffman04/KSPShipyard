@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.13
+
+- Fixed doubled offset/rotation gizmos in the immersive VAB/SPH (#9): flight's EVA-construction `markerCam` is disabled
+  while the immersive editor is active and restored on exit.
+- Fixed hosted editor Action Groups breaking vanilla app windows (#8): `EditorActionGroups` now runs in `EditorScope`,
+  flight's `EditorActionGroups.Instance` singleton is preserved and restored on close, and closing the hosted editor
+  while the Action Groups panel is open deactivates it and clears `EditorActionGroups_CameraLock` (`ControlTypes.GUI`).
+- Fixed Ferram Aerospace Research (`FAR`) log spam and NREs in the hosted editor (#8): FAR's `GeometryPartModule`
+  mesh-rebuild methods now run inside `EditorScope` so voxelization completes cleanly instead of repeating every tick.
+- Fixed Kerbal Konstructs bases outside KSC not loading in the immersive VAB/SPH (#7): `StaticDatabase.OnBodyChanged`
+  and `StaticDatabase.UpdateCache` are updated for the active site whenever the immersive editor opens or switches sites.
+- Fixed Hangar Extender camera bounds being overwritten at stock VAB/SPH (#5): `EditorStockFloor.RestoreCameraLimits`
+  only enforces build-area limits when a craft site overrides the stock bounds.
+- Removed leftover 30-second periodic UT debug logging in the immersive editor (#6).
+
 ## 0.2.12
 
 - Fixed blown-out brightness on reflective terrain (such as Minmus's Parallax flats) in the immersive VAB/SPH: the
