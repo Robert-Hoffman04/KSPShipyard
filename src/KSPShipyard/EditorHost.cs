@@ -99,6 +99,7 @@ namespace KSPShipyard
         internal static bool KeepPausedOnClose;
         /// <summary>Flight's StageManager while the editor's own one is the instance (PLAN §3: the editor's staging list).</summary>
         public static KSP.UI.Screens.StageManager FlightStageManager { get; internal set; }
+        public static KSP.UI.Screens.EditorActionGroups FlightActionGroups { get; internal set; }
 
         private static void Log(string s) => Debug.Log($"[{ShipyardVersion.Name}] hosted editor: {s}");
 
@@ -734,6 +735,24 @@ namespace KSPShipyard
                 var ds = GetComponentInChildren<DesignSession>();
                 if (ds != null) DestroyImmediate(ds.gameObject);
 
+                // Deactivate the editor's Action Groups panel before unloading so its ControlTypes.GUI lock
+                // ("EditorActionGroups_CameraLock") does not leak into flight and break all vanilla app windows,
+                // and restore flight's EditorActionGroups singleton.
+                var ag = KSP.UI.Screens.EditorActionGroups.Instance;
+                if (ag != null && ag != FlightActionGroups)
+                {
+                    if (ag.interfaceActive && EditorLogic.fetch != null && EditorLogic.fetch.ship != null)
+                        try { ag.DeactivateInterface(EditorLogic.fetch.ship); } catch { }
+                    InputLockManager.RemoveControlLock("EditorActionGroups_CameraLock");
+                    InputLockManager.RemoveControlLock("ActionGroupPanelOpen");
+                }
+                if (FlightActionGroups != null)
+                {
+                    AccessTools.Property(typeof(KSP.UI.Screens.EditorActionGroups), "Instance").SetValue(null, FlightActionGroups, null);
+                    FlightActionGroups = null;
+                    report.Append("flight EditorActionGroups is the instance again; ");
+                }
+
                 // Flight's StageManager is the instance again before the editor's goes with the scene (flight UI keeps reading it).
                 if (FlightStageManager != null)
                 {
@@ -807,6 +826,12 @@ namespace KSPShipyard
                     AccessTools.Property(typeof(KSP.UI.Screens.StageManager), "Instance").SetValue(null, FlightStageManager, null);
                     report.Append("flight StageManager is the instance again; ");
                     FlightStageManager = null;
+                }
+                if (FlightActionGroups != null)
+                {
+                    AccessTools.Property(typeof(KSP.UI.Screens.EditorActionGroups), "Instance").SetValue(null, FlightActionGroups, null);
+                    report.Append("flight EditorActionGroups is the instance again; ");
+                    FlightActionGroups = null;
                 }
                 if (Frame != null) { Destroy(Frame.gameObject); Frame = null; }
 
@@ -907,6 +932,7 @@ namespace KSPShipyard
                     }
                     InputLockManager.RemoveControlLock(LockId);
                     FlightStageManager = null;
+                    FlightActionGroups = null;
                 }
                 if (runner == this) runner = null;
             }

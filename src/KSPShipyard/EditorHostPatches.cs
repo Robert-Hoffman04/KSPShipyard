@@ -282,6 +282,23 @@ namespace KSPShipyard
             }
         }
 
+        /// <summary>
+        /// Like StageManager, flight has its own EditorActionGroups singleton (for in-flight action groups). Keep it
+        /// aside while the hosted editor's EditorActionGroups runs, and restore it on close.
+        /// </summary>
+        [HarmonyPatch(typeof(KSP.UI.Screens.EditorActionGroups), "Awake")]
+        private static class EditorActionGroupsSingleton
+        {
+            [HarmonyPriority(Priority.First)]
+            private static void Prefix(KSP.UI.Screens.EditorActionGroups __instance)
+            {
+                var cur = KSP.UI.Screens.EditorActionGroups.Instance;
+                if (!Hosting || cur == null || cur == __instance || EditorHost.FlightActionGroups != null) return;
+                EditorHost.FlightActionGroups = cur;
+                Log("editor EditorActionGroups takes over while hosted (flight's set aside)");
+            }
+        }
+
         [HarmonyPatch(typeof(Expansions.Serenity.RoboticControllerManager), "Awake")]
         private static class DupRoboticControllerManager
         {
@@ -643,6 +660,12 @@ namespace KSPShipyard
                 if (__state) Enter();
             }
 
+            internal static void ActionGroupsPrefix(object __instance, out bool __state)
+            {
+                __state = Hosting && !ReferenceEquals(__instance, EditorHost.FlightActionGroups);
+                if (__state) Enter();
+            }
+
             internal static void Finalizer(bool __state) { if (__state) Exit(); }
 
             internal static void ModuleMessagePrefix(PartModule __instance, out bool __state)
@@ -813,6 +836,18 @@ namespace KSPShipyard
                 PatchAll(typeof(EditorLogic), nameof(AlwaysPrefix), m => !m.IsStatic);
                 // The editor's StageManager (instance methods on it; flight's stays in flight context).
                 PatchAll(typeof(KSP.UI.Screens.StageManager), nameof(StagePrefix), m => !m.IsStatic);
+                // The editor's EditorActionGroups (instance methods see EDITOR so ActivateInterface/DeactivateInterface
+                // don't take flight branches or leave ControlTypes.GUI locked; flight's instance stays in flight context).
+                PatchAll(typeof(KSP.UI.Screens.EditorActionGroups), nameof(ActionGroupsPrefix), m => !m.IsStatic);
+                // Soft dependency on FAR (FerramAerospaceResearchContinued): GeometryPartModule's DoRebuildMeshEditor
+                // coroutine resumes outside EditorScope, sees LoadedSceneIsFlight=true with part.vessel==null, throws NRE
+                // before setting Ready=true, and leaves FAR's EditorGUI spamming "[FAR] Updating <ship>" every 2 ticks.
+                var farGeo = AccessTools.TypeByName("FerramAerospaceResearch.FARPartGeometry.GeometryPartModule");
+                if (farGeo != null)
+                {
+                    var farMethods = new HashSet<string> { "RebuildAllMeshData", "UpdateTransformMatrixList", "UpdateVoxelShape", "GeometryPartModuleRebuildMeshData", "OnEditorAttach" };
+                    PatchAll(farGeo, nameof(ModuleMessagePrefix), m => !m.IsStatic && farMethods.Contains(m.Name));
+                }
                 // The editor's launcher apps (Engineer's Report, Delta-V, ...; HostedLauncher spawns them into the editor scene):
                 // what they show and test depends on the scene. Flight's instances of the same types stay in flight context.
                 foreach (var t in typeof(KSP.UI.Screens.UIApp).Assembly.GetTypes())

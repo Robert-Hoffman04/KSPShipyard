@@ -20,11 +20,11 @@ namespace KSPShipyard
         private static float camMax, camMin;
         private static void Postfix(EditorBounds __instance) { if (EditorBounds.Instance == __instance) Take(__instance); }
         private static void Take(EditorBounds eb) { of = eb; y = eb.constructionBounds.min.y; camOffset = eb.cameraOffsetBounds; camMax = eb.cameraMaxDistance; camMin = eb.cameraMinDistance; }
-        /// <summary>The building's stock camera limits back on EditorBounds if another mod changed them: WasdEditorCameraContinued
-        /// writes its own hangar box into cameraOffsetBounds/cameraMaxDistance when toggled back to the stock camera. Returns true
-        /// when something was put back.</summary>
+        /// <summary>Re-applies a craft site's camera limits if another mod (e.g. WasdEditorCameraContinued) overwrote them.
+        /// At stock sites (not overridden), leaves EditorBounds alone so camera-bounds mods such as Hangar Extender work.</summary>
         internal static bool RestoreCameraLimits()
         {
+            if (!overridden) return false;
             var eb = EditorBounds.Instance;
             if (eb == null) return false;
             if (eb != of) Take(eb);
@@ -190,7 +190,12 @@ namespace KSPShipyard
             foreach (var uo in Resources.FindObjectsOfTypeAll<Upgradeables.UpgradeableObject>())
                 if (uo != null && uo.gameObject.scene.IsValid()) uo.setLevel(uo.FacilityLevel);
             Sun.Instance?.SunlightEnabled(true);
-            if (spawn != null) ShiftOrigin(spawn.position);
+            HideFlightMarkerCams();
+            if (spawn != null)
+            {
+                ShiftOrigin(spawn.position);
+                UpdateKerbalKonstructs(FlightGlobals.currentMainBody, spawn.position);
+            }
             Pose();
             ImmersiveEditor.Log("world switched on again (" + why + ")");
         }
@@ -217,7 +222,20 @@ namespace KSPShipyard
         private int[] flightMasks;
         private Transform spawn;
         private Camera sceneryCam;
+        private readonly System.Collections.Generic.List<Camera> hiddenMarkerCams = new System.Collections.Generic.List<Camera>();
         private float flightDepth;
+        /// <summary>FlightCamera carries flight's own gizmo camera ('markerCam', for EVA construction), which SetSpaceCentre
+        /// turns on with the rest of FlightCamera. Leaving it enabled draws the editor's offset/rotate gizmo layer a second
+        /// time in world coordinates (doubled gizmos). Disable every markerCam outside the editor scene and restore on exit.</summary>
+        private void HideFlightMarkerCams()
+        {
+            foreach (var c in Resources.FindObjectsOfTypeAll<Camera>())
+                if (c != null && c.enabled && c.name == "markerCam" && c.gameObject.scene != gameObject.scene)
+                {
+                    c.enabled = false;
+                    if (!hiddenMarkerCams.Contains(c)) hiddenMarkerCams.Add(c);
+                }
+        }
         private Vector3 floor;
         private bool on;
         private float hideUntil;
@@ -358,6 +376,7 @@ namespace KSPShipyard
             spawn = sp;
             UseBody(site);
             ShiftOrigin(spawn.position);
+            UpdateKerbalKonstructs(FlightGlobals.currentMainBody, spawn.position);
             ImmersiveEditor.SiteName = site;
             Pose();
             yield return SetDownMobilePad(site);
@@ -399,7 +418,7 @@ namespace KSPShipyard
             string site = EditorLogic.fetch.launchSiteName;
             if (string.IsNullOrEmpty(site)) site = EditorDriver.SelectedLaunchSiteName;
             var sp = SpawnTransform(site);
-            if (sp != null) { spawn = sp; UseBody(site); ShiftOrigin(spawn.position); ImmersiveEditor.SiteName = site; }
+            if (sp != null) { spawn = sp; UseBody(site); ShiftOrigin(spawn.position); UpdateKerbalKonstructs(FlightGlobals.currentMainBody, spawn.position); ImmersiveEditor.SiteName = site; }
             else ImmersiveEditor.Log("no spawn point for '" + site + "' after the editor switch; world stays at '" + ImmersiveEditor.SiteName + "'");
             Pose();
             ImmersiveEditor.Log($"editor switched to {EditorDriver.editorFacility}: site '{ImmersiveEditor.SiteName}', editor floor {floor}");
@@ -447,6 +466,7 @@ namespace KSPShipyard
             }
 
             ShiftOrigin(spawn.position);
+            UpdateKerbalKonstructs(FlightGlobals.currentMainBody, spawn.position);
 
             var eb = EditorBounds.Instance;
             // Stock launch: craft parts keep their editor coordinates, the editor origin goes on the spawn point (PutShipToGround).
@@ -466,6 +486,7 @@ namespace KSPShipyard
             // The editor's sceneryCam draws the building's layer 15 with its skybox: off. Order: galaxy, scaled, flight cams, then
             // the editor camera (clears depth only) draws the craft on top.
             foreach (var c in Camera.allCameras) if (c.name == "sceneryCam") { sceneryCam = c; c.enabled = false; }
+            HideFlightMarkerCams();
             flightCams = FlightCamera.fetch.cameras;
             flightMasks = new int[flightCams.Length];
             for (int i = 0; i < flightCams.Length; i++) { flightMasks[i] = flightCams[i].cullingMask; flightCams[i].cullingMask &= ~PartLayers; }
@@ -580,15 +601,11 @@ namespace KSPShipyard
             Planetarium.fetch.pause = true;
             ImmersiveEditor.Log($"universal time held at {Planetarium.GetUniversalTime():F2} (planetarium was {(was ? "paused" : "running")})");
         }
-        private float utLogAt = -1;
-
         private void LateUpdate()
         {
             if (!on) return;
             if (Planetarium.fetch != null && !Planetarium.fetch.pause) { Planetarium.fetch.pause = true; ImmersiveEditor.Log($"planetarium unpaused by something; held again at UT {Planetarium.GetUniversalTime():F2}"); }
-            if (utLogAt < 0) utLogAt = Time.realtimeSinceStartup;
-            if (Time.realtimeSinceStartup - utLogAt > 30) { utLogAt = Time.realtimeSinceStartup; ImmersiveEditor.Log($"UT {Planetarium.GetUniversalTime():F2}"); }
-            if (EditorStockFloor.RestoreCameraLimits()) ImmersiveEditor.Log("stock camera limits put back (changed by another mod)");
+            if (EditorStockFloor.RestoreCameraLimits()) ImmersiveEditor.Log("site camera limits put back (changed by another mod)");
             if (Time.realtimeSinceStartup < hideUntil) { int n = HideScenery(); if (n > 0) ImmersiveEditor.Log(n + " more scenery renderer(s) hidden"); }
             // A craft site moves with its body and, in orbit, along its orbit: follow it; keep the floating origin near it.
             if (!switching && CraftSites.IsSite(ImmersiveEditor.SiteName))
@@ -821,6 +838,30 @@ namespace KSPShipyard
             }
         }
 
+        /// <summary>Soft dependency on Kerbal Konstructs: KK disables all statics on EDITOR scene load and never runs
+        /// StaticDatabase.UpdateCache in the editor, so KK bases outside KSC (e.g. Dessert Airfield, HafCo) stay hidden
+        /// even though their PQS map decals flatten the terrain. Notify StaticDatabase of the site's body and world
+        /// position whenever the immersive editor opens or switches launch sites.</summary>
+        private static void UpdateKerbalKonstructs(CelestialBody body, Vector3 pos)
+        {
+            var sd = AccessTools.TypeByName("KerbalKonstructs.Core.StaticDatabase");
+            if (sd == null) return;
+            try
+            {
+                if (body == null) body = FlightGlobals.GetHomeBody();
+                if (body != null) AccessTools.Method(sd, "OnBodyChanged", new[] { typeof(CelestialBody) })?.Invoke(null, new object[] { body });
+                // KK treats Vector3.zero as "no position supplied" and falls back to ActiveVessel/camera_position;
+                // right after ShiftOrigin(spawn.position), spawn.position is Vector3.zero, so nudge it off exact zero.
+                if (pos == Vector3.zero) pos = new Vector3(0f, 0.01f, 0f);
+                AccessTools.Method(sd, "UpdateCache", new[] { typeof(Vector3) })?.Invoke(null, new object[] { pos });
+                ImmersiveEditor.Log($"Kerbal Konstructs static cache updated for {(body != null ? body.bodyName : "null")} at {pos}");
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning($"[{ShipyardVersion.Name}] immersive: Kerbal Konstructs cache update failed: {e.InnerException?.Message ?? e.Message}");
+            }
+        }
+
         private void OnDestroy()
         {
             CraftSites.ClearVesselModel();
@@ -828,6 +869,8 @@ namespace KSPShipyard
             ImmersiveEditor.Log($"world addon {GetInstanceID()} destroyed (on {on}), UT {Planetarium.GetUniversalTime():F2}");
             if (Instance == this) Instance = null;
             if (sceneryCam != null) sceneryCam.enabled = true;
+            foreach (var c in hiddenMarkerCams) if (c != null) c.enabled = true;
+            hiddenMarkerCams.Clear();
             if (!on) return;
             on = false;
             GameEvents.onEditorRestart.Remove(OnEditorRestart);
