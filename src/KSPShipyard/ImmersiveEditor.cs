@@ -207,6 +207,12 @@ namespace KSPShipyard
         private bool savedFog;
         private Material savedSkybox;
         private Light savedSun;
+        private UnityEngine.Rendering.AmbientMode savedAmbientMode;
+        private Color savedAmbientLight, savedAmbientSky;
+        private static readonly int legacyAmbientColor = Shader.PropertyToID("legacyAmbientColor");
+        private bool uiAmbientSaved;
+        private UnityEngine.Rendering.AmbientMode worldAmbientMode;
+        private Color worldAmbientLight, worldAmbientSky;
         private Camera[] flightCams;
         private int[] flightMasks;
         private Transform spawn;
@@ -284,7 +290,54 @@ namespace KSPShipyard
                 if (calm >= 15 && Time.realtimeSinceStartup - t0 >= minSeconds) break;
                 if (Time.realtimeSinceStartup - t0 > 20f) { state += " (gave up waiting)"; break; }
             }
+            RefreshReflectionProbes(after);
             ImmersiveEditor.ReleaseLoadingScreen($"{frames} frame(s) after {after}: {state}");
+        }
+
+        /// <summary>The editor scene's reflection probes (Textures Unlimited's TUEditorReflectionProbe and Deferred's
+        /// "Deferred VAB/SPH Reflection Probe") render the building's bright VAB skybox once at editor load, before the
+        /// site's world is in place — blowing out reflective terrain such as Minmus's Parallax flats to white. Once the
+        /// world is ready, configure the editor and KSC probes like stock flight's probe (water, local and scaled scenery
+        /// out to 110 km, black clear, non-HDR), place the scripted probes in world space above the site's spawn point
+        /// (not editor coordinates), and render them again. Found by name: no reference to TU or Deferred.</summary>
+        private void RefreshReflectionProbes(string why)
+        {
+            int mask = (1 << LayerMask.NameToLayer("Water")) | (1 << LayerMask.NameToLayer("Local Scenery")) | (1 << LayerMask.NameToLayer("Scaled Scenery"));
+            Vector3 worldPos = spawn != null ? spawn.position + SiteFrame() * new Vector3(0f, 3f, 0f) : Vector3.zero;
+            int n = 0;
+            foreach (var p in Resources.FindObjectsOfTypeAll<ReflectionProbe>())
+            {
+                if (p == null || !p.gameObject.scene.IsValid() || !p.isActiveAndEnabled) continue;
+                if (p.name != "TUEditorReflectionProbe" && !p.name.StartsWith("Deferred ")) continue;
+                if (!probeSaved.ContainsKey(p))
+                    probeSaved[p] = new ProbeState { mask = p.cullingMask, far = p.farClipPlane, clear = p.clearFlags, bg = p.backgroundColor, hdr = p.hdr, pos = p.transform.position };
+                p.cullingMask = mask;
+                p.farClipPlane = 110000f;
+                p.clearFlags = UnityEngine.Rendering.ReflectionProbeClearFlags.SolidColor;
+                p.backgroundColor = Color.black;
+                p.hdr = false;
+                if (p.refreshMode == UnityEngine.Rendering.ReflectionProbeRefreshMode.ViaScripting)
+                {
+                    if (spawn != null) p.transform.position = worldPos;
+                    p.RenderProbe();
+                }
+                n++;
+            }
+            DynamicGI.UpdateEnvironment();
+            ImmersiveEditor.Log($"{n} reflection probe(s) set to the world at {worldPos} and rendered after {why}");
+        }
+        private struct ProbeState { public int mask; public float far; public UnityEngine.Rendering.ReflectionProbeClearFlags clear; public Color bg; public bool hdr; public Vector3 pos; }
+        private readonly System.Collections.Generic.Dictionary<ReflectionProbe, ProbeState> probeSaved = new System.Collections.Generic.Dictionary<ReflectionProbe, ProbeState>();
+        private void RestoreReflectionProbes()
+        {
+            foreach (var kv in probeSaved)
+            {
+                var p = kv.Key; var s = kv.Value;
+                if (p == null) continue;
+                p.cullingMask = s.mask; p.farClipPlane = s.far; p.clearFlags = s.clear; p.backgroundColor = s.bg; p.hdr = s.hdr;
+                if (p.refreshMode == UnityEngine.Rendering.ReflectionProbeRefreshMode.ViaScripting) { p.transform.position = s.pos; p.RenderProbe(); }
+            }
+            probeSaved.Clear();
         }
 
         private bool switching;
@@ -358,6 +411,15 @@ namespace KSPShipyard
         {
             string site = EditorLogic.fetch.launchSiteName;
             if (string.IsNullOrEmpty(site)) site = EditorDriver.SelectedLaunchSiteName;
+            // Capture the stock editor's lighting BEFORE SetSpaceCentre overwrites it, so UI cameras (part-list icons)
+            // keep stock VAB/SPH icon brightness even on airless bodies or at night.
+            savedFog = RenderSettings.fog; savedSkybox = RenderSettings.skybox; savedSun = RenderSettings.sun;
+            savedAmbientMode = RenderSettings.ambientMode;
+            savedAmbientLight = RenderSettings.ambientLight;
+            savedAmbientSky = RenderSettings.ambientSkyColor;
+            if (savedAmbientLight.maxColorComponent < 0.25f && RenderSettings.ambientEquatorColor.maxColorComponent > savedAmbientLight.maxColorComponent)
+                savedAmbientLight = savedAmbientSky = RenderSettings.ambientEquatorColor;
+            ImmersiveEditor.Log($"saved editor lighting: ambient {savedAmbientMode} light {savedAmbientLight} sky {savedAmbientSky} eq {RenderSettings.ambientEquatorColor} skybox {(savedSkybox ? savedSkybox.name : "null")}");
             // The Space Center's own set-up: ScaledSpace, galaxy, FlightCamera stack, Sun/flare, KSC PQS active and targeted.
             // First, so the KSC PQSCity (which holds the spawn point transforms) is active.
             typeof(PSystemSetup).GetMethod("SetSpaceCentre", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(PSystemSetup.Instance, null); HoldTime();
@@ -413,7 +475,6 @@ namespace KSPShipyard
             // Lighting as at the Space Center: the Sun's light, no editor fog or editor skybox (logged in the Space Center scene:
             // fog off, skybox none, RenderSettings.sun = SunLight). The editor keeps switching the Sun light off, so this is
             // enforced before every camera renders (OnCameraPreCull).
-            savedFog = RenderSettings.fog; savedSkybox = RenderSettings.skybox; savedSun = RenderSettings.sun;
             Camera.onPreCull += OnCameraPreCull;
             Camera.onPostRender += OnCameraPostRender;
 
@@ -549,6 +610,24 @@ namespace KSPShipyard
             // (WasdEditorCameraContinued moves and turns the camera in its LateUpdate): the world was then drawn one frame behind
             // the parts while flying (measured 0.6 m / 1 deg off).
             if (Time.frameCount != posedFrame) { posedFrame = Time.frameCount; Pose(); FollowScaled(); }
+            // Part-list icons are 3D prefabs rendered by UIMainCamera/UIVectorCamera in Forward mode: give them the
+            // stock editor's ambient and skybox instead of the site's (e.g. near-black space ambient on Minmus).
+            if (c != null && (c.name == "UIMainCamera" || c.name == "UIVectorCamera"))
+            {
+                if (!uiAmbientSaved)
+                {
+                    worldAmbientMode = RenderSettings.ambientMode;
+                    worldAmbientLight = RenderSettings.ambientLight;
+                    worldAmbientSky = RenderSettings.ambientSkyColor;
+                    uiAmbientSaved = true;
+                }
+                RenderSettings.ambientMode = savedAmbientMode;
+                RenderSettings.ambientLight = savedAmbientLight;
+                RenderSettings.ambientSkyColor = savedAmbientSky;
+                RenderSettings.skybox = savedSkybox;
+                Shader.SetGlobalColor(legacyAmbientColor, savedAmbientLight);
+                return;
+            }
             RenderSettings.fog = false;
             RenderSettings.skybox = null;
             var sl = Sun.Instance != null ? Sun.Instance.sunLight : null;
@@ -559,6 +638,10 @@ namespace KSPShipyard
             // render the Sun shines in editor axes, or the craft is lit from the wrong side (seen as a one-sided washed-out
             // craft under a low sun; at noon the Sun came from the side too, since site up is not editor up).
             if (c == editorCam && sl != null && spawn != null && !sunTurned && !DebugWorldSun) { sunWorldRot = sl.transform.rotation; sl.transform.rotation = Quaternion.Inverse(SiteFrame()) * sunWorldRot; sunTurned = true; }
+            // Deferred's Internal-DeferredReflections multiplies normals by internalSpaceToWorld before sampling the
+            // world-space reflection probe (used by Deferred.IVALightingRotation for IVA). Without this, editor-space
+            // normals sample the wrong cubemap faces (e.g. black space on Minmus where site up is rotated ~100 deg).
+            if (c == editorCam && spawn != null && !reflTurned && !DebugWorldSun) { Shader.SetGlobalMatrix(internalSpaceToWorld, Matrix4x4.Rotate(SiteFrame())); reflTurned = true; }
             if (c == editorCam && flightCams.Length > 0) { c.nearClipPlane = flightCams[0].nearClipPlane; c.farClipPlane = flightCams[0].farClipPlane; }
         }
 
@@ -577,14 +660,33 @@ namespace KSPShipyard
 
         /// <summary>Dev driver only: the editor camera sees the Sun in world axes (before/after comparison).</summary>
         public static bool DebugWorldSun;
-        private bool sunTurned;
+        private static readonly int internalSpaceToWorld = Shader.PropertyToID("internalSpaceToWorld");
+        private bool sunTurned, reflTurned;
         private Quaternion sunWorldRot;
         private void OnCameraPostRender(Camera c)
         {
-            if (!sunTurned || c != editorCam) return;
-            sunTurned = false;
-            var sl = Sun.Instance != null ? Sun.Instance.sunLight : null;
-            if (sl != null) sl.transform.rotation = sunWorldRot;
+            if (uiAmbientSaved && c != null && (c.name == "UIMainCamera" || c.name == "UIVectorCamera"))
+            {
+                uiAmbientSaved = false;
+                RenderSettings.ambientMode = worldAmbientMode;
+                RenderSettings.ambientLight = worldAmbientLight;
+                RenderSettings.ambientSkyColor = worldAmbientSky;
+                RenderSettings.skybox = null;
+                Shader.SetGlobalColor(legacyAmbientColor, worldAmbientLight);
+                return;
+            }
+            if (c != editorCam) return;
+            if (sunTurned)
+            {
+                sunTurned = false;
+                var sl = Sun.Instance != null ? Sun.Instance.sunLight : null;
+                if (sl != null) sl.transform.rotation = sunWorldRot;
+            }
+            if (reflTurned)
+            {
+                reflTurned = false;
+                Shader.SetGlobalMatrix(internalSpaceToWorld, Matrix4x4.identity);
+            }
         }
 
         /// <summary>FlightCamera = spawn frame * (editor camera relative to the editor floor). Same projection as the editor camera.</summary>
@@ -722,6 +824,7 @@ namespace KSPShipyard
         private void OnDestroy()
         {
             CraftSites.ClearVesselModel();
+            RestoreReflectionProbes();
             ImmersiveEditor.Log($"world addon {GetInstanceID()} destroyed (on {on}), UT {Planetarium.GetUniversalTime():F2}");
             if (Instance == this) Instance = null;
             if (sceneryCam != null) sceneryCam.enabled = true;
