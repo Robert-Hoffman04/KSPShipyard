@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.12
+
+- Fixed blown-out brightness on reflective terrain (such as Minmus's Parallax flats) in the immersive VAB/SPH: the
+  editor's Deferred and Textures Unlimited reflection probes are re-rendered against the site's live world in world
+  space instead of keeping the VAB skybox from scene load.
+- Fixed dark parts on craft at off-Kerbin sites (e.g. Minmus): Deferred's `internalSpaceToWorld` matrix now rotates
+  editor-space normals into the site's world frame during the editor camera's render, so parts sample the right faces
+  of the world reflection probe.
+- Fixed dark part-list icons in the editor menu at off-Kerbin sites and at night: the UI cameras keep the stock
+  editor ambient lighting and skybox while drawing part thumbnails.
+
 ## 0.2.11
 
 - Terrain at craft sites on other bodies (e.g. Minmus) is sharp in the VAB/SPH: the editor resets the terrain shader
