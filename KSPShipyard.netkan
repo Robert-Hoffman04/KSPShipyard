@@ -3,23 +3,23 @@
     "identifier": "KSPShipyard",
     "name": "KSPShipyard",
     "abstract": "Build craft from other craft: design with KSP's own editor on a construction craft's docking port, in place in the live flight scene, then build it with resources and engineers.",
-    "author": "TODO-AUTHOR",
-    "x_todo": "Not published. Before submitting to CKAN-meta: set author, $kref (where releases are hosted), license (see LICENSE) and resources.",
+    "author": "Robert-Hoffman04",
     "$kref": "#/ckan/github/Robert-Hoffman04/KSPShipyard",
     "$vref": "#/ckan/ksp-avc",
-    "license": "unknown",
-    "release_status": "testing",
-    "ksp_version_min": "1.12.0",
-    "ksp_version_max": "1.12.99",
-    "tags": [ "plugin", "parts", "building", "editor" ],
+    "license": "unlicense",
+    "tags": [
+        "plugin",
+        "parts",
+        "editor"
+    ],
     "resources": {
-        "repository": "https://github.com/Robert-Hoffman04/KSPShipyard"
+        "repository": "https://github.com/Robert-Hoffman04/KSPShipyard",
+        "bugtracker": "https://github.com/Robert-Hoffman04/KSPShipyard/issues"
     },
     "depends": [
         { "name": "Harmony2" },
         { "name": "ModuleManager" }
     ],
-    "recommends": [],
     "suggests": [
         { "name": "CommunityResourcePack" },
         { "name": "ExtraplanetaryLaunchpads" }
@@ -29,8 +29,5 @@
         { "name": "ReStock" },
         { "name": "TweakScale" },
         { "name": "KSPCommunityFixes" }
-    ],
-    "install": [
-        { "find": "KSPShipyard", "install_to": "GameData", "filter": [ "Thumbs.db", ".DS_Store" ] }
     ]
 }
