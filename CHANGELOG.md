@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.14
+
+- Added `immersiveEditorMode` setting to `KSPSHIPYARD_SETTINGS` in `GameData/KSPShipyard/KSPShipyard.cfg` (#5):
+  - `AlwaysOn` (default): always uses the immersive world scene in the VAB/SPH.
+  - `AlwaysOff`: always uses the stock VAB/SPH building scene.
+  - `OrbitalOnly`: uses the immersive world scene only at orbital construction sites, and the stock VAB/SPH building at KSC and ground sites.
+- Fixed repository URLs in `KSPShipyard.version` and `KSPShipyard.netkan` for AVC / CKAN indexing.
+
 ## 0.2.13
 
 - Fixed doubled offset/rotation gizmos in the immersive VAB/SPH (#9): flight's EVA-construction `markerCam` is disabled
