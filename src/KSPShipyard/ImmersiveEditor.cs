@@ -88,6 +88,19 @@ namespace KSPShipyard
             set { enabled = value; }
         }
 
+        /// <summary>Whether the VAB/SPH should render the immersive world scene (vs. the stock building scene) for
+        /// <paramref name="site"/>, according to <see cref="ShipyardSettings.ImmersiveEditorMode"/>.</summary>
+        public static bool ShouldShowWorld(string site)
+        {
+            if (!Enabled) return false;
+            switch (ShipyardConfig.Settings.ImmersiveEditorMode)
+            {
+                case ImmersiveEditorMode.AlwaysOff: return false;
+                case ImmersiveEditorMode.OrbitalOnly: return CraftSites.IsSite(site) && !CraftSites.Landed(site);
+                default: return true;
+            }
+        }
+
         /// <summary>The world is rendered around the open editor.</summary>
         public static bool Active { get; internal set; }
         public static string SiteName { get; internal set; }
@@ -109,7 +122,7 @@ namespace KSPShipyard
             hooked = true;
             GameEvents.onGameSceneLoadRequested.Add(s =>
             {
-                HoldingLoadingScreen = s == GameScenes.EDITOR && Enabled;
+                HoldingLoadingScreen = s == GameScenes.EDITOR && ShouldShowWorld(EditorDriver.SelectedLaunchSiteName);
                 holdSince = Time.realtimeSinceStartup;
                 if (HoldingLoadingScreen) Log("loading screen held over the editor scene load");
             });
@@ -238,7 +251,11 @@ namespace KSPShipyard
         }
         private Vector3 floor;
         private bool on;
+        private bool watchingSites;
         private float hideUntil;
+        private readonly System.Collections.Generic.List<Renderer> hiddenRenderers = new System.Collections.Generic.List<Renderer>();
+        private readonly System.Collections.Generic.List<Light> hiddenLights = new System.Collections.Generic.List<Light>();
+        private readonly System.Collections.Generic.List<Collider> hiddenColliders = new System.Collections.Generic.List<Collider>();
         /// <summary>Renderers off in the building's additive scenes: VABscenery/SPHscenery and the upgrade-level interior
         /// (VABmodern, SPHmodern ..., loaded later by UpgradeableInteriorScene, so this repeats for a while). Every loaded scene
         /// except the editor scene itself and DontDestroyOnLoad (planet, KSC, UI). Their lights and colliders are switched off too.</summary>
@@ -253,36 +270,71 @@ namespace KSPShipyard
                 int k = 0;
                 foreach (var go in sc.GetRootGameObjects())
                     foreach (var r in go.GetComponentsInChildren<Renderer>(true))
-                        if (r.enabled) { r.enabled = false; k++; }
+                        if (r.enabled) { r.enabled = false; hiddenRenderers.Add(r); k++; }
                 // The building's own lights (indoor spots, its "Shadow Light" sun stand-in) would light the world: off.
                 foreach (var go in sc.GetRootGameObjects())
                     foreach (var l in go.GetComponentsInChildren<Light>(true))
-                        if (l.enabled) { l.enabled = false; k++; }
+                        if (l.enabled) { l.enabled = false; hiddenLights.Add(l); k++; }
                 // Their colliders too (e.g. the SPH's ShadowPlane, the floor): invisible building geometry must not take editor raycasts.
                 foreach (var go in sc.GetRootGameObjects())
                     foreach (var c in go.GetComponentsInChildren<Collider>(true))
-                        if (c.enabled) { c.enabled = false; k++; }
+                        if (c.enabled) { c.enabled = false; hiddenColliders.Add(c); k++; }
                 if (k > 0) ImmersiveEditor.Log($"hid {k} renderer(s)/light(s)/collider(s) in scene '{sc.name}' (roots: {string.Join(", ", System.Array.ConvertAll(sc.GetRootGameObjects(), g => g.name))})");
                 n += k;
             }
             return n;
         }
 
+        private void RestoreScenery()
+        {
+            foreach (var r in hiddenRenderers) if (r != null) r.enabled = true;
+            foreach (var l in hiddenLights) if (l != null) l.enabled = true;
+            foreach (var c in hiddenColliders) if (c != null) c.enabled = true;
+            hiddenRenderers.Clear();
+            hiddenLights.Clear();
+            hiddenColliders.Clear();
+        }
+
         private IEnumerator Start()
         {
             if (!ImmersiveEditor.Enabled || PSystemSetup.Instance == null) { ImmersiveEditor.ReleaseLoadingScreen("not immersive"); yield break; }
+            var mode = ShipyardConfig.Settings.ImmersiveEditorMode;
+            if (mode == ImmersiveEditorMode.AlwaysOff)
+            {
+                ImmersiveEditor.Active = false;
+                ImmersiveEditor.Log("immersiveEditorMode=AlwaysOff; keeping stock editor scene");
+                ImmersiveEditor.ReleaseLoadingScreen("immersiveEditorMode AlwaysOff");
+                yield break;
+            }
             string root = EditorDriver.editorFacility == EditorFacility.SPH ? "SPHscenery" : "VABscenery";
             GameObject scenery = null;
+            bool initialWant = ImmersiveEditor.ShouldShowWorld(EditorDriver.SelectedLaunchSiteName);
             for (int i = 0; i < 600 && (scenery == null || EditorBounds.Instance == null || EditorLogic.fetch == null); i++)
             {
                 scenery = GameObject.Find(root);
-                // From the first editor frame on: no building (its scenes load additively over these frames) and no building
-                // camera, so the editor never shows the VAB/SPH before the world appears.
-                HideScenery();
-                foreach (var c in Camera.allCameras) if (c.name == "sceneryCam" && c.enabled) { sceneryCam = c; c.enabled = false; }
+                if (initialWant)
+                {
+                    // From the first editor frame on: no building (its scenes load additively over these frames) and no building
+                    // camera, so the editor never shows the VAB/SPH before the world appears.
+                    HideScenery();
+                    foreach (var c in Camera.allCameras) if (c.name == "sceneryCam" && c.enabled) { sceneryCam = c; c.enabled = false; }
+                }
                 yield return null;
             }
             if (scenery == null) { ImmersiveEditor.Log("no " + root + "; world not shown"); ImmersiveEditor.ReleaseLoadingScreen("no scenery"); yield break; }
+            string site = EditorLogic.fetch.launchSiteName;
+            if (string.IsNullOrEmpty(site)) site = EditorDriver.SelectedLaunchSiteName;
+            watchingSites = true;
+            if (!ImmersiveEditor.ShouldShowWorld(site))
+            {
+                RestoreScenery();
+                if (sceneryCam != null) sceneryCam.enabled = true;
+                ImmersiveEditor.Active = false;
+                ImmersiveEditor.SiteName = site;
+                ImmersiveEditor.Log($"immersiveEditorMode={mode} at '{site}'; keeping stock editor scene");
+                ImmersiveEditor.ReleaseLoadingScreen("stock editor scene");
+                yield break;
+            }
             Enable(scenery);
             if (!on) { ImmersiveEditor.ReleaseLoadingScreen("world not shown"); yield break; }
             yield return SetDownMobilePad(ImmersiveEditor.SiteName);
@@ -368,6 +420,36 @@ namespace KSPShipyard
         {
             switching = true;
             string from = ImmersiveEditor.SiteName;
+            bool wantWorld = ImmersiveEditor.ShouldShowWorld(site);
+            if (!wantWorld)
+            {
+                if (on)
+                {
+                    DisableWorld(true);
+                    ImmersiveEditor.Log($"site switched '{from}' -> '{site}': restored stock editor scene ({ShipyardConfig.Settings.ImmersiveEditorMode})");
+                }
+                ImmersiveEditor.SiteName = site;
+                switching = false;
+                yield break;
+            }
+            if (!on)
+            {
+                string root = EditorDriver.editorFacility == EditorFacility.SPH ? "SPHscenery" : "VABscenery";
+                var scenery = GameObject.Find(root);
+                if (scenery == null) { ImmersiveEditor.SiteName = site; switching = false; yield break; }
+                ImmersiveEditor.HoldLoadingScreenNow("launch site " + from + " -> " + site);
+                yield return null;
+                yield return null;
+                Enable(scenery);
+                if (on)
+                {
+                    yield return SetDownMobilePad(ImmersiveEditor.SiteName);
+                    yield return WaitReadyThenRelease(2f, "the site switch");
+                }
+                else ImmersiveEditor.ReleaseLoadingScreen("world not shown");
+                switching = false;
+                yield break;
+            }
             var sp = SpawnTransform(site);
             if (sp == null) { ImmersiveEditor.Log("no spawn point for '" + site + "'; world stays at '" + from + "'"); ImmersiveEditor.SiteName = site; switching = false; yield break; }
             ImmersiveEditor.HoldLoadingScreenNow("launch site " + from + " -> " + site);
@@ -603,7 +685,13 @@ namespace KSPShipyard
         }
         private void LateUpdate()
         {
-            if (!on) return;
+            var el = EditorLogic.fetch;
+            if (!on)
+            {
+                if (watchingSites && !switching && el != null && !string.IsNullOrEmpty(el.launchSiteName) && el.launchSiteName != ImmersiveEditor.SiteName)
+                    StartCoroutine(SwitchSite(el.launchSiteName));
+                return;
+            }
             if (Planetarium.fetch != null && !Planetarium.fetch.pause) { Planetarium.fetch.pause = true; ImmersiveEditor.Log($"planetarium unpaused by something; held again at UT {Planetarium.GetUniversalTime():F2}"); }
             if (EditorStockFloor.RestoreCameraLimits()) ImmersiveEditor.Log("site camera limits put back (changed by another mod)");
             if (Time.realtimeSinceStartup < hideUntil) { int n = HideScenery(); if (n > 0) ImmersiveEditor.Log(n + " more scenery renderer(s) hidden"); }
@@ -614,7 +702,6 @@ namespace KSPShipyard
                 if (sp != null) { spawn = sp; if (spawn.position.sqrMagnitude > 2000f * 2000f) ShiftOrigin(spawn.position); }
             }
             Pose();
-            var el = EditorLogic.fetch;
             FixClampGirders(el);
             if (!switching && el != null && !string.IsNullOrEmpty(el.launchSiteName) && el.launchSiteName != ImmersiveEditor.SiteName)
                 StartCoroutine(SwitchSite(el.launchSiteName));
@@ -862,30 +949,39 @@ namespace KSPShipyard
             }
         }
 
-        private void OnDestroy()
+        private void DisableWorld(bool restoreStockEditor)
         {
             CraftSites.ClearVesselModel();
             RestoreReflectionProbes();
-            ImmersiveEditor.Log($"world addon {GetInstanceID()} destroyed (on {on}), UT {Planetarium.GetUniversalTime():F2}");
-            if (Instance == this) Instance = null;
             if (sceneryCam != null) sceneryCam.enabled = true;
             foreach (var c in hiddenMarkerCams) if (c != null) c.enabled = true;
             hiddenMarkerCams.Clear();
+            if (restoreStockEditor) RestoreScenery();
             if (!on) return;
             on = false;
             GameEvents.onEditorRestart.Remove(OnEditorRestart);
             Camera.onPreCull -= OnCameraPreCull;
             Camera.onPostRender -= OnCameraPostRender;
             OnCameraPostRender(editorCam);
-            if (sunlightHook != null) Destroy(sunlightHook);
+            if (sunlightHook != null) { Destroy(sunlightHook); sunlightHook = null; }
             ImmersiveVisualMods.Stop();
             RenderSettings.fog = savedFog; RenderSettings.skybox = savedSkybox; RenderSettings.sun = savedSun;
+            RenderSettings.ambientMode = savedAmbientMode; RenderSettings.ambientLight = savedAmbientLight; RenderSettings.ambientSkyColor = savedAmbientSky;
             ImmersiveEditor.Active = false;
             if (flightCams != null) for (int i = 0; i < flightCams.Length; i++) if (flightCams[i] != null) flightCams[i].cullingMask = flightMasks[i];
             if (flightCams != null) for (int i = 0; i < flightCams.Length; i++) if (flightCams[i] != null) { flightCams[i].depth = flightDepth + i; flightCams[i].ResetProjectionMatrix(); }
             if (sceneryCam != null) sceneryCam.enabled = true;
             if (editorCam != null) { editorCam.clearFlags = editorClear; editorCam.cullingMask = editorMask; editorCam.nearClipPlane = editorNear; editorCam.farClipPlane = editorFar; }
             FlightCamera.fetch?.SetDefaultFoV();
+            if (restoreStockEditor && PSystemSetup.Instance != null)
+                typeof(PSystemSetup).GetMethod("SetEditor", BindingFlags.Instance | BindingFlags.NonPublic)?.Invoke(PSystemSetup.Instance, null);
+        }
+
+        private void OnDestroy()
+        {
+            ImmersiveEditor.Log($"world addon {GetInstanceID()} destroyed (on {on}), UT {Planetarium.GetUniversalTime():F2}");
+            if (Instance == this) Instance = null;
+            DisableWorld(false);
             // PSystemSetup.OnSceneChange -> SetDisabled switches the planet system off again for the next scene.
         }
     }

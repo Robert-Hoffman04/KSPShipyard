@@ -25,6 +25,32 @@ public partial class ShipyardDevDriver
             yield return WaitScene(GameScenes.SPACECENTER);
             yield return Wait(2, "KSC settle");
 
+            // ---- Part 0: #5 immersiveEditorMode = AlwaysOff (stock VAB building) & OrbitalOnly ----
+            Step(M + " #5 immersiveEditorMode AlwaysOff -> stock VAB");
+            var settings = ShipyardConfig.Settings;
+            var origMode = settings.ImmersiveEditorMode;
+            Check(origMode == KSPShipyard.Geometry.ImmersiveEditorMode.AlwaysOn, M + " #5: default immersiveEditorMode is AlwaysOn");
+            Check(ImmersiveEditor.ShouldShowWorld("LaunchPad"), M + " #5: AlwaysOn shows world at LaunchPad");
+            settings.ImmersiveEditorMode = KSPShipyard.Geometry.ImmersiveEditorMode.OrbitalOnly;
+            Check(!ImmersiveEditor.ShouldShowWorld("LaunchPad"), M + " #5: OrbitalOnly uses stock editor at LaunchPad");
+            settings.ImmersiveEditorMode = KSPShipyard.Geometry.ImmersiveEditorMode.AlwaysOff;
+            Check(!ImmersiveEditor.ShouldShowWorld("LaunchPad"), M + " #5: AlwaysOff uses stock editor at LaunchPad");
+
+            EditorDriver.StartEditor(EditorFacility.VAB);
+            yield return WaitScene(GameScenes.EDITOR);
+            yield return Wait(3, "stock VAB settle");
+            Check(!ImmersiveEditor.Active, M + " #5: AlwaysOff keeps ImmersiveEditor.Active == false");
+            var vabScenery = GameObject.Find("VABscenery");
+            bool anyEnabled = vabScenery != null && vabScenery.GetComponentsInChildren<Renderer>(true).Any(r => r != null && r.enabled);
+            Check(anyEnabled, M + " #5: AlwaysOff keeps stock VAB building renderers enabled");
+            Shot("gh-vab-always-off");
+            yield return null;
+
+            settings.ImmersiveEditorMode = origMode;
+            HighLogic.LoadScene(GameScenes.SPACECENTER);
+            yield return WaitScene(GameScenes.SPACECENTER);
+            yield return Wait(2, "KSC settle 2");
+
             EditorDriver.StartEditor(EditorFacility.VAB);
             yield return WaitScene(GameScenes.EDITOR);
             float t0 = Time.realtimeSinceStartup;

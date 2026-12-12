@@ -20,9 +20,18 @@ namespace KSPShipyard.Geometry
         public double Factor;
     }
 
+    /// <summary>Whether the VAB/SPH uses the immersive world scene or the stock editor building scene.</summary>
+    public enum ImmersiveEditorMode
+    {
+        AlwaysOn,
+        AlwaysOff,
+        OrbitalOnly,
+    }
+
     /// <summary>Mirror of KSPSHIPYARD_SETTINGS (PLAN §11). Defaults match KSPShipyard.cfg.</summary>
     public sealed class ShipyardSettings
     {
+        public ImmersiveEditorMode ImmersiveEditorMode = ImmersiveEditorMode.AlwaysOn;
         public double GroundBuildHeight = 10000;
         public double GroundTolerance = 0.5;
         public double OrbitalTolerance = 0.05;

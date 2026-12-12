@@ -27,7 +27,7 @@ namespace KSPShipyard
             if (nodes.Length > 1)
                 Debug.LogWarning($"[{ShipyardVersion.Name}] {nodes.Length} {NodeName} nodes found; using the first");
             Apply(nodes[0], s);
-            Debug.Log($"[{ShipyardVersion.Name}] settings: groundBuildHeight={s.GroundBuildHeight} groundTolerance={s.GroundTolerance} "
+            Debug.Log($"[{ShipyardVersion.Name}] settings: immersiveEditorMode={s.ImmersiveEditorMode} groundBuildHeight={s.GroundBuildHeight} groundTolerance={s.GroundTolerance} "
                 + $"orbitalTolerance={s.OrbitalTolerance} groundMarkerRange={s.GroundMarkerRange} flood max {s.FloodMaxSize} voxel {s.FloodVoxelSize} gap {s.FloodGapClose} tolerance {s.FloodTolerance} scaffoldFillPercent={s.ScaffoldFillPercent} materials={s.Materials.Count} builderSkills=[{string.Join(", ", s.BuilderSkills.ToArray())}] "
                 + $"ignoreHiddenResources={s.IgnoreHiddenResources} ignoreIntakeResources={s.IgnoreIntakeResources} ignored=[{string.Join(", ", s.IgnoredResources.ToArray())}]");
             return s;
@@ -49,6 +49,18 @@ namespace KSPShipyard
             Read(n, "floodGapClose", ref s.FloodGapClose);
             Read(n, "floodTolerance", ref s.FloodTolerance);
             Read(n, "scaffoldFillPercent", ref s.ScaffoldFillPercent);
+
+            var modeVal = n.GetValue("immersiveEditorMode");
+            if (!string.IsNullOrEmpty(modeVal))
+            {
+                switch (modeVal.Trim().ToLowerInvariant().Replace(" ", "").Replace("_", "").Replace("-", ""))
+                {
+                    case "alwayson": case "on": case "true": s.ImmersiveEditorMode = ImmersiveEditorMode.AlwaysOn; break;
+                    case "alwaysoff": case "off": case "false": s.ImmersiveEditorMode = ImmersiveEditorMode.AlwaysOff; break;
+                    case "orbitalonly": case "orbital": s.ImmersiveEditorMode = ImmersiveEditorMode.OrbitalOnly; break;
+                    default: Debug.LogWarning($"[{ShipyardVersion.Name}] {NodeName}: unknown immersiveEditorMode '{modeVal}'; expected AlwaysOn, AlwaysOff, or OrbitalOnly"); break;
+                }
+            }
 
             var skills = n.GetNode("BUILDER_SKILLS");
             if (skills != null) s.BuilderSkills = skills.GetValues("skill").Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
