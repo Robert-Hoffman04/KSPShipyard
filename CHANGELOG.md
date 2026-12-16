@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The construction marker (*Construction Flag*, or a pad or dock with its own build area) now has *Show build area* /
+  *Hide build area* in its part menu, in flight and in the VAB/SPH: it draws the site's build area and lights its markers.
 - Removed the in-flight design view (the editor hosted in flight on a build port) and everything that only served it:
   building and refitting on docking ports, the docking port's part-menu entries (*Show/Hide build area*, build direction,
   VAB/SPH style, *Cancel construction*), placing finished port jobs, the cargo-part ledger and the asteroid refit display.

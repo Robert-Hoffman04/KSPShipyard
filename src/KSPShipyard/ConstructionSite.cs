@@ -37,6 +37,111 @@ namespace KSPShipyard
         private GameObject arrow;
         private float nextCheck, nextLabel;
 
+        // ---------------------------------------------------------------- Show build area (flight and VAB/SPH)
+
+        private readonly List<GameObject> areaVisuals = new List<GameObject>();
+        private readonly List<Part> highlighted = new List<Part>();
+        private string areaKey;
+        private List<KSPShipyard.Geometry.Vec3> areaPoints;
+        private float nextArea;
+        public bool AreaShown { get; private set; }
+
+        [KSPEvent(guiActive = true, guiActiveEditor = true, guiActiveUncommand = true, guiActiveUnfocused = true, externalToEVAOnly = false, unfocusedRange = 200f, guiName = "#KSPShipyard_ShowBuildArea")]
+        public void ShowBuildArea()
+        {
+            AreaShown = true;
+            areaKey = null; areaPoints = null;
+            var reports = AreaReports();
+            DrawArea(reports);
+            string msg = reports.Count == 0 ? KSP.Localization.Localizer.Format("#KSPShipyard_EditorNoMarkers")
+                : reports.Any(r => !r.Ok) ? string.Join("\n", reports.Where(r => !r.Ok).Select(r => r.Problems.Count > 0 ? string.Join("\n", r.Problems) : KSP.Localization.Localizer.Format("#KSPShipyard_AreaInvalid")).ToArray())
+                : null;
+            if (msg != null) ScreenMessages.PostScreenMessage(msg, 5f, ScreenMessageStyle.UPPER_CENTER);
+            UpdateAreaEvents();
+        }
+
+        [KSPEvent(guiActive = true, guiActiveEditor = true, guiActiveUncommand = true, guiActiveUnfocused = true, externalToEVAOnly = false, unfocusedRange = 200f, guiName = "#KSPShipyard_HideBuildArea", active = false)]
+        public void HideBuildArea()
+        {
+            AreaShown = false;
+            ClearArea();
+            UpdateAreaEvents();
+        }
+
+        private void UpdateAreaEvents()
+        {
+            Events[nameof(ShowBuildArea)].active = !AreaShown;
+            Events[nameof(HideBuildArea)].active = AreaShown;
+        }
+
+        /// <summary>The build area in this part's frame: in flight the vessel's (as <see cref="Check"/> sees it), in the
+        /// VAB/SPH one per marker type on the craft, up being the editor's up.</summary>
+        private List<BuildAreaReport> AreaReports()
+        {
+            var s = ShipyardConfig.Settings;
+            var list = new List<BuildAreaReport>();
+            if (HighLogic.LoadedSceneIsFlight)
+            {
+                if (vessel != null && vessel.loaded) list.Add(BuildAreaCollector.Collect(vessel, part.transform.position, part.transform.rotation, s));
+                return list;
+            }
+            var el = EditorLogic.fetch;
+            if (el == null || el.ship == null) return list;
+            foreach (var mode in new[] { BuildMode.Orbital, BuildMode.Ground, BuildMode.Flood })
+            {
+                var r = BuildAreaCollector.CollectParts(part.transform.position, part.transform.rotation, Vector3.up, el.ship.parts, mode, s);
+                if (r.Markers.Count == 0) continue;
+                if (!r.Ok) r.Problems.Add(BuildAreaCollector.ProblemText(r, s));
+                list.Add(r);
+            }
+            return list;
+        }
+
+        private void DrawArea(List<BuildAreaReport> reports)
+        {
+            // Rebuilt only when the area really changes: a flexing station moves its markers by centimetres every frame.
+            string key = string.Join("|", reports.Select(r => r.Summary() + ":" + r.Points.Count).ToArray());
+            var pts = reports.SelectMany(r => r.Points).ToList();
+            bool moved = areaPoints == null || areaPoints.Count != pts.Count || pts.Where((q, i) => System.Math.Abs(q.X - areaPoints[i].X) + System.Math.Abs(q.Y - areaPoints[i].Y) + System.Math.Abs(q.Z - areaPoints[i].Z) > 0.25).Any();
+            if (key != areaKey || moved)
+            {
+                areaKey = key; areaPoints = pts;
+                foreach (var g in areaVisuals) BuildAreaVisual.Destroy(g);
+                areaVisuals.Clear();
+                foreach (var r in reports)
+                {
+                    if (r.Mode == BuildMode.None) continue;
+                    var go = BuildAreaVisual.Create("KSPShipyard site build area " + r.Mode, r.Mode, r.LampPoints, r.Ok ? r.Result.Volume : r.Flood?.Volume, flood: r.Flood);
+                    go.transform.SetParent(part.transform, false);
+                    go.transform.SetPositionAndRotation(r.FramePosition, r.FrameRotation);
+                    areaVisuals.Add(go);
+                }
+                Debug.Log($"[{Geometry.ShipyardVersion.Name}] site {part.partInfo.name}: build area shown ({(reports.Count == 0 ? "no markers" : string.Join(" / ", reports.Select(r => r.Summary()).ToArray()))})");
+            }
+            // The markers that make the area glow in its colour.
+            var want = new Dictionary<Part, Color>();
+            foreach (var r in reports) foreach (var m in r.Markers) if (m != null && m.part != null) want[m.part] = BuildAreaVisual.ColorFor(r.Mode);
+            foreach (var p in highlighted.ToList())
+                if (p == null || !want.ContainsKey(p)) { if (p != null) { p.SetHighlightDefault(); } highlighted.Remove(p); }
+            foreach (var kv in want)
+            {
+                if (highlighted.Contains(kv.Key)) continue;
+                kv.Key.SetHighlightColor(kv.Value);
+                kv.Key.SetHighlightType(Part.HighlightType.AlwaysOn);
+                kv.Key.SetHighlight(true, false);
+                highlighted.Add(kv.Key);
+            }
+        }
+
+        private void ClearArea()
+        {
+            foreach (var g in areaVisuals) BuildAreaVisual.Destroy(g);
+            areaVisuals.Clear();
+            foreach (var p in highlighted) if (p != null) p.SetHighlightDefault();
+            highlighted.Clear();
+            areaKey = null; areaPoints = null;
+        }
+
         /// <summary>PLAN §20.1: a craft-site launch under construction here: its status, and Cancel (refunds as §9.2).</summary>
         [KSPField(guiActive = false, guiActiveUnfocused = true, unfocusedRange = 200f, guiName = "#KSPShipyard_Construction")]
         public string jobStatus = "";
@@ -132,6 +237,7 @@ namespace KSPShipyard
 
         public override void OnStart(StartState state)
         {
+            UpdateAreaEvents();
             UpdateEditorLabel();
             UpdateArrow();
         }
@@ -155,6 +261,7 @@ namespace KSPShipyard
         private void Update()
         {
             UpdateArrow();
+            if (AreaShown && Time.unscaledTime >= nextArea) { nextArea = Time.unscaledTime + 1f; DrawArea(AreaReports()); }
             if (HighLogic.LoadedSceneIsFlight && Time.time >= nextLabel) { nextLabel = Time.time + 0.5f; UpdateEditorLabel(); UpdateJob(); }
             if (!HighLogic.LoadedSceneIsFlight || vessel == null || !vessel.loaded || Time.time < nextCheck) return;
             nextCheck = Time.time + 3f;
@@ -189,7 +296,7 @@ namespace KSPShipyard
             if (HighLogic.LoadedSceneIsFlight && vessel != null && vessel.loaded) { Check(); node.SetValue("siteValid", siteValid); node.SetValue("siteState", siteState); }
         }
 
-        private void OnDestroy() { if (arrow != null) BuildAreaVisual.Destroy(arrow); }
+        private void OnDestroy() { if (arrow != null) BuildAreaVisual.Destroy(arrow); ClearArea(); }
     }
 
     /// <summary>PLAN §16: the craft launch sites in the current save, from the saved vessels.</summary>

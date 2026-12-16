@@ -66,6 +66,7 @@ the KSP root (`game/`). Create exactly one flag before a run and remove it after
 | `shipyard-dev-sitekeep`, `shipyard-dev-sitestaging`, `shipyard-dev-siteapp` | SiteKeep.cs, SiteStaging.cs, SiteApp.cs | site models kept in the editor, staging, the Shipyard app at a site |
 | `shipyard-dev-scaffold`, `shipyard-dev-scaffit` | ScaffoldTest.cs, ScaffoldFit.cs | the scaffold during a craft-site job |
 | `shipyard-dev-nr`, `shipyard-dev-refitfix` | NearRefit.cs, RefitFix.cs | Refit at nearest pad, site refits |
+| `shipyard-dev-sitearea` | SiteArea.cs | construction marker *Show/Hide build area* by real PAW clicks (flight) |
 | `shipyard-dev-flowfix`, `shipyard-dev-wasd` | FlowFix.cs, Wasd.cs | editor flow fixes, WASD camera compatibility |
 | `shipyard-dev-make-manualtest` | DevDriver.cs | builds the ManualTest save |
 
