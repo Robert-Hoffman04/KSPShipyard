@@ -12,10 +12,9 @@ using UnityEngine.UI;
 namespace KSPShipyard
 {
     /// <summary>
-    /// The design view's information panel as a launcher app (bottom right), built from the same prefabs as stock
-    /// Engineer's Report (its GenericAppFrame and GenericCascadingList): design stats, work and time, resources,
-    /// build-area status, the reasons Begin is disabled, and the build-area outline toggle. Lives in the editor scene,
-    /// so it goes with it when the design view closes.
+    /// The immersive editor's craft-site panel as a launcher app (bottom right), built from the same prefabs as stock
+    /// Engineer's Report (its GenericAppFrame and GenericCascadingList): the craft's cost, work and time at the site, and
+    /// the resources needed against those aboard. Lives in the editor scene and goes with it.
     /// </summary>
     public class ShipyardApp : UIApp
     {
@@ -32,8 +31,6 @@ namespace KSPShipyard
         /// <summary>The panel's text (key: value lines), for checks.</summary>
         public string Text { get; private set; } = "";
         public bool PanelShown => appFrame != null && appFrame.gameObject.activeInHierarchy;
-        /// <summary>The immersive editor's app (PLAN §20.1): shown only at a craft site, computed against the site's vessel.</summary>
-        public bool SiteMode { get; private set; }
         public bool ButtonShown => appLauncherButton != null && appLauncherButton.container != null && appLauncherButton.container.gameObject.activeSelf;
 
         private static void Log(string s) => Debug.Log($"[{ShipyardVersion.Name}] shipyard app: {s}");
@@ -41,7 +38,6 @@ namespace KSPShipyard
         public static ShipyardApp CreateSite(GameObject host)
         {
             var app = host.AddComponent<ShipyardApp>();
-            app.SiteMode = true;
             app.appLauncherIcon = MakeIcon();
             Log("site app created");
             return app;
@@ -118,7 +114,7 @@ namespace KSPShipyard
 
         private void Update()
         {
-            if (SiteMode && appLauncherButton != null && appLauncherButton.container != null)
+            if (appLauncherButton != null && appLauncherButton.container != null)
             {
                 bool show = CraftSiteLaunch.AtCraftSite;
                 var go = appLauncherButton.container.gameObject;
@@ -198,7 +194,7 @@ namespace KSPShipyard
             if (rows.Count > 0 && CraftSiteLaunch.AtCraftSite) RefreshSite();
         }
 
-        /// <summary>A 38 px launcher icon drawn in code: a port ring with a craft outline above it.</summary>
+        /// <summary>A 38 px launcher icon drawn in code: a ring with a craft outline above it.</summary>
         internal static Texture2D MakeIcon()
         {
             const int n = 38;

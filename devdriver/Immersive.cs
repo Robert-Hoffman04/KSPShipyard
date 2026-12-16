@@ -326,7 +326,7 @@ public partial class ShipyardDevDriver
             yield return AiWaitScene(GameScenes.SPACECENTER, "mt-ksc");
             if (aiTimedOut) yield break;
             yield return Wait(5, "space center settles");
-            stockEditorVisit = true;
+           
             foreach (var kv in ScenarioUpgradeableFacilities.protoUpgradeables)
             {
                 foreach (var fr in kv.Value.facilityRefs)
@@ -421,7 +421,7 @@ public partial class ShipyardDevDriver
             dif.AllowOtherLaunchSites = true;
             AiUnlockSites();
             ImmersiveEditor.Enabled = true;
-            stockEditorVisit = true;   // this route loads the stock editor scene (its building is hidden, not skipped)
+              // this route loads the stock editor scene (its building is hidden, not skipped)
             foreach (var f in new[] { EditorFacility.VAB, EditorFacility.SPH })
             {
                 if (f == EditorFacility.SPH && Flag("shipyard-dev-immersive-ref")) yield return AiStockRefs(refCraft, new[] { "LaunchPad", "Runway" }.Concat(PSystemSetup.Instance.LaunchSites.Select(x => x.name)).Where(OnlySite).ToArray());
@@ -458,6 +458,13 @@ public partial class ShipyardDevDriver
                     L(M + ": closing dialog '" + d.name + "' with a click on its button '" + btn.name + "'");
                     yield return OsClick(ScreenCenter(btn.gameObject), false);
                     yield return Wait(1, "dialog closes");
+                }
+                // Click Through Blocker's first-run focus window (IMGUI, shown on every new save) covers the buildings.
+                foreach (var mb in Object.FindObjectsOfType<MonoBehaviour>().Where(x => x != null && x.GetType().Name == "OneTimePopup").ToList())
+                {
+                    L(M + ": removing Click Through Blocker's focus popup");
+                    Object.Destroy(mb);
+                    yield return null;
                 }
                 SpaceCenterBuilding b = f == EditorFacility.VAB ? (SpaceCenterBuilding)Object.FindObjectOfType<VehicleAssemblyBuilding>() : Object.FindObjectOfType<SpacePlaneHangarBuilding>();
                 Check(b != null, M + ": the " + f + " building exists at the Space Center");

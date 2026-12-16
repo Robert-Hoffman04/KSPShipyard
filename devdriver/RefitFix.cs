@@ -31,8 +31,6 @@ public partial class ShipyardDevDriver
             }
         }
 
-        static KerbalFSM Fsm() => EditorLogic.fetch != null ? Traverse.Create(EditorLogic.fetch).Field("fsm").GetValue<KerbalFSM>() : null;
-
         static string V3(Vector3 v) => v.x.ToString("F3") + "," + v.y.ToString("F3") + "," + v.z.ToString("F3");
 
         IEnumerator RefitFix(string spec)

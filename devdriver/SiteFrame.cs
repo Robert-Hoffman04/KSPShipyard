@@ -49,7 +49,7 @@ public partial class ShipyardDevDriver
             yield return StWaitScene(GameScenes.SPACECENTER, "start");
             if (aiTimedOut) yield break;
             ImmersiveEditor.Enabled = true;
-            stockEditorVisit = true;
+           
             yield return Wait(3, "ksc");
 
             Step(M + " place flag");

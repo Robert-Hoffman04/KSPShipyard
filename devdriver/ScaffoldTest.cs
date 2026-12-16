@@ -186,7 +186,7 @@ public partial class ShipyardDevDriver
             { var nk = g.CrewRoster.GetNewKerbal(ProtoCrewMember.KerbalType.Crew); nk.rosterStatus = ProtoCrewMember.RosterStatus.Available; L(M + ": added available kerbal " + nk.name + " to the roster"); }
             yield return StWaitScene(GameScenes.SPACECENTER, "start");
             if (aiTimedOut) yield break;
-            ImmersiveEditor.Enabled = true; stockEditorVisit = true;
+            ImmersiveEditor.Enabled = true;
             ShipyardCheats.NoBuildingRequirements = false; L(M + ": no cheat: the Engineer aboard must count");
             yield return Wait(3, "ksc");
 

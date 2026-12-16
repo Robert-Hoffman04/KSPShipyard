@@ -265,14 +265,14 @@ namespace KSPShipyard
             var site = CraftSites.Find(el.launchSiteName);
             e.Site = site;
             if (site == null) { e.Blockers.Add(Loc.T("#KSPShipyard_SiteAreaInvalid")); return e; }
-            foreach (var c in CrewOf(site.Vessel)) if (c != null && ConstructionContext.IsEngineer(c)) e.EngineerLevels.Add(c.experienceLevel);
+            foreach (var c in CrewOf(site.Vessel)) if (c != null && CostCalc.IsEngineer(c)) e.EngineerLevels.Add(c.experienceLevel);
             e.Have = Have(site.Vessel);
             if (el.ship == null || EditorLogic.RootPart == null) return e;
             bool landed = e.Landed = CraftSites.Landed(site.Name);
             // Off the ground the launch clamps are left out (see ClampSubtrees), so they cost nothing.
             var dropped = landed ? new HashSet<Part>() : ClampSubtrees(el.ship.parts);
             var parts = e.Parts = el.ship.parts.Where(q => !dropped.Contains(q)).ToList();
-            var cost = e.Cost = CostCalc.ComputeCost(parts, new ConstructionContext());
+            var cost = e.Cost = CostCalc.ComputeCost(parts);
             if (!string.IsNullOrEmpty(cost.MaterialError)) { e.Blockers.Add(Loc.T("#KSPShipyard_SiteLaunchFailed", site.Display, cost.MaterialError)); return e; }
             bool refit = e.Refit = SiteRefit.Nearest && SiteRefit.Site == site.Name;
             var refund = e.Refund;
@@ -303,7 +303,7 @@ namespace KSPShipyard
             if (e.Cheat) { if (log) Log($"cheat 'No building requirements': nothing charged (cost would be {Amounts(cost.Total)})"); cost.Total = new Dictionary<string, double>(); }
             // PLAN §20.1: a refit's work counts only the added or changed parts.
             var changed = refit ? parts.Where(q => !SiteRefit.BaselineMass.TryGetValue(q.craftID, out float m0) || System.Math.Abs(q.mass - CostCalc.CrewMass(q) - m0) > 1e-5f).ToList() : parts;
-            var workCost = refit ? CostCalc.ComputeCost(changed, new ConstructionContext()) : cost;
+            var workCost = refit ? CostCalc.ComputeCost(changed) : cost;
             e.Changed = changed.Count;
             e.Work = changed.Count == 0 ? 0 : workCost.WorkHours;
             e.Rate = JobRules.Rate(ShipyardConfig.Settings, e.EngineerLevels);
@@ -478,7 +478,7 @@ namespace KSPShipyard
             var job = new ShipyardJob
             {
                 State = JobState.Running, SiteJob = true, SiteData = p.ToNode(),
-                VesselPersistentId = site.persistentId, PortPartPersistentId = sitePart.persistentId, PortNodeId = "",
+                VesselPersistentId = site.persistentId, PortPartPersistentId = sitePart.persistentId,
                 ShipName = p.ShipName, Design = p.Craft, Cost = new Dictionary<string, double>(p.Cost), Ledger = taken,
                 WorkRequired = p.Work, DryMass = p.DryMass, PartCount = p.PartCount, CreatedUT = ut, LastUT = ut,
                 Refunded = refunded, // a refit's refund paid now; Cancel takes it back (the original stays)

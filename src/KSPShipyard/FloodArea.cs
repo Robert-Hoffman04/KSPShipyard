@@ -7,16 +7,14 @@ using UnityEngine;
 
 namespace KSPShipyard
 {
-    /// <summary>A Flood marker build area: its volume or why there is none, and where it leaks (port frame).</summary>
+    /// <summary>A Flood marker build area: its volume or why there is none, and where it leaks (site frame).</summary>
     public sealed class FloodOutcome
     {
         public BuildVolumeResult Result;
-        /// <summary>The filled space, also when the port doesn't open into it (drawn either way).</summary>
+        /// <summary>The filled space, also when the frame origin doesn't open into it (drawn either way).</summary>
         public FloodVolume Volume;
         public readonly List<List<Vec3>> LeakPaths = new List<List<Vec3>>();
         public readonly List<Vec3> LeakPoints = new List<Vec3>();
-        /// <summary>Changes when a marker's stored scan changes (visuals rebuild when it changes).</summary>
-        public int Version;
         public double Milliseconds;
         public int Shapes;
         public bool Pending => Result != null && Result.Problem == BuildAreaProblem.Pending;
@@ -66,7 +64,6 @@ namespace KSPShipyard
         /// <summary>Scans started (for checks: nothing scans by itself).</summary>
         public static int Started { get; private set; }
         private static int running;
-        private static int lastId;
 
         private static Vec3 V(Vector3 v) => new Vec3(v.x, v.y, v.z);
         private static Matrix4x4 Frame(Transform t) => Matrix4x4.TRS(t.position, t.rotation, Vector3.one);
@@ -225,10 +222,8 @@ namespace KSPShipyard
             }
         }
 
-        /// <summary>A new id for a finished scan (visuals rebuild when the ids change).</summary>
-        public static int NextId() => ++lastId;
 
-        /// <summary>The build area of the markers' stored scans, in the frame toLocal maps the world into (a port frame).</summary>
+        /// <summary>The build area of the markers' stored scans, in the frame toLocal maps the world into (a site frame).</summary>
         public static FloodOutcome Outcome(List<ModuleBuildMarker> markers, Matrix4x4 toLocal, ShipyardSettings s)
         {
             var o = new FloodOutcome();
@@ -241,7 +236,6 @@ namespace KSPShipyard
                     if (m == null) continue;
                     var sc = m.Scan;
                     if (sc == null) { if (m.Scanning) pending = true; else missing = true; continue; }
-                    o.Version = o.Version * 31 + m.ScanId;
                     var f = toLocal * Frame(m.part.transform);
                     Vec3 P(Vec3 v) => V(f.MultiplyPoint3x4(BuildAreaCollector.ToVector3(v)));
                     if (sc.Problem == FloodProblem.Blocked) { blocked = true; o.LeakPoints.Add(P(sc.LeakPoint)); }
@@ -259,13 +253,13 @@ namespace KSPShipyard
             else if (pending) o.Result = BuildVolumeResult.Failure(BuildAreaProblem.Pending, "scanning");
             else if (missing) o.Result = BuildVolumeResult.Failure(BuildAreaProblem.NotScanned, "not scanned");
             else if (o.Volume == null) o.Result = BuildVolumeResult.Failure(BuildAreaProblem.TooFewPoints, "no flood marker");
-            // The port's node is the frame origin, its outward axis +Y: the first design part sits just outside it.
+            // The frame origin must be inside the filled space.
             else if (!o.Volume.Contains(new Vec3(0, s.FloodVoxelSize, 0), tol)) o.Result = BuildVolumeResult.Failure(BuildAreaProblem.PortOutside, "port outside");
             else o.Result = BuildVolumeResult.Success(o.Volume);
             return o;
         }
 
-        /// <summary>Every solid (non-trigger) collider of the parts in the port frame; the markers' own are left out. Spread over
+        /// <summary>Every solid (non-trigger) collider of the parts in the site frame; the markers' own are left out. Spread over
         /// frames, <see cref="EnsureBudgetMs"/> each (a dug rock has some 760 000 triangles: about 270 ms in one go).</summary>
         private static IEnumerator<object> Shapes(IList<Part> parts, Matrix4x4 toLocal, List<FloodShape> list)
         {

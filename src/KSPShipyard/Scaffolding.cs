@@ -10,7 +10,7 @@ namespace KSPShipyard
 {
     /// <summary>
     /// PLAN §20: construction scaffolding. While a build job waits for its construction time, a visual-only voxel shell of the
-    /// design stands where the craft will appear (in the port frame, the craft's final pose): the design's part colliders (from
+    /// design stands where the craft will appear (in the site frame, the craft's final pose): the design's part colliders (from
     /// the part prefabs, posed by the design's part poses) are split into cells of a grid fitted to their bounds (about 0.75 m, at most 40 per axis), every cell overlapping a
     /// collider is scaffold,
     /// and each vertical run of kept cells is drawn as a pillar of the user's pieces (bottom / middle / top, top_bottom for one
@@ -79,7 +79,7 @@ namespace KSPShipyard
             var live = new HashSet<string>();
             foreach (var job in sc.Jobs)
             {
-                if (!job.SiteJob || job.State == JobState.Pending || job.Design == null) continue;   // PLAN §20.1: craft-site jobs
+                if (!job.SiteJob || job.Design == null) continue;   // PLAN §20.1: craft-site jobs
                 if (!ShipyardScenario.Locate(job, out var v, out var part, out _) || v == null || !v.loaded || part == null) continue;
                 live.Add(job.Id);
                 if (shells.TryGetValue(job.Id, out var have) && have.Go != null && have.PortPid == part.persistentId) continue;
@@ -106,7 +106,7 @@ namespace KSPShipyard
 
         // ---------------- shape
 
-        /// <summary>One collider of a design part as an oriented box in the design (port) frame.</summary>
+        /// <summary>One collider of a design part as an oriented box in the design (site) frame.</summary>
         internal struct Box { public Vector3 C, X, Y, Z, H; public string Part; }
 
         private static readonly Dictionary<string, List<KeyValuePair<Matrix4x4, Bounds>>> prefabBoxes = new Dictionary<string, List<KeyValuePair<Matrix4x4, Bounds>>>();
@@ -164,7 +164,7 @@ namespace KSPShipyard
             return q.x == 0 && q.y == 0 && q.z == 0 && q.w == 0 ? Quaternion.identity : q;
         }
 
-        /// <summary>The design's colliders in the port frame (the proxy root, the design's first part, sits on the port).</summary>
+        /// <summary>The design's colliders in the site frame.</summary>
         private static List<Box> DesignBoxes(ConfigNode design, Matrix4x4 frame, bool landed = true)
         {
             var parts = design.GetNodes("PART");

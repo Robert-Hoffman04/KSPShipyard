@@ -13,7 +13,7 @@ public partial class ShipyardDevDriver
     {
         /// <summary>In-game verification for GitHub issues #9 (doubled gizmos), #6 (UT log spam),
         /// #5 (Hangar Extender bounds at stock VAB), and #8 (hosted editor Action Groups + FAR log spam).</summary>
-        private IEnumerator GithubIssues(string yardCraft)
+        private IEnumerator GithubIssues()
         {
             const string M = "GH";
             // ---- Part 1: Immersive VAB (#9 doubled gizmo, #5 Hangar Extender bounds, #6 UT log spam) ----

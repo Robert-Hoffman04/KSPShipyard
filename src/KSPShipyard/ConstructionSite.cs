@@ -169,7 +169,7 @@ namespace KSPShipyard
             try
             {
                 var s = ShipyardConfig.Settings;
-                var r = BuildAreaCollector.Collect(vessel, part.transform.position, part.transform.rotation, null, s);
+                var r = BuildAreaCollector.Collect(vessel, part.transform.position, part.transform.rotation, s);
                 bool anyMarker = vessel.parts.Any(p => p.FindModulesImplementing<ModuleBuildMarker>().Any(m => m.Type != MarkerType.None));
                 if (r.Mode == BuildMode.None) { siteValid = false; siteState = Vessel.GetSituationString(vessel); }
                 else if (!anyMarker && part.FindModuleImplementing<ModuleBuildPad>() == null) { siteValid = true; siteState = "flag only"; }

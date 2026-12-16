@@ -146,7 +146,7 @@ public partial class ShipyardDevDriver
             yield return AiWaitScene(GameScenes.SPACECENTER, "lt-start");
             if (aiTimedOut) yield break;
             ImmersiveEditor.Enabled = true;
-            stockEditorVisit = true;
+           
             yield return Wait(3, "ksc");
             {
                 // The user's shots: low golden morning sun. Pick the UT in the next day with sun elevation dot nearest 0.15, rising.
@@ -234,20 +234,6 @@ public partial class ShipyardDevDriver
             Step(M + " exit");
             HighLogic.LoadScene(GameScenes.SPACECENTER);
             yield return AiWaitScene(GameScenes.SPACECENTER, "lt-end");
-        }
-
-        static int ltX; static Color ltSavedSun, ltSavedAmb;
-        static void LtXPre(Camera c)
-        {
-            if (EditorCamera.Instance == null || c != EditorCamera.Instance.cam) return;
-            var sl = Sun.Instance.sunLight; ltSavedSun = sl.color; ltSavedAmb = RenderSettings.ambientLight;
-            if (ltX == 1) sl.color = ltFlightSun;
-            if (ltX == 2) RenderSettings.ambientLight = ltFlightAmb;
-        }
-        static void LtXPost(Camera c)
-        {
-            if (EditorCamera.Instance == null || c != EditorCamera.Instance.cam) return;
-            Sun.Instance.sunLight.color = ltSavedSun; RenderSettings.ambientLight = ltSavedAmb;
         }
 
         static void LtShowProbe() => L("LT LoadingBufferMask.Show in " + HighLogic.LoadedScene + " from " + System.Environment.StackTrace.Replace("\n", " | "));

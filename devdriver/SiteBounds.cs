@@ -29,7 +29,7 @@ public partial class ShipyardDevDriver
             yield return StWaitScene(GameScenes.SPACECENTER, "start");
             if (aiTimedOut) { SbMark("done"); yield break; }
             ImmersiveEditor.Enabled = true;
-            stockEditorVisit = true;
+           
             SbMark("ksc");
             yield return Wait(3, "ksc");
             var site = CraftSites.All().FirstOrDefault(x => x.Display.StartsWith(want));

@@ -26,7 +26,6 @@ namespace KSPShipyard
             }
             ImmersiveVisualMods.Harmony = harmony;
             ImmersiveEditor.Hook();
-            try { RockParts.PatchVolumetric(harmony); } catch (System.Exception e) { Debug.LogError($"[{Geometry.ShipyardVersion.Name}] Volumetric Asteroids patch failed: {e.Message}"); }
             // Every scene load is logged, so a run's log shows whether the VAB/SPH scenery was ever loaded.
             UnityEngine.SceneManagement.SceneManager.sceneLoaded += (scene, mode) =>
                 Debug.Log($"[{Geometry.ShipyardVersion.Name}] scene loaded: '{scene.name}' ({mode})");

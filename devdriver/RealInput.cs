@@ -61,21 +61,6 @@ public partial class ShipyardDevDriver
             return RectTransformUtility.WorldToScreenPoint(cam, (corners[0] + corners[2]) / 2);
         }
 
-        /// <summary>A left click through the EventSystem's pointer path on a UI control (down, up, click at its centre).</summary>
-        static void ClickUi(GameObject g)
-        {
-            var es = EventSystem.current;
-            var ev = new PointerEventData(es) { button = PointerEventData.InputButton.Left, position = ScreenCenter(g), clickCount = 1 };
-            ev.pointerPressRaycast = ev.pointerCurrentRaycast = new RaycastResult { gameObject = g };
-            ev.pressPosition = ev.position;
-            ev.eligibleForClick = true;
-            var down = ExecuteEvents.ExecuteHierarchy(g, ev, ExecuteEvents.pointerDownHandler) ?? g;
-            ev.pointerPress = down;
-            ev.rawPointerPress = g;
-            ExecuteEvents.Execute(down, ev, ExecuteEvents.pointerUpHandler);
-            ExecuteEvents.Execute(down, ev, ExecuteEvents.pointerClickHandler);
-        }
-
         static Vector2 WorldToScreen(Vector3 w) => FlightCamera.fetch.mainCamera.WorldToScreenPoint(w);
 
         [DllImport("user32.dll")] static extern IntPtr FindWindow(string cls, string title);

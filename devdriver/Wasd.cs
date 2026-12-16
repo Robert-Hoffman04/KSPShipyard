@@ -178,7 +178,7 @@ public partial class ShipyardDevDriver
             yield return StWaitScene(GameScenes.SPACECENTER, "start");
             if (aiTimedOut) yield break;
             ImmersiveEditor.Enabled = true;
-            stockEditorVisit = true;
+           
             Camera.onPreCull += WdPreCull;
             yield return Wait(3, "ksc");
             // ToolbarController's first-start intro (IMGUI, blocks clicks): its "Hide this window at startup" button, real click.

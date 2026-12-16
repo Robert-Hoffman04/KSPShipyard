@@ -102,7 +102,7 @@ public partial class ShipyardDevDriver
             if (aiTimedOut) yield break;
             SfMark("ksc");
             ShipyardCheats.NoBuildingRequirements = true;
-            ImmersiveEditor.Enabled = true; stockEditorVisit = true;
+            ImmersiveEditor.Enabled = true;
             yield return Wait(3, "ksc");
             var sites = CraftSites.All();
             L(M + ": sites [" + string.Join(", ", sites.Select(s => s.Name + "/" + s.Display + "/" + s.Editor).ToArray()) + "]");

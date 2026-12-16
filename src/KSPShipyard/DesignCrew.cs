@@ -8,10 +8,9 @@ using UnityEngine;
 namespace KSPShipyard
 {
     /// <summary>
-    /// The stock Crew tab in the design view (user request 2026-11-28): the available list is the kerbals aboard the
-    /// construction vessel, never the KSC roster, and the editor never fills seats on its own. The seats chosen are kept in
-    /// the design (a CREW node: craft id, seat, name) through reopening, saving the game and the job, and the kerbals move
-    /// from the construction vessel into those seats only when the craft spawns. Nothing moves while designing.
+    /// The stock Crew tab at a craft site (user request 2026-11-28): the available list is the kerbals aboard the site's
+    /// vessel, never the KSC roster, and the editor never fills seats on its own. The seats chosen are kept with the job
+    /// (craft id, seat, name), and the kerbals move from the site's vessel into those seats only when the craft spawns.
     /// </summary>
     internal static class DesignCrew
     {
@@ -19,7 +18,7 @@ namespace KSPShipyard
 
         private static void Log(string s) => Debug.Log($"[{ShipyardVersion.Name}] crew: {s}");
 
-        /// <summary>The kerbals aboard the construction vessel of the open design view.</summary>
+        /// <summary>The kerbals aboard the craft site's vessel.</summary>
         internal static List<ProtoCrewMember> YardCrew()
         {
             return CraftSiteLaunch.AtCraftSite ? CraftSiteLaunch.SiteCrew() : new List<ProtoCrewMember>();

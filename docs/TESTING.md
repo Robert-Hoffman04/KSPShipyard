@@ -51,43 +51,25 @@ Screenshots are of the KSP window only. Look at them: the checks can't judge how
 
 ## The dev driver
 
-`devdriver/` (`KSPShipyardDev.dll`, never shipped) starts at the main menu, creates sandbox (and one
-career) saves, writes generated test craft and runs the suites in order:
+`devdriver/` (`KSPShipyardDev.dll`, never shipped) starts at the main menu and runs one suite, chosen by a flag file in
+the KSP root (`game/`). Create exactly one flag before a run and remove it afterwards.
 
-| Suite | File | Covers |
+| Flag | File | Covers |
 |---|---|---|
-| M2 (opt-in) | DevDriver.cs | build-area screenshots (flag `shipyard-dev-m2`) |
-| M4a | M4a.cs | hosted editor open/close cycles, frozen world, no duplicate managers |
-| M4b | M4b.cs | designing on the port, area check, Begin/Exit, save/load while open |
-| M4c | M4c.cs | variants, B9PartSwitch, TweakScale, loading craft |
-| M5 | M5.cs | jobs, warp, switching, cancel and refund dialog |
-| M6 | M6.cs | spawning attached (200 parts, landed and orbit), release |
-| Bugfix 1 to 9, 11, 13, 14 | Bugfix*.cs | regressions and features from the bug-fix passes (real mouse and keyboard); BF8 needs Kerbal Engineer Redux and Kerbalism in shipyard-dev; BF11 covers the Flood marker and building sideways; BF13 the Flood marker's Scan Volume on a cargo bay's inside wall, in flight and the stock VAB, kept through F5/F9, a saved and loaded craft and its launch; BF14 the Marker type on the stock work lamps (real clicks), colour copy, old-format marker craft, and an EVA kerbal planting a Ground lamp from its inventory (place button, then Space) |
-| Bugfix 15 | Bugfix15.cs | KSP's loading screen over the design view's open and close: three cycles with real clicks, every frame over 100 ms under it, flight as before after |
-| Bugfix 16 | Bugfix16.cs | the design view's top bar and launcher against a real stock VAB with the same craft (real clicks on every launcher button; SystemHeat in shipyard-dev covers a FlightAndEditor addon), the flight build area hidden while the design view is open, the fill of many-faced areas |
-| Bugfix 17 | Bugfix17.cs | Merge in the design view with real clicks (Load, craft, Merge): 2- and 30-part craft merged three times on the pad and in orbit; the camera stays by the port and the merged craft is held at the cursor |
-| Bugfix 18 | Bugfix18.cs | the Crew tab in the design view (real clicks): only the construction craft's kerbals listed, no auto-crew, a seat kept through a close and reopen and the job, the kerbal moved into the spawned craft's seat and out of the yard; a seated kerbal on EVA at the spawn leaves the seat empty with a message |
-| Bugfix 21 | Bugfix21.cs | parts' own construction costs (`KSPSHIPYARD_COST`, test parts in `devdriver/GameData/KSPShipyardDevCosts.cfg`): resources per mass, volume, area and part, replaceDefault, TweakScale, bad configs, ingredient parts from stacked containers but not a kerbal's inventory, save/load mid-job, cancel, the refund dialog with full containers, volume and mass limits, a lost container, completion |
-| M7 | M7.cs | Ready-on-load, terrain hold, names, career end to end (with the M8 part-list sweep) |
-| M8 | M8.cs | marker models (VAB and flight), localisation sweep, materials, pruning, terrain-only check |
+| `shipyard-dev-immersive` | Immersive.cs | the immersive VAB/SPH opened with real building clicks, site switching, stock placement |
+| `shipyard-dev-immersive-light` | ImmersiveLight.cs | part lighting, low sun, loading craft through the stock Load dialog |
+| `shipyard-dev-ghissues` | GithubIssues.cs | GitHub issues #5 (immersiveEditorMode, Hangar Extender bounds), #6 (UT log spam), #7 (Kerbal Konstructs bases), #9 (gizmos) |
+| `shipyard-dev-sites`, `shipyard-dev-sites-fresh` | Sites.cs | craft sites in the launch-site list, with and without a flight visit |
+| `shipyard-dev-sp` | SitePicker.cs | the launch-site picker with many sites |
+| `shipyard-dev-site-launch` | SiteLaunch.cs | launching at a craft site: charge, crew, stability |
+| `shipyard-dev-site-bounds`, `shipyard-dev-site-frame` | SiteBounds.cs, SiteFrame.cs | craft-site build areas and frames |
+| `shipyard-dev-sitekeep`, `shipyard-dev-sitestaging`, `shipyard-dev-siteapp` | SiteKeep.cs, SiteStaging.cs, SiteApp.cs | site models kept in the editor, staging, the Shipyard app at a site |
+| `shipyard-dev-scaffold`, `shipyard-dev-scaffit` | ScaffoldTest.cs, ScaffoldFit.cs | the scaffold during a craft-site job |
+| `shipyard-dev-nr`, `shipyard-dev-refitfix` | NearRefit.cs, RefitFix.cs | Refit at nearest pad, site refits |
+| `shipyard-dev-flowfix`, `shipyard-dev-wasd` | FlowFix.cs, Wasd.cs | editor flow fixes, WASD camera compatibility |
+| `shipyard-dev-make-manualtest` | DevDriver.cs | builds the ManualTest save |
 
-Interaction checks use real OS mouse and keyboard input (`OsClick`, `OsKey`, `OsDrag`), so keep the
-KSP window in front during a run.
+Interaction checks use real OS mouse and keyboard input (`OsClick`, `OsKey`, in `RealInput.cs`), so keep the KSP window
+in front during a run.
 
-Skip a suite by creating `shipyard-dev-skip-<suite>` (m4a, m4b, m4c, m5, m6, bugfix, bugfix3,
-bugfix4, bugfix5, bugfix6, bugfix7, bugfix8, bugfix9, bugfix11, bugfix13, bugfix14, bugfix15, bugfix16, bugfix17, bugfix18, bugfix21, m7, m8) in `state/root-upper`. Remove every skip flag afterwards: a full run must run
-everything.
-
-Reproduction on a real save (BF10, `devdriver/Bugfix10.cs`): a flag file `shipyard-dev-repro` in the KSP root holding
-`saveFolder|saveName|craftFile|portPartName` makes the driver run only BF10 on that save, on any instance that maps the dev
-driver: it loads the save, checks with real drags that the build port proxy takes parts only on its docking node (bug B),
-merges the craft, puts it on the port, Begins, completes the job at near-max warp and watches the spawn for 16 s (bug A).
-Use a copy of the save (e.g. `saves/<copy>/persistent.sfs` plus the craft in `saves/<copy>/Ships/VAB`), never the player's
-own folder, and remove the flag file, the copy and the dev driver mapping afterwards.
-
-If loading hangs or KSP exits, read `state/root-upper/KSP.log` straight away.
-
-BF12 (`devdriver/Bugfix12.cs`): a flag file `shipyard-dev-bf12` in the KSP root holding `saveFolder|saveName|portPartName`
-makes the driver run only BF12 on that save (e.g. a copy of the save with the landed rover active): it spawns four placed
-ground markers, checks the build area's up arrow along the port and sideways (real clicks on the part menu), then opens the
-design view with real clicks, Exits, and measures the craft's speed and movement for 10 s, and the same after Begin.
+If loading hangs or KSP exits, read `game/KSP.log` straight away.

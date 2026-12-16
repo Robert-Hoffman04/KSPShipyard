@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Removed the in-flight design view (the editor hosted in flight on a build port) and everything that only served it:
+  building and refitting on docking ports, the docking port's part-menu entries (*Show/Hide build area*, build direction,
+  VAB/SPH style, *Cancel construction*), placing finished port jobs, the cargo-part ledger and the asteroid refit display.
+  Build and refit at craft sites. Port jobs in an existing save are dropped on load.
+- Removed the `HOSTED_EDITOR` block from `KSPShipyard.cfg` and the localisation strings nothing uses any more.
+
 ## 0.2.14
 
 - Added `immersiveEditorMode` setting to `KSPSHIPYARD_SETTINGS` in `GameData/KSPShipyard/KSPShipyard.cfg` (#5):

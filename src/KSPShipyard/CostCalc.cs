@@ -44,7 +44,7 @@ namespace KSPShipyard
             return System.Math.Max(0f, System.Math.Min(m, p.mass));
         }
 
-        public static DesignCost ComputeCost(List<Part> parts, ConstructionContext ctx)
+        public static DesignCost ComputeCost(List<Part> parts)
         {
             var s = ShipyardConfig.Settings;
             var c = new DesignCost { PartCount = parts.Count };
@@ -78,11 +78,22 @@ namespace KSPShipyard
             c.Substitutes = JobRules.ApplySubstitutes(s, c.Contained);
             c.Total = JobRules.TotalCost(JobRules.TotalCost(c.Materials, c.Substitutes), c.PartResources);
             c.WorkHours = parts.Count == 0 ? 0 : JobRules.WorkHours(s, c.DryMass, c.PartCount) + c.PartWorkHours;
-            c.Rate = JobRules.Rate(s, ctx.EngineerLevels);
+            c.Rate = JobRules.Rate(s, new int[0]);
             c.EstimatedHours = JobRules.EstimatedHours(c.WorkHours, 0, c.Rate);
             return c;
         }
 
 
+
+        /// <summary>A kerbal who can build: their profession has one of the BUILDER_SKILLS effects (never its name: mods add
+        /// professions, and ExperienceTrait.TypeName is the localised title).</summary>
+        public static bool IsEngineer(ProtoCrewMember crew)
+        {
+            var trait = crew?.experienceTrait;
+            if (trait == null) return false;
+            return JobRules.HasBuilderSkill(ShipyardConfig.Settings,
+                trait.Effects.Where(e => e != null).Select(e => e.Name)
+                    .Concat(trait.Config?.Effects?.Where(e => e != null).Select(e => e.Name) ?? Enumerable.Empty<string>()));
+        }
     }
 }

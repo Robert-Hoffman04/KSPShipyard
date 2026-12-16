@@ -28,8 +28,7 @@ Install `GameData/KSPShipyard` from the release zip into your GameData.
    the craft and moves with it); the whole space is the build area, landed or in orbit, with no other markers needed.
    Nothing is rescanned by itself: after changing the craft (opening doors, adding parts), scan again to update the
    area. A Flood marker that was never scanned blocks construction. If the last scan found the space open somewhere,
-   *Show build area* draws the way out in red with a red ball at the opening, and nothing can be built until it is
-   closed and scanned again. A space may be up to 250 m across; a larger one is reported as larger than the limit. The old marker parts
+   nothing can be built until it is closed and scanned again. A space may be up to 250 m across; a larger one is reported as larger than the limit. The old marker parts
    (`KSPShipyard_Marker`, `KSPShipyard_GroundMarker`, `KSPShipyard_OrbitalMarker`) still load as hidden parts that
    use the stand lamp's model, keep their type and still mark, so earlier craft and vessels keep working.
 
@@ -44,8 +43,7 @@ Install `GameData/KSPShipyard` from the release zip into your GameData.
 2. **The site vessel** needs a valid build area, an engineer aboard (or any kerbal whose profession has a
    construction, repair or converter skill, such as an MKS Mechanic or Technician), and the materials: Ore (1 t per
    tonne of the new craft's dry mass) plus every resource the design contains (solid fuel and ablator are paid in Ore
-   instead: 2 units per unit of solid fuel, 1 per unit of ablator). *Show build area* in the part menu checks the
-   markers, in flight or already in the VAB/SPH.
+   instead: 2 units per unit of solid fuel, 1 per unit of ablator).
 
 3. **Immersive VAB/SPH and craft sites.** The VAB/SPH always shows the live world at the selected launch site (terrain, KSC, the pad or
    runway, sky and visual mods) instead of the building, and you build right there. A *Construction Flag* (or a pad or dock with its own build area)
@@ -64,7 +62,7 @@ Install `GameData/KSPShipyard` from the release zip into your GameData.
    done the scaffold comes down and the craft appears. A refit counts only the added work: the original vessel is gone
    while it is rebuilt, and cancelling brings it back as it was. Stock launch sites launch straight away.
 
-Building onto a docking port is no longer offered since 0.2.6; build at a craft site instead.
+Building onto a docking port (the in-flight design view) was removed; build at a craft site instead.
 
 Other construction materials: see `GameData/KSPShipyard/Patches/Examples` (CRP MaterialKits, EL
 RocketParts; inactive until renamed to `.cfg`). Single parts can be given their own cost with a Module Manager patch:
@@ -99,9 +97,8 @@ tools/launch-test.sh --wait '\[KSPShipyardDev\] (done|FAIL)'   # scripted in-gam
 `KSPShipyard.netkan` and `GameData/KSPShipyard/KSPShipyard.version` (not published; see the TODOs in them and in
 `LICENSE`). Testing: [docs/TESTING.md](docs/TESTING.md).
 
-`devdriver/` is a test-only addon (never shipped): it creates a sandbox save, launches generated test
-craft, runs the hosted-editor checks (M4a open/close cycles, M4b designing on the port) and takes
-game-only screenshots.
+`devdriver/` is a test-only addon (never shipped): it runs the in-game checks of the immersive VAB/SPH and craft
+sites, chosen by a flag file, and takes game-only screenshots.
 
 The `shipyard-dev` launcher instance maps `deploy/GameData/KSPShipyard` into its GameData.
 Override the target with `DEST=/some/path tools/deploy.sh`. The script refuses to run while KSP is running.

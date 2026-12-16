@@ -7,27 +7,24 @@ namespace KSPShipyard
 {
     public enum BuildMode { None, Orbital, Ground, Flood }
 
-    /// <summary>The build area of one port right now: markers that count, the volume, and any problems.</summary>
+    /// <summary>The build area of a site right now: markers that count, the volume, and any problems.</summary>
     public sealed class BuildAreaReport
     {
         public BuildMode Mode;
         public Vector3 FramePosition;
         public Quaternion FrameRotation;
-        /// <summary>Markers that form the area, and their points in the port frame (same order).</summary>
+        /// <summary>Markers that form the area, and their points in the site frame (same order).</summary>
         public readonly List<ModuleBuildMarker> Markers = new List<ModuleBuildMarker>();
         public readonly List<Vec3> Points = new List<Vec3>();
         /// <summary>The points drawn as balls: lamps, not the built-in areas of pads and docks.</summary>
         public readonly List<Vec3> LampPoints = new List<Vec3>();
         public int CraftMarkers, PlacedMarkers, PlacedOutOfRange;
-        /// <summary>Gravity up in the port frame (ground mode).</summary>
+        /// <summary>Gravity up in the site frame (ground mode).</summary>
         public Vec3 Up;
         public BuildVolumeResult Result;
         /// <summary>Flood mode: the filled space and where it leaks.</summary>
         public FloodOutcome Flood;
 
-        /// <summary>Changes when what is drawn changes (marker points, or a new flood result).</summary>
-        public string VisualKey => Mode + ":" + string.Join(";", Points.Select(p => $"{p.X:F2},{p.Y:F2},{p.Z:F2}").ToArray())
-            + (Flood != null ? ":flood" + Flood.Version : "") + ":" + (Ok ? "ok" : "no");
         public readonly List<string> Problems = new List<string>();
         public readonly List<string> Notes = new List<string>();
 
@@ -84,19 +81,8 @@ namespace KSPShipyard
             v.loaded && v.LandedOrSplashed && v.parts.Count > 0
             && v.parts.All(p => p.FindModulesImplementing<ModuleBuildMarker>().Any(m => m.Type == MarkerType.Ground));
 
-        /// <summary>
-        /// The build area as it would be in flight, for a port on the craft open in the stock VAB/SPH (PLAN §7.1): the markers
-        /// of the given type on the craft (placed ground markers don't exist there), up being the editor's up (the craft stands
-        /// on the ground as it stands in the editor).
-        /// </summary>
-        public static BuildAreaReport CollectEditor(ModuleShipyardPort port, IEnumerable<Part> craft, BuildMode mode, ShipyardSettings s)
-        {
-            port.GetFrame(out var fp, out var fr);
-            return CollectParts(fp, fr, Vector3.up, craft, mode, s);
-        }
-
         /// <summary>The area the given parts' markers make in the given frame, up being <paramref name="worldUp"/> (ground mode):
-        /// the editor port's check above, and the craft-site vessel drawn in the immersive editor (CraftSiteArea).</summary>
+        /// the craft-site vessel drawn in the immersive editor (CraftSiteArea).</summary>
         public static BuildAreaReport CollectParts(Vector3 framePosition, Quaternion frameRotation, Vector3 worldUp, IEnumerable<Part> craft, BuildMode mode, ShipyardSettings s)
         {
             var r = new BuildAreaReport { Mode = mode, FramePosition = framePosition, FrameRotation = frameRotation };
@@ -147,14 +133,8 @@ namespace KSPShipyard
             }
         }
 
-        public static BuildAreaReport Collect(ModuleShipyardPort port, ShipyardSettings s)
-        {
-            port.GetFrame(out var pos, out var rot);
-            return Collect(port.vessel, pos, rot, port, s);
-        }
-
-        /// <summary>The build area of a vessel in the given frame; <paramref name="port"/> may be null (a construction site, PLAN §16).</summary>
-        public static BuildAreaReport Collect(Vessel vessel, Vector3 framePosition, Quaternion frameRotation, ModuleShipyardPort port, ShipyardSettings s)
+        /// <summary>The build area of a vessel in the given frame (a construction site, PLAN §16).</summary>
+        public static BuildAreaReport Collect(Vessel vessel, Vector3 framePosition, Quaternion frameRotation, ShipyardSettings s)
         {
             var r = new BuildAreaReport();
             r.FramePosition = framePosition; r.FrameRotation = frameRotation;
@@ -168,9 +148,6 @@ namespace KSPShipyard
             int groundOnCraft = onCraft.Count(m => m.Type == MarkerType.Ground && !(m is ModuleBuildPad));
             // Flood markers on the craft make the area wherever there is one (landed or in space); other markers are ignored.
             if (r.Mode != BuildMode.None && floodOnCraft > 0) r.Mode = BuildMode.Flood;
-
-            if (port != null && !port.IsPortFree(out var why))
-                r.Problems.Add(Loc.T("#KSPShipyard_PortNotFree", why));
 
             void Add(ModuleBuildMarker m)
             {

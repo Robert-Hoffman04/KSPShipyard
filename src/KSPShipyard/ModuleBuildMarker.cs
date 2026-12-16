@@ -47,8 +47,6 @@ namespace KSPShipyard
 
         /// <summary>Flood marker: the stored result of its last Scan Volume, in this part's frame (saved with the part).</summary>
         public FloodResult Scan { get; private set; }
-        /// <summary>Changes with every stored scan.</summary>
-        public int ScanId { get; private set; }
         public bool Scanning { get; private set; }
         private volatile FloodResult scanFinished;
 
@@ -59,19 +57,6 @@ namespace KSPShipyard
             if (Scanning || Type != MarkerType.Flood) return;
             IList<Part> parts = HighLogic.LoadedSceneIsEditor ? (EditorLogic.fetch != null && EditorLogic.fetch.ship != null ? EditorLogic.fetch.ship.parts : null) : vessel != null ? vessel.parts : null;
             if (parts == null) return;
-            // Ships docked to the craft's build ports aren't walls (PLAN §14: a docked ship is refitted inside the area).
-            if (HighLogic.LoadedSceneIsFlight && vessel != null)
-            {
-                var skip = new HashSet<Part>();
-                foreach (var port in vessel.FindPartModulesImplementing<ModuleShipyardPort>())
-                {
-                    var other = PortDocking.FindOther(port);
-                    if (other == null) continue;
-                    var docked = PortDocking.DockedParts(port, other);
-                    if (!docked.Contains(part) && !docked.Contains(vessel.rootPart)) skip.UnionWith(docked);
-                }
-                if (skip.Count > 0) parts = parts.Where(p => !skip.Contains(p)).ToList();
-            }
             Scanning = true;
             FloodArea.Scan(this, parts, ShipyardConfig.Settings, r => scanFinished = r);
         }
@@ -83,7 +68,6 @@ namespace KSPShipyard
             scanFinished = null;
             Scanning = false;
             Scan = r;
-            ScanId = FloodArea.NextId();
             Debug.Log($"[{ShipyardVersion.Name}] flood scan of {part.partInfo.name}: {r.Problem}{(r.Region != null ? $", {r.Region.Count} voxels ({r.Region.Volume:F1} m3)" : "")}{(r.Problem != FloodProblem.None ? " at " + r.LeakPoint : "")}; {r.Milliseconds:F0} ms on a worker thread ({r.Passes} pass(es), last voxel {r.VoxelSize:F2} m, cube {r.CubeSize:F0} m)");
             string msg = r.Ok ? Localizer.Format("#KSPShipyard_ScanDone", r.Region.Volume.ToString("F1"))
                 : r.Problem == FloodProblem.Leak ? Localizer.Format("#KSPShipyard_FloodLeak")
@@ -123,8 +107,7 @@ namespace KSPShipyard
                 if (!string.IsNullOrEmpty(rg)) sc.Region = FloodRegion.Deserialize(rg);
                 if (sc.Problem == FloodProblem.None && sc.Region == null) return;
                 Scan = sc;
-                ScanId = FloodArea.NextId();
-            }
+                }
             catch (Exception e) { Debug.LogWarning($"[{ShipyardVersion.Name}] flood scan of {part.partInfo?.name} not loaded: {e.Message}"); }
         }
 

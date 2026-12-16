@@ -41,12 +41,6 @@ namespace KSPShipyard
             return specs;
         }
 
-        public static string PartTitle(string name)
-        {
-            var ap = PartLoader.getPartInfoByName(name);
-            return ap != null && !string.IsNullOrEmpty(ap.title) ? ap.title : name;
-        }
-
         private static string Label(AvailablePart ap) => ap.title + " (" + ap.name + ")";
 
         private static void Read(AvailablePart ap, ConfigNode n, PartCostSpec s)

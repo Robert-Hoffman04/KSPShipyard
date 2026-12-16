@@ -35,7 +35,7 @@ public partial class ShipyardDevDriver
             HighLogic.SaveFolder = Save; HighLogic.CurrentGame = g; g.Start();
             yield return StWaitScene(GameScenes.SPACECENTER, "start");
             if (aiTimedOut) yield break;
-            ImmersiveEditor.Enabled = true; stockEditorVisit = true;
+            ImmersiveEditor.Enabled = true;
             yield return Wait(3, "ksc");
             SkMark("ksc");
 

@@ -221,7 +221,7 @@ namespace KSPShipyard
             for (int i = 0; i < 10; i++) yield return null;
             var parts = o.Parts.Where(Alive).ToList();
             if (parts.Count == 0) yield break;
-            o.Baseline = CostCalc.ComputeCost(parts, new ConstructionContext()).Total;
+            o.Baseline = CostCalc.ComputeCost(parts).Total;
             Log($"baseline '{o.Name}': {string.Join(", ", o.Baseline.Select(kv => kv.Key + " " + kv.Value.ToString("F2")).ToArray())}");
         }
 

@@ -6,13 +6,11 @@ using Plane = UnityEngine.Plane;
 
 namespace KSPShipyard
 {
-    /// <summary>Draws a build area (marker spheres, translucent faces, feature-edge outline) in port-frame coordinates.</summary>
+    /// <summary>Draws a build area (marker spheres, translucent faces, feature-edge outline) in site-frame coordinates.</summary>
     public static class BuildAreaVisual
     {
         /// <summary>Height (m) the ground prism is drawn to; the real top is groundBuildHeight.</summary>
         public const double GroundDisplayHeight = 30;
-        /// <summary>Display height in the design view, where the camera works close to the port.</summary>
-        public const double EditorGroundDisplayHeight = 12;
         public const string MeshName = "KSPShipyard build area";
 
         public static readonly Color OrbitalColor = new Color(0.2f, 0.9f, 1f);
@@ -46,7 +44,7 @@ namespace KSPShipyard
         }
 
         /// <summary>
-        /// A new GameObject whose local space is the port frame. <paramref name="volume"/> may be null (markers only).
+        /// A new GameObject whose local space is the site frame. <paramref name="volume"/> may be null (markers only).
         /// The caller positions it and destroys it with <see cref="Destroy"/>.
         /// </summary>
         public static GameObject Create(string name, BuildMode mode, IReadOnlyList<Vec3> points, BuildVolume volume,
@@ -149,9 +147,8 @@ namespace KSPShipyard
         public static readonly Color UpArrowColor = new Color(1f, 1f, 1f);
 
         /// <summary>
-        /// An arrow in the port frame (origin at the port's node, +Y out along its axis) from the port pointing the design view's
-        /// up for the port's Build direction: along the port, up is out along the port's axis; sideways, it is the port frame's +Z
-        /// (the arrow starts just out from the port and runs across its axis).
+        /// An arrow in the site frame (origin at the site's area origin, +Y up) pointing the build direction: +Y, or the frame's
+        /// +Z when sideways.
         /// </summary>
         public static GameObject CreateUpArrow(bool sideways)
         {
@@ -276,17 +273,6 @@ namespace KSPShipyard
 
             private readonly List<int> last = new List<int>();
 
-            /// <summary>The triangles the fill mesh draws now (for checks).</summary>
-            public IList<int> Drawn => last;
-            /// <summary>Triangles (outward wound) facing a camera at <paramref name="localCam"/>, by the same rule (for checks).</summary>
-            public List<int> FacingFrom(Vector3 localCam, float margin)
-            {
-                var l = new List<int>();
-                for (int f = 0; f < normals.Length; f++)
-                    if (Vector3.Dot(normals[f], localCam - v[outward[f * 3]]) > margin) { l.Add(outward[f * 3]); l.Add(outward[f * 3 + 1]); l.Add(outward[f * 3 + 2]); }
-                return l;
-            }
-            public int FaceCount => normals != null ? normals.Length : 0;
 
             private static bool SameAs(List<int> a, List<int> b)
             {
