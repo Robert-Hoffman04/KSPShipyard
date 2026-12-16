@@ -180,9 +180,9 @@ namespace KSPShipyard
             if (Site != site || ed == null || ed.ship == null) { Log("baseline: refit gone before it settled"); yield break; }
             var parts = ed.ship.parts;
             if (!CraftSites.Landed(site)) { var drop = CraftSiteLaunch.ClampSubtrees(parts); parts = parts.Where(q => !drop.Contains(q)).ToList(); }
-            var c = DesignSession.ComputeCost(parts, new ConstructionContext());
+            var c = CostCalc.ComputeCost(parts, new ConstructionContext());
             Baseline = c.Total;
-            BaselineMass = parts.ToDictionary(q => q.craftID, q => q.mass - DesignSession.CrewMass(q));
+            BaselineMass = parts.ToDictionary(q => q.craftID, q => q.mass - CostCalc.CrewMass(q));
             Log($"baseline (dry {c.DryMass:F4} t) {string.Join(", ", Baseline.Select(kv => kv.Key + " " + kv.Value.ToString("F2")).ToArray())}");
         }
 

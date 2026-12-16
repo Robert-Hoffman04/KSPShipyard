@@ -31,38 +31,6 @@ namespace KSPShipyard
 
         private void Awake() { Instance = this; }
 
-        /// <summary>A game saved with the design view open (PLAN §3): freeze as soon as the vessel is there, then reopen it with the design.</summary>
-        private System.Collections.IEnumerator Start()
-        {
-            var o = ShipyardScenario.Instance?.PendingReopen;
-            if (o == null) yield break;
-            float t0 = Time.realtimeSinceStartup;
-            ModuleShipyardPort port = null;
-            while (Time.realtimeSinceStartup - t0 < 120)
-            {
-                var v = FlightGlobals.ActiveVessel;
-                if (v != null && !v.packed && v.persistentId == o.VesselPersistentId)
-                {
-                    port = v.FindPartModulesImplementing<ModuleShipyardPort>().FirstOrDefault(m => m.part.persistentId == o.PortPartPersistentId);
-                    break;
-                }
-                yield return null;
-            }
-            if (ShipyardScenario.Instance != null) ShipyardScenario.Instance.PendingReopen = null;
-            if (port == null)
-            {
-                Debug.LogWarning($"[{ShipyardVersion.Name}] reopen: build port {o.PortPartPersistentId} not found on the active vessel; design view not reopened");
-                yield break;
-            }
-            if (!FlightDriver.Pause) { FlightDriver.SetPause(true, false); EditorHost.PausedForReopen = true; }
-            port.designInSPH = o.Sph;
-            port.UpdateEvents();
-            Debug.Log($"[{ShipyardVersion.Name}] reopen: re-frozen after {Time.realtimeSinceStartup - t0:F1} s; reopening the design view with {(o.Design != null ? o.Design.GetNodes("PART").Length : 0)} part(s)");
-            if (o.Refit != null) RefitState.Resume(port, o.Refit);
-            if (!DesignSession.Enter(port, o.Design))
-                Debug.LogWarning($"[{ShipyardVersion.Name}] reopen: the design view could not be reopened");
-        }
-
         private void OnDestroy()
         {
             Hide();
@@ -98,10 +66,6 @@ namespace KSPShipyard
         {
             if (ShownPort == null) return;
             if (ShownPort.vessel == null || ShownPort.part == null || !ShownPort.vessel.loaded) { Hide(); return; }
-            // While the design view is open it draws its own build area; flight's stays shown (ShownPort kept) but hidden
-            // until the editor closes.
-            if (EditorHost.Hosting) { SetHiddenForEditor(true); return; }
-            SetHiddenForEditor(false);
             if (Time.unscaledTime >= nextRefresh) Refresh();
         }
 
@@ -187,24 +151,6 @@ namespace KSPShipyard
             p.SetHighlightType(Part.HighlightType.OnMouseOver);
             p.SetHighlight(false, false);
             p.SetHighlightDefault();
-        }
-
-        /// <summary>True while the flight outline is hidden because the design view is open (for checks).</summary>
-        public bool HiddenForEditor { get; private set; }
-
-        private void SetHiddenForEditor(bool hide)
-        {
-            if (HiddenForEditor == hide) return;
-            HiddenForEditor = hide;
-            if (root != null) root.SetActive(!hide);
-            if (upArrow != null) upArrow.SetActive(!hide);
-            if (hide)
-            {
-                foreach (var p in highlighted) Unhighlight(p);
-                highlighted.Clear();
-            }
-            else nextRefresh = 0;   // highlights come back with the next refresh
-            Debug.Log($"[{ShipyardVersion.Name}] flight build area {(hide ? "hidden while the design view is open" : "shown again")}");
         }
 
         private void ClearMeshes()

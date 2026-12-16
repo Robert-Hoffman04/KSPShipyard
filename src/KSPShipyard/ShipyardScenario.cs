@@ -169,8 +169,6 @@ namespace KSPShipyard
 
         public readonly List<ShipyardJob> Jobs = new List<ShipyardJob>();
 
-        /// <summary>The context stored in the save, if any (informational: the static context is what drives the editor).</summary>
-        public ConstructionContext SavedContext { get; private set; }
 
         public override void OnAwake()
         {
@@ -260,80 +258,22 @@ namespace KSPShipyard
             return true;
         }
 
-        /// <summary>The design view was open when this game was saved (PLAN §3): flight re-freezes and reopens it after loading.</summary>
-        public OpenDesign PendingReopen { get; set; }
-
-        public sealed class OpenDesign
-        {
-            public uint VesselPersistentId, PortPartPersistentId;
-            public bool Sph;
-            public ConfigNode Design;
-            /// <summary>A refit was open (PLAN §14): its state (RefitState.Save).</summary>
-            public ConfigNode Refit;
-        }
-
-        /// <summary>Show the build-area outline in the design view (the Shipyard app's toggle); remembered in the save.</summary>
-        public bool ShowAreaInEditor = true;
-
         public override void OnLoad(ConfigNode node)
         {
             Jobs.Clear();
-            ShowAreaInEditor = !bool.TryParse(node.GetValue("showAreaInEditor"), out bool sa) || sa;
             nextStep = 0;
-            var open = node.GetNode("OPEN_DESIGN");
-            PendingReopen = null;
-            if (open != null)
-            {
-                var o = new OpenDesign { Design = open.GetNode("DESIGN"), Refit = open.GetNode(RefitState.NodeName) };
-                uint.TryParse(open.GetValue("vesselPersistentId"), out o.VesselPersistentId);
-                uint.TryParse(open.GetValue("portPartPersistentId"), out o.PortPartPersistentId);
-                bool.TryParse(open.GetValue("sph"), out o.Sph);
-                if (HighLogic.LoadedSceneIsFlight) PendingReopen = o;
-                Debug.Log($"[{ShipyardVersion.Name}] scenario: the design view was open when saved (port {o.PortPartPersistentId}, {(o.Design != null ? o.Design.GetNodes("PART").Length : 0)} part(s))"
-                    + (HighLogic.LoadedSceneIsFlight ? "; reopening it" : "; not in flight, dropped"));
-            }
             foreach (var n in node.GetNodes("JOB")) Jobs.Add(ShipyardJob.Load(n));
             Attached.Clear();
             foreach (var n in node.GetNodes("ATTACHED"))
                 if (uint.TryParse(n.GetValue("root"), out uint r) && uint.TryParse(n.GetValue("port"), out uint pp)) Attached[r] = new KeyValuePair<string, uint>(n.GetValue("name") ?? "", pp);
-            var c = node.GetNode(ConstructionContext.NodeName);
-            SavedContext = c != null ? ConstructionContext.Load(c) : null;
-            Debug.Log($"[{ShipyardVersion.Name}] scenario loaded in {HighLogic.LoadedScene}: {Jobs.Count} job(s)"
-                + (SavedContext != null ? ", saved context for vessel " + SavedContext.VesselPersistentId : ""));
+            Debug.Log($"[{ShipyardVersion.Name}] scenario loaded in {HighLogic.LoadedScene}: {Jobs.Count} job(s)");
             foreach (var j in Jobs) Debug.Log($"[{ShipyardVersion.Name}]   {j.Describe()}");
         }
 
         public override void OnSave(ConfigNode node)
         {
-            node.AddValue("showAreaInEditor", ShowAreaInEditor);
             foreach (var j in Jobs) j.Save(node.AddNode("JOB"));
             foreach (var kv in Attached) { var n = node.AddNode("ATTACHED"); n.AddValue("root", kv.Key); n.AddValue("name", kv.Value.Key); n.AddValue("port", kv.Value.Value); }
-            var ctx = ConstructionContext.Current;
-            if (ctx != null) ctx.Save(node.AddNode(ConstructionContext.NodeName));
-            // Saving while the design view is open (PLAN §3): the design and an "open" flag.
-            var s = DesignSession.Instance;
-            if (EditorHost.Ready && s != null && s.Port != null)
-            {
-                var design = DesignSession.SaveDesign();
-                var open = node.AddNode("OPEN_DESIGN");
-                open.AddValue("vesselPersistentId", s.Port.vessel.persistentId);
-                open.AddValue("portPartPersistentId", s.Port.part.persistentId);
-                open.AddValue("sph", EditorHost.Facility == EditorFacility.SPH);
-                if (design != null) design.CopyTo(open.AddNode("DESIGN"));
-                if (s.Refit != null) s.Refit.Save(open.AddNode(RefitState.NodeName));
-                Debug.Log($"[{ShipyardVersion.Name}] scenario: saved with the design view open ({(design != null ? design.GetNodes("PART").Length : 0)} part(s))");
-            }
-            else if (PendingReopen != null)
-            {
-                // Saved again before the reopen happened: keep the flag.
-                var o = PendingReopen;
-                var open = node.AddNode("OPEN_DESIGN");
-                open.AddValue("vesselPersistentId", o.VesselPersistentId);
-                open.AddValue("portPartPersistentId", o.PortPartPersistentId);
-                open.AddValue("sph", o.Sph);
-                if (o.Design != null) o.Design.CopyTo(open.AddNode("DESIGN"));
-                if (o.Refit != null) o.Refit.CopyTo(open.AddNode(RefitState.NodeName));
-            }
         }
 
         // ---------------------------------------------------------------- M5: progress, completion, cancel (PLAN §9.2, §9.3)
@@ -356,8 +296,7 @@ namespace KSPShipyard
 
         private void Update()
         {
-            RefitState.Watch();
-            if (Jobs.Count == 0 || EditorHost.Hosting) return;
+            if (Jobs.Count == 0) return;
             if (Time.unscaledTime < nextStep) return;
             nextStep = Time.unscaledTime + StepSeconds;
             StepAll();
@@ -710,7 +649,7 @@ namespace KSPShipyard
                 if (kv.Value - left > JobRules.AmountEpsilon) job.Refunded[kv.Key] = kv.Value - left;
                 if (left > 0) lost[kv.Key] = left;
             }
-            var parts = RefitState.PartList(job.RefundParts);
+            var parts = PortDocking.PartList(job.RefundParts);
             if (parts.Count > 0) foreach (var kv in CargoStore.Store(v, parts)) if (kv.Value > 0) job.RefundedParts[kv.Key] = kv.Value;
             var partsLost = CountParts(parts);
             string back = Join(FormatAmounts(job.Refunded.OrderBy(k => k.Key)), FormatParts(job.RefundedParts));

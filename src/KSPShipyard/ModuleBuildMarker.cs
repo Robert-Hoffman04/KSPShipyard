@@ -65,9 +65,9 @@ namespace KSPShipyard
                 var skip = new HashSet<Part>();
                 foreach (var port in vessel.FindPartModulesImplementing<ModuleShipyardPort>())
                 {
-                    var other = RefitState.FindOther(port);
+                    var other = PortDocking.FindOther(port);
                     if (other == null) continue;
-                    var docked = RefitState.DockedParts(port, other);
+                    var docked = PortDocking.DockedParts(port, other);
                     if (!docked.Contains(part) && !docked.Contains(vessel.rootPart)) skip.UnionWith(docked);
                 }
                 if (skip.Count > 0) parts = parts.Where(p => !skip.Contains(p)).ToList();
@@ -143,7 +143,7 @@ namespace KSPShipyard
         {
             PickUpScan();
             var ev = Events[nameof(ScanVolume)];
-            bool show = Type == MarkerType.Flood && !EditorHost.Hosting && !Scanning;
+            bool show = Type == MarkerType.Flood && !Scanning;
             if (ev != null && (ev.guiActive != show || ev.guiActiveEditor != show)) { ev.guiActive = show; ev.guiActiveEditor = show; }
         }
 

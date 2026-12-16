@@ -22,22 +22,7 @@ namespace KSPShipyard
         /// <summary>The kerbals aboard the construction vessel of the open design view.</summary>
         internal static List<ProtoCrewMember> YardCrew()
         {
-            if (CraftSiteLaunch.AtCraftSite) return CraftSiteLaunch.SiteCrew();
-            var v = DesignSession.Instance?.Port?.vessel ?? EditorHost.Port?.vessel;
-            return v != null ? v.GetVesselCrew().Where(c => c != null).ToList() : new List<ProtoCrewMember>();
-        }
-
-        /// <summary>Writes the manifest's assigned seats into the design node.</summary>
-        internal static void Save(ConfigNode design, VesselCrewManifest m)
-        {
-            if (design == null) return;
-            design.RemoveNodes(NodeName);
-            if (m == null) return;
-            var n = new ConfigNode(NodeName);
-            foreach (var pcm in m.PartManifests)
-                for (int i = 0; i < pcm.partCrew.Length; i++)
-                    if (!string.IsNullOrEmpty(pcm.partCrew[i])) n.AddValue("seat", pcm.PartID + "," + i + "," + pcm.partCrew[i]);
-            if (n.values.Count > 0) design.AddNode(n);
+            return CraftSiteLaunch.AtCraftSite ? CraftSiteLaunch.SiteCrew() : new List<ProtoCrewMember>();
         }
 
         internal struct Seat { public uint CraftId; public int Index; public string Name; }
@@ -56,31 +41,6 @@ namespace KSPShipyard
             return list;
         }
 
-        /// <summary>Session start: an empty manifest for the design, with the design's saved seats for kerbals still aboard.</summary>
-        internal static void Start(ConfigNode startDesign)
-        {
-            var m = VesselCrewManifest.FromConfigNode(ShipConstruction.ShipConfig ?? EditorLogic.fetch.ship.SaveShip());
-            var aboard = YardCrew();
-            int kept = 0;
-            foreach (var s in Read(startDesign))
-            {
-                var pcm = m.GetPartCrewManifest(s.CraftId);
-                var crew = aboard.FirstOrDefault(c => c.name == s.Name);
-                if (pcm == null || crew == null || s.Index < 0 || s.Index >= pcm.partCrew.Length) { Log("seat for " + s.Name + " not restored (part or kerbal gone)"); continue; }
-                pcm.AddCrewToSeat(crew, s.Index);
-                kept++;
-            }
-            ShipConstruction.ShipManifest = m;
-            var d = CrewAssignmentDialog.Instance;
-            if (d != null)
-            {
-                d.RefreshCrewLists(m, setAsDefault: false, updateUI: false);
-                d.SetDefaultManifest(VesselCrewManifest.FromConfigNode(ShipConstruction.ShipConfig ?? EditorLogic.fetch.ship.SaveShip()));
-            }
-            GameEvents.onEditorShipCrewModified.Fire(m);
-            Log($"design view crew: {aboard.Count} kerbal(s) aboard '{DesignSession.Instance?.Port?.vessel?.vesselName}' ({string.Join(", ", aboard.Select(c => c.name).ToArray())}); {kept} seat(s) restored");
-        }
-
         /// <summary>The seats as they are now (the dialog's list when it's valid, else the editor's manifest).</summary>
         internal static VesselCrewManifest Current()
         {
@@ -89,15 +49,15 @@ namespace KSPShipyard
             return m ?? ShipConstruction.ShipManifest;
         }
 
-        // ---------------------------------------------------------------- the dialog while hosted
+        // ---------------------------------------------------------------- the crew dialog at a craft site
 
-        /// <summary>No auto-crew from the roster while hosted: every caller merges this into the manifest it has.</summary>
+        /// <summary>No auto-crew from the roster at a craft site: every caller merges this into the manifest it has.</summary>
         [HarmonyPatch(typeof(KerbalRoster), nameof(KerbalRoster.DefaultCrewForVessel))]
         private static class NoDefaultCrew
         {
             private static bool Prefix(ConfigNode vesselNode, ref VesselCrewManifest __result)
             {
-                if (!(EditorHost.Hosting || CraftSiteLaunch.AtCraftSite) || vesselNode == null) return true;
+                if (!CraftSiteLaunch.AtCraftSite || vesselNode == null) return true;
                 __result = VesselCrewManifest.FromConfigNode(vesselNode);
                 return false;
             }
@@ -112,19 +72,12 @@ namespace KSPShipyard
         {
             private static bool Prefix(BaseCrewAssignmentDialog __instance, VesselCrewManifest manifest)
             {
-                if (!(EditorHost.Hosting || CraftSiteLaunch.AtCraftSite) || manifest == null) return true;
+                if (!CraftSiteLaunch.AtCraftSite || manifest == null) return true;
                 __instance.scrollListAvail.Clear(true);
                 foreach (var c in YardCrew())
                     if (!manifest.Contains(c)) addAvail.Invoke(__instance, new object[] { c, null, CrewListItem.ButtonTypes.V });
                 return false;
             }
-        }
-
-        /// <summary>The roster isn't the source while hosted, and the Astronaut Complex can't open in flight.</summary>
-        [HarmonyPatch(typeof(CrewAssignmentDialog), nameof(CrewAssignmentDialog.ButtonAstronautComplex))]
-        private static class NoAstronautComplex
-        {
-            private static bool Prefix() => !EditorHost.Hosting;
         }
 
         // ---------------------------------------------------------------- the spawn

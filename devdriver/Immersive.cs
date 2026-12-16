@@ -479,7 +479,7 @@ public partial class ShipyardDevDriver
                 float t0 = Time.realtimeSinceStartup;
                 while (ImmersiveEditor.HoldingLoadingScreen && Time.realtimeSinceStartup - t0 < 30) yield return null;
                 Check(!ImmersiveEditor.HoldingLoadingScreen, M + ": the loading screen drops in the " + f + " within 30 s (" + (Time.realtimeSinceStartup - t0).ToString("F1") + " s)");
-                L(M + ": " + f + " loading screen dropped, world active " + ImmersiveEditor.Active + ", mask visible " + LoadingCover.Visible);
+                L(M + ": " + f + " loading screen dropped, world active " + ImmersiveEditor.Active);
                 float td = Time.realtimeSinceStartup;
                 for (int fr = 0; Time.realtimeSinceStartup - td < 5; fr++)
                 {

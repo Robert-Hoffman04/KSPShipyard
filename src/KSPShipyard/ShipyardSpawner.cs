@@ -92,7 +92,7 @@ namespace KSPShipyard
             if (Busy) { why = Loc.T("#KSPShipyard_WhyBusy"); return false; }
             if (job == null || job.State != JobState.Ready) { why = Loc.T("#KSPShipyard_WhyNotComplete"); return false; }
             if (job.Design == null || job.Design.GetNodes("PART").Length < 2) { why = Loc.T("#KSPShipyard_WhyNoDesign"); return false; }
-            if (!HighLogic.LoadedSceneIsFlight || EditorHost.Hosting) { why = Loc.T("#KSPShipyard_WhyNotFlight"); return false; }
+            if (!HighLogic.LoadedSceneIsFlight) { why = Loc.T("#KSPShipyard_WhyNotFlight"); return false; }
             if (!ShipyardScenario.Locate(job, out var v, out portPart, out _) || portPart == null || v == null || !v.loaded) { why = Loc.T("#KSPShipyard_WhyNotLoaded"); return false; }
             // Only from a settled flight state: never in time warp nor while the craft is still packed (on rails) from it. A
             // landed craft unpacked straight after on-rails warp gets the stale frame velocity of its warp-time orbit (a kick of

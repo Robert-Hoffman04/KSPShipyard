@@ -24,15 +24,9 @@ namespace KSPShipyard
                 try { harmony.CreateClassProcessor(t).Patch(); }
                 catch (System.Exception e) { Debug.LogError($"[{Geometry.ShipyardVersion.Name}] Harmony patch class {t.FullName} failed: {e.Message}"); }
             }
-            FlightGui.Harmony = harmony;
-            HostedMods.Harmony = harmony;
             ImmersiveVisualMods.Harmony = harmony;
             ImmersiveEditor.Hook();
-            HostedMods.PatchScenarios();
-            EditorHostPatches.EditorScope.Patch(harmony);
-            EditorHostPatches.PatchAsteroidSpawner(harmony);
             try { RockParts.PatchVolumetric(harmony); } catch (System.Exception e) { Debug.LogError($"[{Geometry.ShipyardVersion.Name}] Volumetric Asteroids patch failed: {e.Message}"); }
-            UnityEngine.SceneManagement.SceneManager.sceneLoaded += EditorHost.SceneLoaded;
             // Every scene load is logged, so a run's log shows whether the VAB/SPH scenery was ever loaded.
             UnityEngine.SceneManagement.SceneManager.sceneLoaded += (scene, mode) =>
                 Debug.Log($"[{Geometry.ShipyardVersion.Name}] scene loaded: '{scene.name}' ({mode})");

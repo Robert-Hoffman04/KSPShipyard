@@ -32,22 +32,11 @@ namespace KSPShipyard
         /// <summary>The panel's text (key: value lines), for checks.</summary>
         public string Text { get; private set; } = "";
         public bool PanelShown => appFrame != null && appFrame.gameObject.activeInHierarchy;
-        public Toggle OutlineToggle { get; private set; }
         /// <summary>The immersive editor's app (PLAN §20.1): shown only at a craft site, computed against the site's vessel.</summary>
         public bool SiteMode { get; private set; }
-        private GameObject outlineRow;
         public bool ButtonShown => appLauncherButton != null && appLauncherButton.container != null && appLauncherButton.container.gameObject.activeSelf;
 
         private static void Log(string s) => Debug.Log($"[{ShipyardVersion.Name}] shipyard app: {s}");
-
-        public static ShipyardApp Create(UnityEngine.SceneManagement.Scene scene)
-        {
-            var go = new GameObject("KSPShipyard app");
-            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(go, scene);
-            var app = go.AddComponent<ShipyardApp>();
-            app.appLauncherIcon = MakeIcon();
-            return app;
-        }
 
         public static ShipyardApp CreateSite(GameObject host)
         {
@@ -92,16 +81,6 @@ namespace KSPShipyard
                 rows[key] = new[] { li.GetTextElement("keyRich"), li.GetTextElement("valueRich") };
                 bodies.Add(li);
             }
-            // The build-volume switch is not shown at a craft site (no build area there): the row is not created at all.
-            if (!SiteMode)
-            {
-                var tr = list.CreateBody("");
-                var trText = tr.GetComponentInChildren<TextMeshProUGUI>();
-                if (trText != null) trText.text = "\u00a0\n\u00a0";   // the row keeps a line of height; the toggle fills it
-                OutlineToggle = StockAppUI.CreateToggle(tr.transform, Loc.T("#KSPShipyard_ShowBuildArea"), ShipyardScenario.Instance == null || ShipyardScenario.Instance.ShowAreaInEditor, SetOutline);
-                bodies.Add(tr);
-                outlineRow = tr.gameObject;
-            }
             var st = list.CreateBody("");
             statusText = st.GetComponentInChildren<TextMeshProUGUI>();
             bodies.Add(st);
@@ -135,17 +114,6 @@ namespace KSPShipyard
             }
             if (list != null) Destroy(list.gameObject);
             if (appLauncherIcon != null) Destroy(appLauncherIcon);
-        }
-
-        public void ToggleOutline() => SetOutline(!(ShipyardScenario.Instance == null || ShipyardScenario.Instance.ShowAreaInEditor));
-
-        public void SetOutline(bool on)
-        {
-            var sc = ShipyardScenario.Instance;
-            if (sc != null) sc.ShowAreaInEditor = on;
-            DesignSession.Instance?.SetAreaVisible(on);
-            Log("build-area outline " + (on ? "shown" : "hidden"));
-            Refresh();
         }
 
         private void Update()
@@ -227,72 +195,7 @@ namespace KSPShipyard
 
         public void Refresh()
         {
-            if (SiteMode) { if (rows.Count > 0 && CraftSiteLaunch.AtCraftSite) RefreshSite(); return; }
-            var s = DesignSession.Instance;
-            if (s == null || s.Cost == null || s.Context == null || rows.Count == 0) return;
-            var c = s.Cost; var ctx = s.Context;
-            Set("craft", Loc.T("#KSPShipyard_App_Craft"), ctx.VesselName + "\n" + Grey(Loc.T(ctx.Mode == BuildMode.Ground ? "#KSPShipyard_App_GroundArea" : ctx.Mode == BuildMode.Flood ? "#KSPShipyard_App_FloodArea" : "#KSPShipyard_App_OrbitalArea")));
-            Set("parts", Loc.T("#KSPShipyard_App_Parts"), c.PartCount + (c.IsRefit ? "\n" + Grey(Loc.T("#KSPShipyard_App_RefitParts", c.Kept, c.Added, c.Removed)) : ""));
-            Set("mass", Loc.T("#KSPShipyard_App_DryMass"), Loc.T("#KSPShipyard_App_Tonnes", N(c.DryMass, "F3")));
-            Set("work", Loc.T("#KSPShipyard_App_Work"), Loc.T("#KSPShipyard_App_EngineerHours", N(c.WorkHours)));
-            Set("engineers", Loc.T("#KSPShipyard_App_Engineers"), ctx.Engineers > 0 ? Loc.T("#KSPShipyard_App_EngineerRate", ctx.Engineers, N(c.Rate)) : C(Bad, Loc.T("#KSPShipyard_App_None")));
-            Set("time", Loc.T("#KSPShipyard_App_Time"), c.PartCount == 0 ? "-" : double.IsInfinity(c.EstimatedHours) ? C(Bad, Loc.T("#KSPShipyard_App_Never")) : KSPUtil.PrintTimeCompact(c.EstimatedHours * 3600, false));
-            var keys = new StringBuilder(Loc.T("#KSPShipyard_App_Resources") + "\n" + Grey(Loc.T("#KSPShipyard_App_ReqAvail")));
-            var vals = new StringBuilder("\n");
-            if (c.Total.Count == 0) { keys.Append("\n  " + Loc.T("#KSPShipyard_App_None")); vals.Append("\n"); }
-            foreach (var kv in c.Total.OrderBy(k => k.Key))
-            {
-                ctx.Available.TryGetValue(kv.Key, out double have);
-                bool ok = kv.Value <= have + JobRules.AmountEpsilon;
-                var parts = new List<string>();
-                if (c.Materials.ContainsKey(kv.Key)) parts.Add(Loc.T("#KSPShipyard_App_Material"));
-                if (c.Substitutes.Direct.ContainsKey(kv.Key)) parts.Add(Loc.T("#KSPShipyard_App_Contained"));
-                if (c.PartResources.ContainsKey(kv.Key)) parts.Add(Loc.T("#KSPShipyard_App_PartCost"));
-                foreach (var sub in c.Substitutes.Rules.Values.Where(r => r.PayWith == kv.Key)) parts.Add(Loc.T("#KSPShipyard_App_For", ResName(sub.Resource)));
-                string why = string.Join(" + ", parts.ToArray());
-                keys.Append("\n  " + ResName(kv.Key) + " " + Grey("(" + why + ")"));
-                string v = N(kv.Value) + "\u00a0/\u00a0" + N(have);
-                vals.Append("\n" + (ok ? v : C(Bad, v)));
-            }
-            foreach (var kv in c.Substitutes.Rules.OrderBy(k => k.Key))
-            {
-                c.Contained.TryGetValue(kv.Key, out double units);
-                keys.Append("\n  " + ResName(kv.Key) + " \u2192 " + ResName(kv.Value.PayWith) + " (" + kv.Value.Factor.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "\u00d7) " + Grey(Loc.T("#KSPShipyard_App_NotTransferable")));
-                vals.Append("\n" + N(units) + " \u2192 " + N(kv.Value.Factor * units) + " " + ResName(kv.Value.PayWith));
-            }
-            foreach (var kv in c.Parts.OrderBy(k => k.Key))
-            {
-                ctx.AvailableParts.TryGetValue(kv.Key, out int have);
-                // Two lines each: part titles are long, and a wrapped line would put the numbers out of step.
-                string title = PartCosts.PartTitle(kv.Key);
-                keys.Append("\n  " + (title.Length > 30 ? title.Substring(0, 29) + "…" : title) + "\n      " + Grey("(" + Loc.T("#KSPShipyard_App_CargoPart") + ")"));
-                string v = kv.Value + "\u00a0/\u00a0" + have;
-                vals.Append("\n\n" + (kv.Value <= have ? v : C(Bad, v)));
-            }
-            // Refit (PLAN §14): what the removed parts (and emptied tanks) give back, netted against the charge above.
-            if (c.IsRefit && c.Refund.Count + c.RefundParts.Count > 0)
-            {
-                keys.Append("\n" + Loc.T("#KSPShipyard_App_Returned")); vals.Append("\n");
-                foreach (var kv in c.Refund.OrderBy(k => k.Key)) { keys.Append("\n  " + ResName(kv.Key)); vals.Append("\n" + C(Good, "+" + N(kv.Value))); }
-                foreach (var kv in c.RefundParts.OrderBy(k => k.Key)) { keys.Append("\n  " + PartCosts.PartTitle(kv.Key)); vals.Append("\n" + C(Good, "+" + kv.Value)); }
-            }
-            Set("resources", keys.ToString(), vals.ToString());
-            string area = s.Volume == null ? C(Bad, Loc.T("#KSPShipyard_App_NotValid"))
-                : s.OutsideParts.Count == 0 ? C(Good, Loc.T("#KSPShipyard_App_AllInside")) : C(Bad, Loc.T("#KSPShipyard_App_Outside", s.OutsideParts.Count));
-            if (s.OverlapParts.Count > 0) area += "\n" + C(Warn, Loc.T("#KSPShipyard_App_Overlapping", s.OverlapParts.Count));
-            Set("area", Loc.T("#KSPShipyard_App_Area"), area);
-            bool shown = ShipyardScenario.Instance == null || ShipyardScenario.Instance.ShowAreaInEditor;
-            if (OutlineToggle != null && OutlineToggle.isOn != shown) OutlineToggle.SetIsOnWithoutNotify(shown);
-            string status = s.CanBegin
-                ? C(Good, Loc.T("#KSPShipyard_App_Ready"))
-                : C(Bad, Loc.T("#KSPShipyard_App_Disabled") + "\n" + string.Join("\n", s.BlockReasons.Select(r => "• " + r).ToArray()));
-            if (s.OverlapParts.Count > 0) status += "\n" + C(Warn, Loc.T("#KSPShipyard_App_OverlapNote"));
-            status += "\n" + Grey(Loc.T("#KSPShipyard_App_ExitNote"));
-            if (statusText != null) statusText.text = status;
-            var sb = new StringBuilder();
-            foreach (var kv in rows) sb.Append(kv.Value[0]?.text).Append(" = ").Append(kv.Value[1]?.text).Append('\n');
-            sb.Append(status);
-            Text = sb.ToString();
+            if (rows.Count > 0 && CraftSiteLaunch.AtCraftSite) RefreshSite();
         }
 
         /// <summary>A 38 px launcher icon drawn in code: a port ring with a craft outline above it.</summary>
@@ -324,7 +227,7 @@ namespace KSPShipyard
     {
         private void Start()
         {
-            if (!ImmersiveEditor.Enabled || EditorHost.Hosting || ShipyardApp.Instance != null) return;
+            if (!ImmersiveEditor.Enabled || ShipyardApp.Instance != null) return;
             ShipyardApp.CreateSite(gameObject);
         }
     }

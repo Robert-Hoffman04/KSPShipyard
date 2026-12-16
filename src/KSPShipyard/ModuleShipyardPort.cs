@@ -14,8 +14,7 @@ namespace KSPShipyard
         public bool AreaShown => (ShipyardFlight.Instance != null && ShipyardFlight.Instance.ShownPort == this)
             || (ShipyardEditorArea.Instance != null && ShipyardEditorArea.Instance.ShownPort == this);
 
-        /// <summary>The stock VAB/SPH (not the hosted design view, whose parts also see the editor scene).</summary>
-        private static bool StockEditor => HighLogic.LoadedSceneIsEditor && !EditorHost.Hosting;
+        private static bool StockEditor => HighLogic.LoadedSceneIsEditor;
 
         /// <summary>Editor style for this port's design view (PLAN §6.1): VAB (default) or SPH.</summary>
         [KSPField(isPersistant = true)]
@@ -82,34 +81,12 @@ namespace KSPShipyard
         public bool DockingBlocked => savedNodeTypes != null;
 
         private float nextDesignCheck;
-        private bool designAvailable;
-        private bool refitAvailable;
 
         // Every event sets guiActiveUncommand: KSPEvent.requireFullControl defaults to true, so without it the PAW hides
         // our entries on a craft that has no crew or probe core (a construction craft parked with nobody aboard), and
         // a docking port with no visible entries opens no menu at all.
         public override void OnStart(StartState state)
         {
-            UpdateEvents();
-        }
-
-        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiName = "#KSPShipyard_DesignCraftHere", active = false)]
-        public void DesignCraftHere()
-        {
-            DesignSession.Enter(this);
-        }
-
-        /// <summary>PLAN §14: the ship docked (or PreAttached) here back into the design view, to be changed and rebuilt.</summary>
-        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiName = "#KSPShipyard_RefitDockedShip", active = false)]
-        public void RefitDockedShip()
-        {
-            RefitState.Enter(this);
-        }
-
-        [KSPEvent(guiActive = true, guiActiveUncommand = true, guiActiveEditor = true, guiName = "#KSPShipyard_DesignStyleVAB")]
-        public void ToggleDesignStyle()
-        {
-            designInSPH = !designInSPH;
             UpdateEvents();
         }
 
@@ -124,7 +101,6 @@ namespace KSPShipyard
             UpdateEvents();
         }
 
-        // "Design craft here" is shown only when the port is free and its build area is valid (checked once a second).
         private Part attachedCraft;
 
         /// <summary>
@@ -166,16 +142,7 @@ namespace KSPShipyard
             jobStatus = st;
             jobTimeLeft = job != null ? ShipyardScenario.TimeLeftText(job) : "";
             jobCharged = job != null ? ShipyardScenario.ChargedText(job) : "";
-            if (vessel != FlightGlobals.ActiveVessel) { if (jobChanged) UpdateEvents(); return; }
-            bool free = IsPortFree(out _);
-            bool area = job == null && (free || RefitState.FindOther(this) != null) && BuildAreaCollector.Collect(this, ShipyardConfig.Settings).Ok;
-            bool ok = area && free, refit = area && !free;
-            if (ok != designAvailable || refit != refitAvailable || jobChanged)
-            {
-                designAvailable = ok;
-                refitAvailable = refit;
-                UpdateEvents();
-            }
+            if (jobChanged) UpdateEvents();
         }
 
         // Also in the stock VAB/SPH: a preview of the area the craft's markers make, as it would look in flight (PLAN §7.1).
@@ -205,15 +172,12 @@ namespace KSPShipyard
             bool where = HighLogic.LoadedSceneIsFlight || StockEditor;
             Events[nameof(ShowBuildArea)].active = where && !shown;
             Events[nameof(HideBuildArea)].active = where && shown;
-            Events[nameof(DesignCraftHere)].active = false;   // PLAN §20.1: port building is no longer offered
-            Events[nameof(RefitDockedShip)].active = false;
             var job = HighLogic.LoadedSceneIsFlight ? Job : null;
             Fields[nameof(jobStatus)].guiActive = job != null;
             Fields[nameof(jobTimeLeft)].guiActive = job != null;
             Fields[nameof(jobCharged)].guiActive = job != null;
             Events[nameof(CancelConstruction)].active = job != null && job.State != JobState.Ready;
             Events[nameof(ToggleBuildOrientation)].guiName = Localizer.Format(buildSideways ? "#KSPShipyard_BuildSideways" : "#KSPShipyard_BuildAxial");
-            Events[nameof(ToggleDesignStyle)].guiName = Localizer.Format(designInSPH ? "#KSPShipyard_DesignStyleSPH" : "#KSPShipyard_DesignStyleVAB");
         }
 
         /// <summary>True when nothing is docked or attached to the port's outward node.</summary>

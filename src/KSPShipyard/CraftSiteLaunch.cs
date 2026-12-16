@@ -272,7 +272,7 @@ namespace KSPShipyard
             // Off the ground the launch clamps are left out (see ClampSubtrees), so they cost nothing.
             var dropped = landed ? new HashSet<Part>() : ClampSubtrees(el.ship.parts);
             var parts = e.Parts = el.ship.parts.Where(q => !dropped.Contains(q)).ToList();
-            var cost = e.Cost = DesignSession.ComputeCost(parts, new ConstructionContext());
+            var cost = e.Cost = CostCalc.ComputeCost(parts, new ConstructionContext());
             if (!string.IsNullOrEmpty(cost.MaterialError)) { e.Blockers.Add(Loc.T("#KSPShipyard_SiteLaunchFailed", site.Display, cost.MaterialError)); return e; }
             bool refit = e.Refit = SiteRefit.Nearest && SiteRefit.Site == site.Name;
             var refund = e.Refund;
@@ -294,16 +294,16 @@ namespace KSPShipyard
                 if (log)
                 {
                     foreach (var q in parts)
-                        if (!SiteRefit.BaselineMass.TryGetValue(q.craftID, out float m0)) Log($"mass: new part {q.partInfo.name} {q.mass - DesignSession.CrewMass(q):F4} t");
-                        else if (System.Math.Abs(q.mass - DesignSession.CrewMass(q) - m0) > 1e-5f) Log($"mass: {q.partInfo.name} {m0:F4} -> {q.mass - DesignSession.CrewMass(q):F4} t");
+                        if (!SiteRefit.BaselineMass.TryGetValue(q.craftID, out float m0)) Log($"mass: new part {q.partInfo.name} {q.mass - CostCalc.CrewMass(q):F4} t");
+                        else if (System.Math.Abs(q.mass - CostCalc.CrewMass(q) - m0) > 1e-5f) Log($"mass: {q.partInfo.name} {m0:F4} -> {q.mass - CostCalc.CrewMass(q):F4} t");
                     Log($"refit from flight: dry {cost.DryMass:F4} t; full cost {Amounts(cost.Total)}; charged the difference {Amounts(net)}; refund {Amounts(refund)}");
                 }
                 cost.Total = net;
             }
             if (e.Cheat) { if (log) Log($"cheat 'No building requirements': nothing charged (cost would be {Amounts(cost.Total)})"); cost.Total = new Dictionary<string, double>(); }
             // PLAN §20.1: a refit's work counts only the added or changed parts.
-            var changed = refit ? parts.Where(q => !SiteRefit.BaselineMass.TryGetValue(q.craftID, out float m0) || System.Math.Abs(q.mass - DesignSession.CrewMass(q) - m0) > 1e-5f).ToList() : parts;
-            var workCost = refit ? DesignSession.ComputeCost(changed, new ConstructionContext()) : cost;
+            var changed = refit ? parts.Where(q => !SiteRefit.BaselineMass.TryGetValue(q.craftID, out float m0) || System.Math.Abs(q.mass - CostCalc.CrewMass(q) - m0) > 1e-5f).ToList() : parts;
+            var workCost = refit ? CostCalc.ComputeCost(changed, new ConstructionContext()) : cost;
             e.Changed = changed.Count;
             e.Work = changed.Count == 0 ? 0 : workCost.WorkHours;
             e.Rate = JobRules.Rate(ShipyardConfig.Settings, e.EngineerLevels);

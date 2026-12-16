@@ -31,7 +31,6 @@ namespace KSPShipyard
 
         private void Awake()
         {
-            if (EditorHost.Hosting) { Destroy(this); return; }   // the hosted design view draws its own area
             Instance = this;
             GameEvents.onEditorShipModified.Add(OnShipModified);
         }
@@ -45,7 +44,7 @@ namespace KSPShipyard
 
         private void OnShipModified(ShipConstruct _) => nextRefresh = 0;
 
-        public static bool Usable => HighLogic.LoadedSceneIsEditor && !EditorHost.Hosting && Instance != null;
+        public static bool Usable => HighLogic.LoadedSceneIsEditor && Instance != null;
 
         public void Show(ModuleShipyardPort port)
         {

@@ -87,36 +87,12 @@ public partial class ShipyardDevDriver : MonoBehaviour
 
         IEnumerator Script()
         {
-            var bf12 = Bf12Spec();
-            if (bf12 != null)
-            {
-                SceneManager.sceneLoaded += OnSceneLoaded;
-                var r12 = Bugfix12(bf12);
-                while (r12.MoveNext()) yield return r12.Current;
-                yield break;
-            }
-            var bf30 = Bf30Spec();
-            if (bf30 != null)
-            {
-                SceneManager.sceneLoaded += OnSceneLoaded;
-                var r30 = Bugfix30(bf30);
-                while (r30.MoveNext()) yield return r30.Current;
-                yield break;
-            }
             var sf = SfSpec();
             if (sf != null)
             {
                 SceneManager.sceneLoaded += OnSceneLoaded;
                 var rs = ScaffoldFit(sf);
                 while (rs.MoveNext()) yield return rs.Current;
-                yield break;
-            }
-            var bf31 = Bf31Spec();
-            if (bf31 != null)
-            {
-                SceneManager.sceneLoaded += OnSceneLoaded;
-                var r31 = Bugfix31Save(bf31);
-                while (r31.MoveNext()) yield return r31.Current;
                 yield break;
             }
             var rf = RfSpec();
@@ -133,38 +109,6 @@ public partial class ShipyardDevDriver : MonoBehaviour
                 SceneManager.sceneLoaded += OnSceneLoaded;
                 var rn = NearRefitSetup(nr);
                 while (rn.MoveNext()) yield return rn.Current;
-                yield break;
-            }
-            var bf34 = Bf34Spec();
-            if (bf34 != null)
-            {
-                SceneManager.sceneLoaded += OnSceneLoaded;
-                var r34 = Bugfix34Save(bf34);
-                while (r34.MoveNext()) yield return r34.Current;
-                yield break;
-            }
-            var bf33 = Bf33Spec();
-            if (bf33 != null)
-            {
-                SceneManager.sceneLoaded += OnSceneLoaded;
-                var r33 = Bugfix33Save(bf33);
-                while (r33.MoveNext()) yield return r33.Current;
-                yield break;
-            }
-            var bf32 = Bf32Spec();
-            if (bf32 != null)
-            {
-                SceneManager.sceneLoaded += OnSceneLoaded;
-                var r32 = Bugfix32Save(bf32);
-                while (r32.MoveNext()) yield return r32.Current;
-                yield break;
-            }
-            var repro = ReproSpec();
-            if (repro != null)
-            {
-                SceneManager.sceneLoaded += OnSceneLoaded;
-                var r = Repro(repro);
-                while (r.MoveNext()) yield return r.Current;
                 yield break;
             }
             if (Flag("shipyard-dev-sitekeep")) { SceneManager.sceneLoaded += OnSceneLoaded; yield return SiteKeepTest(); yield break; }
@@ -215,175 +159,12 @@ public partial class ShipyardDevDriver : MonoBehaviour
             SceneManager.sceneLoaded += OnSceneLoaded;
             if (Flag("shipyard-dev-ghissues")) { yield return GithubIssues(yardCraft); yield break; }
             if (Flag("shipyard-dev-immersive")) { yield return Immersive(groundCraft); yield break; }
-            if (Flag("shipyard-dev-bugfix24")) { yield return Bugfix24(); yield break; }
-            if (Flag("shipyard-dev-bugfix31")) { yield return Bugfix31(orbitalYardCraft); yield break; }
-            if (Flag("shipyard-dev-bugfix29")) { if (!Flag("shipyard-dev-bugfix29-docked-only")) yield return Bugfix29(yardCraft); yield return Bugfix29Docked(orbitalYardCraft); yield break; }
-            if (Flag("shipyard-dev-bugfix28")) { yield return Bugfix28(); yield break; }
-            if (Flag("shipyard-dev-bugfix26")) { yield return Bugfix26(); yield break; }
-            if (Flag("shipyard-dev-bugfix23")) { yield return Bugfix23(); yield break; }
-            if (Flag("shipyard-dev-perf")) { yield return Perf(yardCraft); yield break; }
             if (Flag("shipyard-dev-m2"))
             {
                 var m2 = M2(orbitalCraft, groundCraft);
                 while (m2.MoveNext()) yield return m2.Current;
             }
             else L("M2 build-area screenshots skipped (create shipyard-dev-m2 in the KSP root to run them)");
-            if (!Flag("shipyard-dev-skip-m4a"))
-            {
-                var m4a = M4a(yardCraft, groundCraft);
-                while (m4a.MoveNext()) yield return m4a.Current;
-            }
-            else L("M4a skipped (shipyard-dev-skip-m4a)");
-            if (!Flag("shipyard-dev-skip-m4b"))
-            {
-                var m4b = M4b(yardCraft, false);
-                while (m4b.MoveNext()) yield return m4b.Current;
-                // Orbital: the orbital construction craft (orbital markers) in a 100 km orbit.
-                var m4bo = M4b(orbitalYardCraft, true);
-                while (m4bo.MoveNext()) yield return m4bo.Current;
-            }
-            else L("M4b skipped (shipyard-dev-skip-m4b)");
-            if (!Flag("shipyard-dev-skip-m4c"))
-            {
-                var m4c = M4c(yardCraft);
-                while (m4c.MoveNext()) yield return m4c.Current;
-            }
-            else L("M4c skipped (shipyard-dev-skip-m4c)");
-            if (!Flag("shipyard-dev-skip-m5"))
-            {
-                var m5 = M5(yardCraft);
-                while (m5.MoveNext()) yield return m5.Current;
-            }
-            else L("M5 skipped (shipyard-dev-skip-m5)");
-            if (!Flag("shipyard-dev-skip-m6"))
-            {
-                var m6 = M6(yardCraft, orbitalYardCraft);
-                while (m6.MoveNext()) yield return m6.Current;
-            }
-            else L("M6 skipped (shipyard-dev-skip-m6)");
-            if (!Flag("shipyard-dev-skip-bugfix"))
-            {
-                var bf = Bugfix(yardCraft);
-                while (bf.MoveNext()) yield return bf.Current;
-            }
-            else L("bug-fix checks skipped (shipyard-dev-skip-bugfix)");
-            if (!Flag("shipyard-dev-skip-bugfix3"))
-            {
-                var bf3 = Bugfix3(yardCraft);
-                while (bf3.MoveNext()) yield return bf3.Current;
-            }
-            else L("bug-fix 3 checks skipped (shipyard-dev-skip-bugfix3)");
-            if (!Flag("shipyard-dev-skip-bugfix4"))
-            {
-                var bf4 = Bugfix4(yardCraft);
-                while (bf4.MoveNext()) yield return bf4.Current;
-            }
-            else L("bug-fix 4 checks skipped (shipyard-dev-skip-bugfix4)");
-            if (!Flag("shipyard-dev-skip-bugfix5"))
-            {
-                var bf5 = Bugfix5(yardCraft);
-                while (bf5.MoveNext()) yield return bf5.Current;
-            }
-            else L("bug-fix 5 checks skipped (shipyard-dev-skip-bugfix5)");
-            if (!Flag("shipyard-dev-skip-bugfix6"))
-            {
-                var bf6 = Bugfix6(yardCraft);
-                while (bf6.MoveNext()) yield return bf6.Current;
-            }
-            else L("bug-fix 6 checks skipped (shipyard-dev-skip-bugfix6)");
-            if (!Flag("shipyard-dev-skip-bugfix7"))
-            {
-                var bf7 = Bugfix7(yardCraft);
-                while (bf7.MoveNext()) yield return bf7.Current;
-            }
-            else L("bug-fix 7 checks skipped (shipyard-dev-skip-bugfix7)");
-            if (!Flag("shipyard-dev-skip-bugfix8"))
-            {
-                var bf8 = Bugfix8(yardCraft, orbitalYardCraft);
-                while (bf8.MoveNext()) yield return bf8.Current;
-            }
-            else L("bug-fix 8 checks skipped (shipyard-dev-skip-bugfix8)");
-            if (!Flag("shipyard-dev-skip-bugfix9"))
-            {
-                var bf9 = Bugfix9(yardCraft, orbitalYardCraft);
-                while (bf9.MoveNext()) yield return bf9.Current;
-            }
-            else L("bug-fix 9 checks skipped (shipyard-dev-skip-bugfix9)");
-            if (!Flag("shipyard-dev-skip-bugfix11"))
-            {
-                string floodCraft = Path.Combine(shipDir, "ShipyardTestFloodYard.craft");
-                File.WriteAllText(floodCraft, FloodYardCraft("ShipyardTestFloodYard"));
-                var bf11 = Bugfix11(floodCraft);
-                while (bf11.MoveNext()) yield return bf11.Current;
-            }
-            else L("bug-fix 11 checks skipped (shipyard-dev-skip-bugfix11)");
-            if (!Flag("shipyard-dev-skip-bugfix13"))
-            {
-                string wallCraft = Path.Combine(shipDir, "ShipyardTestFloodWall.craft");
-                File.WriteAllText(wallCraft, FloodYardCraft("ShipyardTestFloodWall", onWall: true));
-                var bf13 = Bugfix13(wallCraft);
-                while (bf13.MoveNext()) yield return bf13.Current;
-            }
-            else L("bug-fix 13 checks skipped (shipyard-dev-skip-bugfix13)");
-            if (!Flag("shipyard-dev-skip-bugfix14"))
-            {
-                string lampCraft = Path.Combine(shipDir, "ShipyardTestLamp.craft"), oldCraft = Path.Combine(shipDir, "ShipyardTestOldMarkers.craft");
-                File.WriteAllText(lampCraft, LampCraft("ShipyardTestLamp"));
-                File.WriteAllText(oldCraft, OldMarkerCraft("ShipyardTestOldMarkers"));
-                var bf14 = Bugfix14(lampCraft, oldCraft, yardCraft);
-                while (bf14.MoveNext()) yield return bf14.Current;
-            }
-            else L("bug-fix 14 checks skipped (shipyard-dev-skip-bugfix14)");
-            if (!Flag("shipyard-dev-skip-bugfix15"))
-            {
-                var bf15 = Bugfix15(yardCraft);
-                while (bf15.MoveNext()) yield return bf15.Current;
-            }
-            else L("bug-fix 15 checks skipped (shipyard-dev-skip-bugfix15)");
-            if (!Flag("shipyard-dev-skip-bugfix16"))
-            {
-                var bf16 = Bugfix16(yardCraft);
-                while (bf16.MoveNext()) yield return bf16.Current;
-            }
-            else L("bug-fix 16 checks skipped (shipyard-dev-skip-bugfix16)");
-            if (!Flag("shipyard-dev-skip-bugfix17"))
-            {
-                var bf17 = Bugfix17(yardCraft, orbitalYardCraft);
-                while (bf17.MoveNext()) yield return bf17.Current;
-            }
-            else L("bug-fix 17 checks skipped (shipyard-dev-skip-bugfix17)");
-            if (!Flag("shipyard-dev-skip-bugfix18"))
-            {
-                var bf18 = Bugfix18(yardCraft);
-                while (bf18.MoveNext()) yield return bf18.Current;
-            }
-            else L("bug-fix 18 checks skipped (shipyard-dev-skip-bugfix18)");
-            if (!Flag("shipyard-dev-skip-bugfix21"))
-            {
-                var bf21 = Bugfix21();
-                while (bf21.MoveNext()) yield return bf21.Current;
-            }
-            else L("bug-fix 21 checks skipped (shipyard-dev-skip-bugfix21)");
-            if (!Flag("shipyard-dev-skip-bugfix29"))
-            {
-                var bf29 = Bugfix29(yardCraft);
-                while (bf29.MoveNext()) yield return bf29.Current;
-                var bf29d = Bugfix29Docked(orbitalYardCraft);
-                while (bf29d.MoveNext()) yield return bf29d.Current;
-            }
-            else L("bug-fix 29 checks skipped (shipyard-dev-skip-bugfix29)");
-            if (!Flag("shipyard-dev-skip-m7"))
-            {
-                var m7 = M7(yardCraft, orbitalYardCraft);
-                while (m7.MoveNext()) yield return m7.Current;
-            }
-            else L("M7 skipped (shipyard-dev-skip-m7)");
-            if (!Flag("shipyard-dev-skip-m8"))
-            {
-                var m8 = M8(yardCraft, orbitalYardCraft);
-                while (m8.MoveNext()) yield return m8.Current;
-            }
-            else L("M8 skipped (shipyard-dev-skip-m8)");
         }
 
         static bool Flag(string name) => File.Exists(Path.Combine(KSPUtil.ApplicationRootPath, name));
